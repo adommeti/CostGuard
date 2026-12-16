@@ -45,10 +45,18 @@ function world(on: any, answers: string[] = []) {
     asked: [] as string[],
     store: {} as Record<string, unknown>,
     toasts: [] as string[],
+    notes: [] as string[],
+    rateLimits: [] as unknown[],
+    root: "/Users/me/work/billing",
   };
   on("command.register", () => ({ value: { command: "spend" } }));
   on("ui.open", () => ({ value: { isPlaced: true } }));
   on("ui.status", () => ({ value: undefined }));
+  on("ui.notify", (_: unknown, e: any) => {
+    w.notes.push(String(e.text ?? ""));
+    return { value: { isShown: true } as never };
+  });
+  on("session.root", () => ({ value: w.root }));
   on("ui.toast", (_: unknown, e: any) => {
     w.toasts.push(String(e.text ?? ""));
     return { value: undefined };
@@ -65,7 +73,12 @@ function world(on: any, answers: string[] = []) {
   on("clock.now", () => ({ value: 1_764_000_000_000 }));
   on("session.id", () => ({ value: "s1" }));
   on("session.usage", () => ({
-    value: { startedAt: 0, context: { window: 1 }, rateLimits: [], cost: { usd: w.usd } },
+    value: {
+      startedAt: 0,
+      context: { window: 1 },
+      rateLimits: w.rateLimits as never,
+      cost: { usd: w.usd },
+    },
   }));
   on("store.get", (_: unknown, e: any) => ({ value: w.store[e.key] }));
   on("store.set", (_: unknown, e: any) => {
@@ -616,4 +629,209 @@ test("a turn that was cut short is logged but not learned from", async ($, on) =
   expect(d.ledger).toContain('"isAborted":true');
   expect(w.store.samples).toBe(undefined);
   expect(w.store.calib).toBe(undefined);
+});
+
+// ---------------------------------------------------------------- 0.5.0: reporting and reach
+
+/** Files kept in memory by path, and a home folder. */
+function folder(on: any, start: Record<string, string> = {}) {
+  const f = { ...start } as Record<string, string>;
+  on("fs.exists", (_: unknown, e: any) => ({ value: f[e.path] !== undefined }));
+  on("fs.read", (_: unknown, e: any) => ({ value: f[e.path] ?? "" }));
+  on("fs.stat", (_: unknown, e: any) => ({
+    value: { kind: "file" as const, size: (f[e.path] ?? "").length, mtimeMs: 0, isLink: false },
+  }));
+  on("fs.write", (_: unknown, e: any) => {
+    f[e.path] = String(e.text ?? e.content ?? "");
+    return { value: undefined };
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("process.run", () => ({ value: { code: 0, stdout: "", stderr: "" } as never }));
+  return f;
+}
+const DATA = "/Users/me/.claude/cost-guard";
+
+test("a task is logged with its project, and the week is shown by project", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  await finish($);
+  expect(f[`${DATA}/ledger.jsonl`]).toContain('"project":"/Users/me/work/billing"');
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // Only the folder's own name is shown.
+  expect(await ui.find({ type: "Text", text: /By project: billing \$1\.20/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("the report says how much input came from the cache and what that saved", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.store.config = { taskLimit: null };
+  // 200k of 250k input tokens read from the cache: 80%.
+  // Read at Opus 5.5's $0.20 a million where uncached input is $4: 0.2 x 3.80 = $0.76 saved.
+  // 100k written to the cache at a quarter over $4 a million: 0.1 x 1.00 = $0.10 extra.
+  w.usage = {
+    input_tokens: 50_000,
+    output_tokens: 100,
+    cache_read_input_tokens: 200_000,
+    cache_creation_input_tokens: 100_000,
+    model: "claude-opus-5-5",
+  };
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  await finish($);
+  expect(f[`${DATA}/ledger.jsonl`]).toContain('"saved":0.76');
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({ type: "Text", text: /57% of input was read from the cache/ }),
+  ).toBeTruthy();
+  expect(await ui.find({ type: "Text", text: /saved about \$0\.76/ })).toBeTruthy();
+  expect(await ui.find({ type: "Text", text: /writing it cost about \$0\.10/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("on a subscription, a plan limit at 80% is said once; at list prices, never", async ($, on) => {
+  const w = world(on);
+  w.stepUsd = 0.1;
+  w.rateLimits = [
+    { kind: "five_hour", percentUsed: 85, resetsAt: "2025-11-24T18:00:00.000Z" },
+    { kind: "seven_day", percentUsed: 40, resetsAt: "2025-11-28T00:00:00.000Z" },
+  ];
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(w.toasts.filter((t) => t.includes("plan limit")).length).toBe(0);
+  w.store.config = { basis: "subscription" };
+  await step($, 1);
+  await step($, 2);
+  const said = w.toasts.filter((t) => t.includes("plan limit"));
+  expect(said.length).toBe(1);
+  expect(said[0]).toContain("5-hour plan limit is 85% used");
+});
+
+test("/spend export csv and json write files other tools can read", async ($, on) => {
+  const w = world(on);
+  const row = (text: string) =>
+    JSON.stringify({
+      at: "2025-11-24T10:00:00.000Z",
+      day: "2025-11-24",
+      text,
+      kind: "code",
+      p50: 1.2,
+      p80: 3.5,
+      limit: 5,
+      actual: 2.4,
+      isStopped: false,
+    });
+  // A prompt that would run as a formula in a spreadsheet, with a comma and quotes.
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${row('=HYPERLINK("x"), then tidy')}\n` });
+  w.store.spend = { days: { "2025-11-24": 2.4 }, sess: {} };
+  const csv = await $.command.run(spend("export csv"));
+  expect(csv.text).toContain("tasks.csv");
+  const tasks = f[`${DATA}/tasks.csv`] ?? "";
+  expect(tasks.split("\n")[0]).toContain("day,project,kind");
+  expect(tasks).toContain(`"'=HYPERLINK(""x""), then tidy"`);
+  expect(f[`${DATA}/days.csv`]).toContain("2025-11-24,2.4");
+  await $.command.run(spend("export json"));
+  const out = JSON.parse(f[`${DATA}/export.json`] ?? "{}");
+  expect(out.schema).toBe(1);
+  expect(out.tasks.length).toBe(1);
+  expect(out.days[0]).toEqual({ day: "2025-11-24", usd: 2.4 });
+});
+
+// The harness has no session to start, so the call ends in an error after the hook has done its work.
+const start = ($: any) => $.session.start({ cwd: "/Users/me/work/billing" }).catch(() => undefined);
+
+test("a prices file corrects a rate, and a bad one is set aside", async ($, on) => {
+  const w = world(on);
+  // Opus 5.5 at double the built-in rates: the same cache read now saves 0.2 x 7.60 = $1.52.
+  const f = folder(on, {
+    [`${DATA}/prices.json`]: JSON.stringify({
+      models: { "opus-5-5": { input: 8, output: 40, cacheRead: 0.4 } },
+    }),
+  });
+  w.store.config = { taskLimit: null };
+  w.usage = {
+    input_tokens: 50_000,
+    output_tokens: 100,
+    cache_read_input_tokens: 200_000,
+    cache_creation_input_tokens: 0,
+    model: "claude-opus-5-5",
+  };
+  await start($);
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  await finish($);
+  expect(f[`${DATA}/ledger.jsonl`]).toContain('"saved":1.52');
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /your own prices file/ })).toBeTruthy();
+  await ui.unmount();
+
+  f[`${DATA}/prices.json`] = "{ not json";
+  await start($);
+  expect(w.toasts.some((t) => t.includes("prices.json could not be read"))).toBe(true);
+  await $.turn.start({ turnId: "t2", text: "carry on with the refactor" });
+  await step($, 0, "t2");
+  await finish($, "t2");
+  expect(f[`${DATA}/ledger.jsonl`]).toContain('"saved":0.76'); // built-in rates again
+});
+
+test("a model the price table does not know is named in the report", async ($, on) => {
+  const w = world(on);
+  const ts = new Date(NOW - 5000).toISOString();
+  const main = [
+    { type: "user", timestamp: ts, message: { content: "tidy the parser module" } },
+    {
+      type: "assistant",
+      timestamp: ts,
+      message: { id: "m1", model: "mystery-9", usage: { input_tokens: 100_000 } },
+    },
+  ]
+    .map((r) => JSON.stringify(r))
+    .join("\n");
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", (_: unknown, e: any) => {
+    const entry = (kind: "file" | "dir", name: string, size = 0) => ({
+      kind,
+      name,
+      size,
+      mtimeMs: NOW,
+      isLink: false,
+    });
+    const p = String(e.path);
+    if (p.endsWith("/projects")) return { value: [entry("dir", "proj")] };
+    if (p.endsWith("/projects/proj")) return { value: [entry("file", "s1.jsonl", main.length)] };
+    return { value: [] };
+  });
+  on("fs.read", () => ({ value: main }));
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  expect((w.store.history as any).unknown).toEqual(["mystery-9"]);
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /mystery-9/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("with notify on, a pause sends a notice outside the terminal; off, it does not", async ($, on) => {
+  const w = world(on, ["Add $5", "Add $5"]);
+  w.stepUsd = 3;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // 3 + 3 passes the $5 default: asks
+  expect(w.asked.length).toBe(1);
+  expect(w.notes.length).toBe(0);
+  const out = await $.command.run(spend("set notify on"));
+  expect(out.text).toContain("Saved");
+  await step($, 2);
+  await step($, 3); // 9 + 3 passes $10: asks again
+  expect(w.asked.length).toBe(2);
+  expect(w.notes.length).toBe(1);
+  expect(w.notes[0]).toContain("waiting");
+  expect(w.notes[0]).toContain("$10.00 limit");
 });

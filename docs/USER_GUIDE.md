@@ -107,6 +107,24 @@ budget, and a longer budget.
   as an API-equivalent, and the pane shows your use of the plan's five-hour and
   seven-day limits.
 
+On a subscription, Cost Guard also says once when a plan window passes 80% and
+when it resets, and shows it in the band. It never pauses a task for a plan
+limit, because it cannot raise one.
+
+### Your own prices
+
+If you have negotiated rates, or use a model newer than this release, put a
+`prices.json` in `~/.claude/cost-guard/`:
+
+```json
+{ "models": { "opus-5-5": { "input": 4, "output": 20, "cacheRead": 0.2 } } }
+```
+
+Figures are dollars per million tokens. A name matches any model id that
+contains it. The file is read when a session starts. It affects estimates
+learned from past chats, cache figures and the Sonnet offer; live cost still
+comes from Claude Code. The report names any model that was priced as a guess.
+
 ## Estimates and how they learn
 
 - **Sizing.** A small model reads each prompt and names its kind (research,
@@ -156,38 +174,54 @@ A kind of tip you decline three times and never accept stops appearing.
 The **weekly digest** lists the last seven days by kind, the three costliest
 tasks, and up to three habits with a rough weekly saving.
 
+**By project.** Each task is logged with the folder the session was started in,
+and the week is shown by project, by the folder's name. Tasks from before 0.5.0
+have no project.
+
+**Prompt cache.** The report shows what share of your input was read from the
+prompt cache over the last seven days, roughly what that saved against uncached
+input, and roughly what writing the cache cost. A low share on long chats
+usually means long pauses: the cache lapses and is written again.
+
+**For other tools.** `/spend export json` saves `export.json`;
+`/spend export csv` saves `tasks.csv` and `days.csv`. All go to
+`~/.claude/cost-guard/`. They hold the openings of your prompts and your project
+folders' paths.
+
 The **scorecard** shows the share of finished tasks that cost no more than their
 80% figure. About 80% means the estimates are well calibrated. Much lower means
 they run low; much higher means they run high.
 
 ## Commands
 
-| Command                     | What it does                                              |
-| --------------------------- | --------------------------------------------------------- |
-| `/spend`                    | Open the pane                                             |
-| `/spend <task>`             | Estimate the task, then choose how to start it            |
-| `/spend $5 <task>`          | Same, with a $5 limit                                     |
-| `/spend setup`              | How you pay, default task limit, daily and longer budgets |
-| `/spend set <name> <value>` | Change one setting                                        |
-| `/spend report`             | The report in the pane                                    |
-| `/spend export`             | The report as an HTML page                                |
-| `/spend learn` / `forget`   | Use, or stop using, your past chats for estimates         |
-| `/spend stop`               | Stop watching the current task                            |
-| `/spend help`               | List the commands                                         |
+| Command                      | What it does                                              |
+| ---------------------------- | --------------------------------------------------------- |
+| `/spend`                     | Open the pane                                             |
+| `/spend <task>`              | Estimate the task, then choose how to start it            |
+| `/spend $5 <task>`           | Same, with a $5 limit                                     |
+| `/spend setup`               | How you pay, default task limit, daily and longer budgets |
+| `/spend set <name> <value>`  | Change one setting                                        |
+| `/spend report`              | The report in the pane                                    |
+| `/spend export`              | The report as an HTML page                                |
+| `/spend export json` / `csv` | Tasks and daily totals as files for other tools           |
+| `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates         |
+| `/spend stop`                | Stop watching the current task                            |
+| `/spend help`                | List the commands                                         |
 
 ## Settings
 
-| Name                 | Values           | Default | Meaning                                             |
-| -------------------- | ---------------- | ------- | --------------------------------------------------- |
-| `task`               | dollars or `off` | 5       | Limit on every task                                 |
-| `daily`              | dollars or `off` | off     | Daily budget                                        |
-| `weekly` / `monthly` | dollars or `off` | off     | Longer budget                                       |
-| `alert`              | dollars          | 1       | The band shows for tasks estimated at or above this |
-| `discount`           | percent          | 0       | Discount off list prices                            |
-| `emoji`              | `on` / `off`     | off     | Emoji marks in the band and pane                    |
-| `sizing`             | `on` / `off`     | on      | Small-model reading of each prompt                  |
-| `feedback`           | `on` / `off`     | on      | The one-tap question                                |
-| `tips`               | `on` / `off`     | on      | Cost-saving tips                                    |
+| Name                 | Values           | Default | Meaning                                                                           |
+| -------------------- | ---------------- | ------- | --------------------------------------------------------------------------------- |
+| `task`               | dollars or `off` | 5       | Limit on every task                                                               |
+| `daily`              | dollars or `off` | off     | Daily budget                                                                      |
+| `weekly` / `monthly` | dollars or `off` | off     | Longer budget                                                                     |
+| `alert`              | dollars          | 1       | The band shows for tasks estimated at or above this                               |
+| `discount`           | percent          | 0       | Discount off list prices                                                          |
+| `emoji`              | `on` / `off`     | off     | Emoji marks in the band and pane                                                  |
+| `sizing`             | `on` / `off`     | on      | Small-model reading of each prompt                                                |
+| `feedback`           | `on` / `off`     | on      | The one-tap question                                                              |
+| `tips`               | `on` / `off`     | on      | Cost-saving tips                                                                  |
+| `notify`             | `on` / `off`     | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80% |
 
 "Keep subagents on Sonnet or Haiku" is a plugin setting, changed under
 `/plugin`.

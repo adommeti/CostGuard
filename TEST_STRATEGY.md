@@ -65,6 +65,12 @@ checked by hand. See section 5.
 | Budget stop                           | a stop at the daily budget is recorded as that, not as a task limit                                                                             |
 | Cut-short turn                        | a turn that was cut short is logged but not learned from                                                                                        |
 
+Added in 0.5.0, in the same table's terms: project on the ledger row and in the
+report; cache share, saving and write cost; the plan-limit notice, once, and
+only on a subscription; CSV and JSON exports, including a prompt that begins
+with a formula; a prices file that corrects a rate and one that cannot be read;
+a model the price table does not know; the notice sent with `notify` on.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -83,6 +89,10 @@ next change that touches its area.
   throwing `agent.spawn` hook.
 - HTML escaping in the exported dashboard.
 - Parallel subagents sharing one pause question.
+- The plan-limit row in the band, and reset times in the pane.
+- `session.start` cannot be driven to its end in the harness: the prices test
+  catches the error it ends in.
+- A failed write during an export.
 
 ## 5. Manual checks before a release
 

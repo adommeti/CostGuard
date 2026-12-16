@@ -16,7 +16,8 @@ its own.
 ## 2. Least privilege
 
 - Cost Guard reads only `~/.claude/projects` (with consent) and its own folder,
-  `~/.claude/cost-guard`.
+  `~/.claude/cost-guard`, which may hold a `prices.json` the person wrote.
+- It asks the engine for the session's project folder, to log it with each task.
 - It writes only to its own folder and the plugin store.
 - It runs one process: the operating system's opener for the exported dashboard.
 - It makes no HTTP requests. `plugin.json` declares no network hosts.
@@ -53,9 +54,14 @@ Guard adds a second, smaller request; it adds no new recipient.
 | Ledger                              | `~/.claude/cost-guard/ledger.jsonl`   | Yes: the first 160 characters of each prompt |
 | Dashboard                           | `~/.claude/cost-guard/dashboard.html` | Yes: the same openings, for recent tasks     |
 
-The ledger and the dashboard are the only places prompt text is kept. Treat them
-like the transcripts they summarise. Deleting the files clears them. Do not
-attach the dashboard to a ticket or message without reading it first.
+The exports (`export.json`, `tasks.csv`) hold the same rows as the ledger. From
+0.5.0 each row also holds the full path of the project folder, which can name a
+client or an employer. Reports show only the folder's own name.
+
+The ledger, the dashboard and the exports are the only places prompt text is
+kept. Treat them like the transcripts they summarise. Deleting the files clears
+them. Do not attach the dashboard to a ticket or message without reading it
+first.
 
 ## 6. The exported dashboard
 
@@ -63,6 +69,20 @@ attach the dashboard to a ticket or message without reading it first.
   fonts or images loaded from a network.
 - Every value written into the page is HTML-escaped, including prompt openings,
   so a prompt containing markup cannot run in the browser.
+
+### 6.1 CSV exports
+
+Text cells are quoted, with quotes doubled. A cell that begins with `=`, `+`,
+`-` or `@` is led with an apostrophe, so a prompt cannot run as a formula when
+the file is opened in a spreadsheet.
+
+### 6.2 Notices outside the terminal
+
+Off by default. With `/spend set notify on`, Cost Guard asks Claude Code to show
+a notification when a task waits at a limit or a budget or plan window passes
+80%. The text holds amounts and the limit's name, never prompt text. It goes
+through the engine's own notifications; Cost Guard still makes no network
+request.
 
 ## 7. Model output is untrusted
 
@@ -121,6 +141,8 @@ employer names and other people's data.
 | Scenario                            | Expected behaviour                     | Covered by a test          |
 | ----------------------------------- | -------------------------------------- | -------------------------- |
 | A prompt contains HTML or script    | Escaped in the dashboard               | No                         |
+| A prompt begins with a formula      | Kept as text in the CSV export         | Yes                        |
+| `prices.json` is malformed          | Set aside; built-in prices stand       | Yes                        |
 | The small model returns free text   | Reply discarded; keyword result stands | Partly: valid replies only |
 | The small model times out or errors | Estimate proceeds without it           | No                         |
 | A store or file write fails         | The hook continues                     | No                         |

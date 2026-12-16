@@ -1,6 +1,6 @@
 import type { EngineInterface } from "claude-code";
 
-import type { Config, Spend, Totals } from "../types";
+import type { Config, PlanLimit, Spend, Totals } from "../types";
 import { dayOf } from "./history";
 
 // ---------------------------------------------------------------- settings
@@ -16,6 +16,7 @@ export const DEFAULTS: Config = {
   sizing: true,
   feedback: true,
   tips: true,
+  notify: false,
 };
 
 export async function loadConfig($: EngineInterface): Promise<Config> {
@@ -53,16 +54,42 @@ export const basisLabel = (c: Config) =>
       ? `list prices less ${c.discountPct}%`
       : "subscription (API-equivalent dollars)";
 
-/** The plan's rate-limit windows, for subscription users: "5-hour 23% · weekly 41%". */
-export async function planLine($: EngineInterface): Promise<string> {
+const PLAN_NAMES: Record<string, string> = {
+  five_hour: "5-hour",
+  seven_day: "weekly",
+  spend_limit: "spend limit",
+};
+
+export const planName = (kind: string) => PLAN_NAMES[kind] ?? kind;
+
+/** The plan's rate-limit windows as the session reports them. */
+export async function planOf($: EngineInterface): Promise<PlanLimit[]> {
   const u = await $.session.usage().catch(() => undefined);
-  const names: Record<string, string> = {
-    five_hour: "5-hour",
-    seven_day: "weekly",
-    spend_limit: "spend limit",
-  };
-  return (u?.rateLimits ?? [])
-    .map((r) => `${names[r.kind] ?? r.kind} ${Math.round(r.percentUsed)}%`)
+  return (u?.rateLimits ?? []).map((r) => ({
+    kind: r.kind,
+    percent: Math.round(r.percentUsed),
+    resetsAt: r.resetsAt ?? null,
+  }));
+}
+
+/** "14:30" for a time today, "11-28 09:00" for another day, "" when unknown. */
+export function whenOf(iso: string | null, nowMs: number): string {
+  const ms = iso ? Date.parse(iso) : NaN;
+  if (!Number.isFinite(ms)) return "";
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  const time = `${p(d.getHours())}:${p(d.getMinutes())}`;
+  return dayOf(ms) === dayOf(nowMs) ? time : `${dayOf(ms).slice(5)} ${time}`;
+}
+
+/** The plan's rate-limit windows, for subscription users: "5-hour 23% (resets 14:30) · weekly 41%". */
+export async function planLine($: EngineInterface): Promise<string> {
+  const now = await $.clock.now();
+  return (await planOf($))
+    .map((r) => {
+      const when = whenOf(r.resetsAt, now);
+      return `${planName(r.kind)} ${r.percent}%${when ? ` (resets ${when})` : ""}`;
+    })
     .join(" · ");
 }
 
@@ -139,10 +166,15 @@ export function periodDays(
   return { days, length, startMs: start.getTime() };
 }
 
-export function totalsOf(s: Spend, c: Config, nowMs: number): Totals {
+export function totalsOf(
+  s: Spend,
+  c: Config,
+  nowMs: number,
+  plan: PlanLimit | null = null,
+): Totals {
   const day = dayOf(nowMs);
   const today = s.days[day] ?? 0;
-  if (!c.period) return { day, today, period: 0, projected: 0, hitDay: null };
+  if (!c.period) return { day, today, period: 0, projected: 0, hitDay: null, plan };
   const p = periodDays(c.period.kind, nowMs);
   const period = p.days.reduce((sum, d) => sum + (s.days[d] ?? 0), 0);
   const perDay = period / Math.max(1, p.days.length);
@@ -152,7 +184,7 @@ export function totalsOf(s: Spend, c: Config, nowMs: number): Totals {
     const idx = Math.ceil(c.period.usd / perDay);
     hitDay = dayOf(p.startMs + (Math.min(idx, p.length) - 1) * 86_400_000);
   }
-  return { day, today, period, projected, hitDay };
+  return { day, today, period, projected, hitDay, plan };
 }
 
 /** "This week $31.40 of $100 · on pace for $62" */

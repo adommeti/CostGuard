@@ -8,15 +8,18 @@ behaviour they cover.
 
 ## Toolchain
 
-- **Claude Code**, a current version. It provides `claude plugin validate` and
+- **Claude Code**. It provides `claude plugin validate` and
   `claude plugin test`, which are the type check and the test runner. There is
-  no separate TypeScript or test dependency.
-- **Node.js 22** and npm, for Prettier only.
+  no separate TypeScript or test dependency. The checks run on the CLI version
+  pinned in `package.json`, installed by `npm ci`; a current version is still
+  needed to run the mod.
+- **Node.js 22** and npm, for Prettier and the pinned CLI.
 
 The mod itself has no dependencies. `package.json` exists for development
 tooling and is not read by Claude Code. Prettier is pinned to an exact version:
 a formatter that drifts between machines turns every pull request into a
-formatting diff.
+formatting diff. The Claude Code CLI is pinned for the same reason: a type check
+that drifts turns an unrelated pull request red.
 
 Run `npm ci` once after cloning. `docs/DEVELOPMENT.md` covers running the mod
 from its folder.
@@ -25,16 +28,16 @@ from its folder.
 
 ```sh
 npm run format:check    # prettier --check .
-npm run validate        # claude plugin validate .
+npm run validate        # claude plugin validate --strict .
 npm run test            # claude plugin test .
 
 npm run check           # all of the above
 npm run format          # prettier --write .
 ```
 
-`npm run validate` reports two "plugin directory" notes that are expected and
-not failures: there is no icon, and a hooks module is subject to the directory's
-own review. It must end with `Validation passed`.
+`npm run validate` reports "plugin directory" notes that are expected and not
+failures, among them that a hooks module is subject to the directory's own
+review. It must end with `Validation passed`.
 
 A passing `npm run check` is meaningful for what the hooks do against a mocked
 engine. It says nothing about a real session, a real model reply, or how the
@@ -50,10 +53,10 @@ and every push to `main`:
 
 The job runs on a GitHub-hosted runner. Its first run, on 2026-11-25, passed:
 `claude plugin validate` and `claude plugin test` both work there with no
-signed-in account, because neither calls a model. The CLI is installed fresh on
-each run and is not pinned, so a new Claude Code release can change the
-type-check result without any change here; if CI fails on an untouched file,
-check that first.
+signed-in account, because neither calls a model. Since 0.5.0 the CLI is a
+pinned development dependency, and Dependabot proposes each new version as a
+pull request; if that pull request fails, the new CLI changed something the mod
+relies on.
 
 A second workflow, `.github/workflows/release.yml`, does not run on pull
 requests. It is triggered by a `v*` tag, re-runs the whole gate from a clean

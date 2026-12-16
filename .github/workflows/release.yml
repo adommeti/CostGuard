@@ -29,7 +29,6 @@ jobs:
             exit 1
           fi
       - run: npm ci
-      - run: npm install --global @anthropic-ai/claude-code
       - run: npm run check
       # The mod is installed from the repository itself, so a release carries
       # no build artifact: it marks the commit and points at the notes.

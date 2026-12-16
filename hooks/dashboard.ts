@@ -4,7 +4,7 @@ const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
-function resultOf(t: Report["tasks"][number]): string {
+export function resultOf(t: Report["tasks"][number]): string {
   if (t.isStopped)
     return t.stoppedBy === "day"
       ? "paused at daily budget"
@@ -35,6 +35,16 @@ function bars(r: Report): string {
 <text x="${pad}" y="${pad - 10}" class="axis">max ${usd(max)}</text>
 ${parts.join("\n")}
 </svg>`;
+}
+
+function cacheHtml(r: Report): string {
+  const c = r.cache;
+  const all = c.read + c.write + c.fresh;
+  if (all === 0) return '<p style="margin:0">No cache use recorded yet.</p>';
+  const money =
+    (c.saved > 0 ? ` Reading it saved about ${usd(c.saved)} against uncached input.` : "") +
+    (c.premium > 0 ? ` Writing it cost about ${usd(c.premium)} extra.` : "");
+  return `<p style="margin:0">${Math.round((c.read / all) * 100)}% of input was read from the cache.${money} Rough figures.</p>`;
 }
 
 /** A self-contained HTML page of the report: no scripts, no network. */
@@ -80,10 +90,13 @@ footer{color:var(--dim);font-size:12px;margin-top:20px}
 ${
   r.digest.tasks
     ? `<p style="margin:0 0 8px">${usd(r.digest.total)} over ${r.digest.tasks} tasks. By kind: ${r.digest.byKind.map((k) => `${esc(k.kind)} ${usd(k.usd)}`).join(", ")}.</p>
-<p style="margin:0 0 4px"><b>Costliest tasks</b></p><ul style="margin:0 0 8px;padding-left:20px">${r.digest.top.map((t) => `<li>${usd(t.usd)}: ${esc(t.text)}</li>`).join("")}</ul>
+${r.digest.byProject.length ? `<p style="margin:0 0 8px">By project: ${r.digest.byProject.map((p) => `${esc(p.project)} ${usd(p.usd)}`).join(", ")}.</p>` : ""}
+<p style="margin:0 0 4px"><b>Costliest tasks</b></p><ul style="margin:0 0 8px;padding-left:20px">${r.digest.top.map((t) => `<li>${usd(t.usd)}: ${esc(t.text)}${t.project ? ` <span style="color:var(--dim)">(${esc(t.project)})</span>` : ""}</li>`).join("")}</ul>
 ${r.digest.habits.length ? `<p style="margin:0 0 4px"><b>Habits that would save the most</b> (rough figures)</p><ul style="margin:0;padding-left:20px">${r.digest.habits.map((h) => `<li>${esc(h.text)}${h.saves > 0 ? ` Could save about ${usd(h.saves)} a week.` : ""}</li>`).join("")}</ul>` : '<p style="margin:0">No costly habits stood out this week.</p>'}`
     : '<p style="margin:0">No tasks recorded in the last seven days.</p>'
 }</div>
+<div class="card" style="margin-top:12px"><h2 style="font-size:16px;margin:0 0 8px">Prompt cache, last seven days</h2>
+${cacheHtml(r)}</div>
 <div class="card" style="margin-top:12px"><h2 style="font-size:16px;margin:0 0 8px">Estimate accuracy</h2>
 ${
   r.score.n
@@ -91,7 +104,8 @@ ${
 <div class="wrap"><table><thead><tr><th>Kind</th><th class="num">Tasks</th><th class="num">Within range</th></tr></thead><tbody>${r.score.byKind.map((k) => `<tr><td>${esc(k.kind)}</td><td class="num">${k.n}</td><td class="num">${Math.round(k.within * 100)}%</td></tr>`).join("")}</tbody></table></div>`
     : '<p style="margin:0">No finished tasks yet.</p>'
 }</div>
-<footer>All figures are client-side estimates at list prices and can differ from your invoice; the bill is the authority. Made by the Cost Guard mod (Anantha Dommeti).</footer>
+${r.unpriced.length ? `<p class="sub" style="margin-top:12px">Priced as a guess, because the price table does not know them: ${esc(r.unpriced.join(", "))}.</p>` : ""}
+<footer>All figures are client-side estimates and can differ from your invoice; the bill is the authority. Made by the Cost Guard mod (Anantha Dommeti).</footer>
 </main></body></html>
 `;
 }

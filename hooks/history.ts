@@ -1,7 +1,16 @@
 import type { EngineInterface } from "claude-code";
 
-import type { DayCost, Digest, LedgerRow, Offer, Score, Size, TaskKind } from "../types";
-import { costOf, type RawUsage } from "./pricing";
+import type {
+  CacheStats,
+  DayCost,
+  Digest,
+  LedgerRow,
+  Offer,
+  Score,
+  Size,
+  TaskKind,
+} from "../types";
+import { costOf, isKnown, ratioOf, type RawUsage } from "./pricing";
 
 // ---------------------------------------------------------------- paths
 
@@ -114,6 +123,8 @@ export type History = {
   files: number;
   samples: Sample[];
   days: Record<string, number>;
+  /** Models the scan priced as a guess. */
+  unknown?: string[];
 };
 
 // Two stores, so that reading past chats again, or forgetting them, never
@@ -164,6 +175,7 @@ export async function loadHistory($: EngineInterface): Promise<History | null> {
     files: h?.files ?? 0,
     days: h?.days ?? {},
     samples: [...(h?.samples ?? []).filter((s) => !days.has(s.day)), ...tracked],
+    ...(h?.unknown ? { unknown: h.unknown } : {}),
   };
 }
 
@@ -267,6 +279,7 @@ export async function scanTranscripts(
   const chats = new Map<string, Task[]>();
   const days: Record<string, number> = {};
   const seen = new Set<string>();
+  const unknown = new Set<string>();
 
   for (let i = 0; i < chosen.length; i += 1) {
     const f = chosen[i]!;
@@ -298,7 +311,9 @@ export async function scanTranscripts(
         const id = row.message.id ?? "";
         if (id && seen.has(id)) continue;
         if (id) seen.add(id);
-        const usd = costOf(row.message.model ?? "", row.message.usage);
+        const model = row.message.model ?? "";
+        const usd = costOf(model, row.message.usage);
+        if (usd > 0 && model && !isKnown(model)) unknown.add(model);
         const day = dayOf(ms);
         days[day] = (days[day] ?? 0) + usd;
         // A subagent's request belongs to the task that was running when it was made.
@@ -324,7 +339,13 @@ export async function scanTranscripts(
         });
 
   for (const d of Object.keys(days)) days[d] = Math.round(days[d]! * 100) / 100;
-  return { scannedAt: await $.clock.now(), files: chosen.length, samples, days };
+  return {
+    scannedAt: await $.clock.now(),
+    files: chosen.length,
+    samples,
+    days,
+    ...(unknown.size > 0 ? { unknown: [...unknown].slice(0, 10) } : {}),
+  };
 }
 
 // ---------------------------------------------------------------- estimate
@@ -478,6 +499,27 @@ export function scoreOf(rows: readonly LedgerRow[]): Score {
 
 // ---------------------------------------------------------------- weekly digest
 
+/** The folder's own name: "billing" for "/Users/me/work/billing". */
+export function projectName(path: string | undefined): string {
+  const parts = (path ?? "").split(/[\\/]+/).filter(Boolean);
+  return parts.at(-1) ?? "unknown";
+}
+
+/** Prompt-cache use over the last seven days' tasks. */
+export function cacheOf(rows: readonly LedgerRow[], nowMs: number): CacheStats {
+  const from = dayOf(nowMs - 6 * 86_400_000);
+  const out: CacheStats = { read: 0, write: 0, fresh: 0, saved: 0, premium: 0 };
+  for (const r of rows) {
+    if (r.day < from) continue;
+    out.read += r.cacheRead ?? 0;
+    out.write += r.cacheWrite ?? 0;
+    out.fresh += r.fresh ?? 0;
+    out.saved += r.saved ?? 0;
+    out.premium += r.premium ?? 0;
+  }
+  return { ...out, saved: round2(out.saved), premium: round2(out.premium) };
+}
+
 /** A small task, or a medium one of a kind that seldom needs the largest model. */
 export function isRoutine(kind: TaskKind, size: Size | null | undefined): boolean {
   return size === "small" || (size === "medium" && kind !== "code" && kind !== "debug");
@@ -504,7 +546,11 @@ export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
     (r) => isRoutine(r.kind, r.size) && (r.tier === "opus" || r.tier === "fable") && !r.handed,
   );
   if (pricey.length > 0) {
-    const saves = pricey.reduce((s, r) => s + r.actual * (r.tier === "fable" ? 0.75 : 0.5), 0);
+    // On Sonnet a task costs about its price ratio less: half of Opus, a quarter of Fable.
+    const saves = pricey.reduce(
+      (s, r) => s + r.actual * (1 - 1 / Math.max(1, ratioOf(r.tier ?? "", "sonnet"))),
+      0,
+    );
     habits.push({
       text: `${pricey.length} routine tasks ran on Opus or Fable and cost ${usd(sum(pricey))}. Sonnet would likely have done them: switch with /model for routine work.`,
       saves,
@@ -539,10 +585,22 @@ export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
     byKind: kinds
       .map((kind) => ({ kind, usd: round2(sum(week.filter((r) => r.kind === kind))) }))
       .sort((a, b) => b.usd - a.usd),
+    byProject: week.some((r) => r.project)
+      ? [...new Set(week.map((r) => projectName(r.project)))]
+          .map((project) => ({
+            project,
+            usd: round2(sum(week.filter((r) => projectName(r.project) === project))),
+          }))
+          .sort((a, b) => b.usd - a.usd)
+      : [],
     top: [...week]
       .sort((a, b) => b.actual - a.actual)
       .slice(0, 3)
-      .map((r) => ({ text: r.text, usd: round2(r.actual) })),
+      .map((r) => ({
+        text: r.text,
+        usd: round2(r.actual),
+        ...(r.project ? { project: projectName(r.project) } : {}),
+      })),
     habits: habits
       .sort((a, b) => b.saves - a.saves)
       .slice(0, 3)

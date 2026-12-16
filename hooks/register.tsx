@@ -34,15 +34,20 @@ import {
   multOf,
   paceLine,
   planLine,
+  planName,
+  planOf,
   saveConfig,
   spark,
   toneOf,
   totalsOf,
+  whenOf,
 } from "./config";
 import { dashboardHtml } from "./dashboard";
+import { daysCsv, exportJson, tasksCsv } from "./export";
 import {
   addSample,
   appendLine,
+  cacheOf,
   dataDir,
   dayOf,
   dropSample,
@@ -58,17 +63,17 @@ import {
   tierOf,
 } from "./history";
 import { digestOf, isRoutine } from "./history";
-import { priceOf } from "./pricing";
+import { isCustom, isKnown, loadPrices, priceOf, ratioOf } from "./pricing";
 import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
-const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-3" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-5" });
+const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-4" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-6" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-1" });
-const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-1" });
+const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-2" });
 const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-1" });
 
 const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -80,10 +85,12 @@ const HELP = [
   "  /spend <task>             estimate the task, then choose how to start it",
   "  /spend $5 <task>          the same, with a $5 limit",
   "  /spend setup              how you pay, default task limit, daily and longer budgets",
-  "  /spend set <name> <value> one setting: task, daily, weekly, monthly, alert (dollars or off),",
-  "                            discount (percent), emoji, sizing, feedback, tips (on or off)",
+  "  /spend set <name> <value> one setting: task, daily, weekly, monthly (dollars or off),",
+  "                            alert (dollars), discount (percent),",
+  "                            emoji, sizing, feedback, tips, notify (on or off)",
   "  /spend report             14-day dashboard in the pane",
   "  /spend export             save the dashboard as an HTML page and open it",
+  "  /spend export json | csv  save tasks and daily totals as files for other tools",
   "  /spend learn | forget     use, or stop using, your past chats for estimates",
   "  /spend stop               stop watching the current task",
   "All figures are estimates; your bill is the authority.",
@@ -102,7 +109,12 @@ async function showPane($: EngineInterface, p: Panel): Promise<void> {
 /** Counts the session's new spend into today and refreshes the running totals. */
 async function refreshTotals($: EngineInterface, c: Config): Promise<Totals> {
   const s = await flushSpend($, c);
-  const t = totalsOf(s, c, await $.clock.now());
+  // On a subscription the plan's windows are what stops work: keep the fullest one to hand.
+  const plan =
+    c.basis === "subscription"
+      ? ((await planOf($)).sort((a, b) => b.percent - a.percent)[0] ?? null)
+      : null;
+  const t = totalsOf(s, c, await $.clock.now(), plan);
   await update($, totals, () => t);
   return t;
 }
@@ -234,15 +246,13 @@ async function isMuted($: EngineInterface, kind: TipKind): Promise<boolean> {
   return (all[kind]?.no ?? 0) >= 3 && (all[kind]?.yes ?? 0) === 0;
 }
 
-const PRICE_VS_SONNET: Record<string, number> = { opus: 2, fable: 4 };
-
 /** Sonnet's likely cost for a routine task that would run on Opus or Fable; null when there is no case for it. */
 function cheaperFor(
   o: Offer,
   tier: string | null | undefined,
 ): { model: string; p50: number } | null {
-  const ratio = tier ? PRICE_VS_SONNET[tier] : undefined;
-  if (!ratio || !isRoutine(o.kind, o.size)) return null;
+  const ratio = tier === "opus" || tier === "fable" ? ratioOf(tier, "sonnet") : 1;
+  if (ratio <= 1 || !isRoutine(o.kind, o.size)) return null;
   return { model: "sonnet", p50: Math.max(0.01, round2(o.p50 / ratio)) };
 }
 
@@ -406,7 +416,27 @@ function taskOf(
     isVague: o.isVague ?? false,
     ctx: 0,
     reread: 0,
+    project: null,
+    cacheRead: 0,
+    cacheWrite: 0,
+    fresh: 0,
+    saved: 0,
+    premium: 0,
   };
+}
+
+/** The project folder the session was started in, or null when the engine cannot say. */
+async function projectOf($: EngineInterface): Promise<string | null> {
+  const root = await $.session
+    .root()
+    .catch(() => $.session.cwd())
+    .catch(() => "");
+  return root || null;
+}
+
+/** A notice outside the terminal, for someone who has walked away. Only when turned on. */
+async function tell($: EngineInterface, c: Config, text: string): Promise<void> {
+  if (c.notify) await $.ui.notify(text, { title: TITLE, key: "cost-guard" }).catch(() => undefined);
 }
 
 /** Starts a task the person asked for with /spend. */
@@ -416,7 +446,11 @@ async function startTask(
   limit: number | null,
   model: string | null = null,
 ): Promise<void> {
-  const a = { ...taskOf(o, limit, await listNow($), await $.clock.now(), null, true), model };
+  const a = {
+    ...taskOf(o, limit, await listNow($), await $.clock.now(), null, true),
+    model,
+    project: await projectOf($),
+  };
   await update($, active, () => a);
   await update($, panel, (): Panel => ({ view: "home", days: [] }));
   await $.prompt.submit({ text: o.text, asUser: true });
@@ -450,6 +484,12 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.ctx ? { ctx: a.ctx } : {}),
     ...(a.reread ? { reread: Math.round(a.reread * 10_000) / 10_000 } : {}),
     ...(a.model ? { handed: a.model } : {}),
+    ...(a.project ? { project: a.project } : {}),
+    ...(a.cacheRead ? { cacheRead: a.cacheRead } : {}),
+    ...(a.cacheWrite ? { cacheWrite: a.cacheWrite } : {}),
+    ...(a.fresh ? { fresh: a.fresh } : {}),
+    ...(a.saved ? { saved: Math.round(a.saved * 10_000) / 10_000 } : {}),
+    ...(a.premium ? { premium: Math.round(a.premium * 10_000) / 10_000 } : {}),
   };
   await appendLine($, `${await dataDir($)}/ledger.jsonl`, JSON.stringify(row)).catch(
     () => undefined,
@@ -594,6 +634,7 @@ async function resolveGate(
     const isCheap = /sonnet|haiku/i.test((await read($, active))?.model ?? model);
     const bump = Math.max(0.5, round2(v.limit * 0.5));
     const third = isCheap ? "Add $5" : `Finish on Sonnet (+${m(bump)})`;
+    void tell($, c, `Cost Guard: a task is waiting at its ${m(v.limit)} limit.`);
     const ans = await ask(
       $,
       `Cost Guard: this task has used about ${m(v.spent)} of its ${m(v.limit)} limit, and the next step would pass it. How should it continue? (Under Other, type a dollar amount to add.)`,
@@ -617,6 +658,7 @@ async function resolveGate(
     return "go";
   }
   if (v.kind === "day") {
+    void tell($, c, `Cost Guard: a task is waiting at the ${m(v.budget)} daily budget.`);
     const ans = await ask(
       $,
       `Cost Guard: today's spend is about ${m(v.today)}, at the ${m(v.budget)} daily budget. What now? (Under Other, type a dollar amount to add for today.)`,
@@ -634,6 +676,7 @@ async function resolveGate(
   }
   if (v.kind === "period") {
     const name = c.period?.kind === "week" ? "weekly" : "monthly";
+    void tell($, c, `Cost Guard: a task is waiting at the ${m(v.budget)} ${name} budget.`);
     const ans = await ask(
       $,
       `Cost Guard: spend this ${c.period?.kind ?? "period"} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget. Carry on today? (Change the budget with /spend set ${name} <amount>.)`,
@@ -672,7 +715,9 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
     !said.includes("day")
   ) {
     said.push("day");
-    $.ui.toast(`Cost Guard: today is at ${m(t.today)} of the ${m(c.dailyBudget)} daily budget.`);
+    const text = `Cost Guard: today is at ${m(t.today)} of the ${m(c.dailyBudget)} daily budget.`;
+    $.ui.toast(text);
+    void tell($, c, text);
   }
   if (
     c.period &&
@@ -682,6 +727,17 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
   ) {
     said.push("period");
     $.ui.toast(`Cost Guard: ${paceLine(t, c)}.`);
+    void tell($, c, `Cost Guard: ${paceLine(t, c)}.`);
+  }
+  // A plan window nearly used up: once for each window.
+  const plan = t.plan;
+  const planKey = plan ? `plan:${plan.kind}:${plan.resetsAt ?? ""}` : "";
+  if (plan && plan.percent >= 80 && plan.percent < 100 && !said.includes(planKey)) {
+    said.push(planKey);
+    const when = whenOf(plan.resetsAt, await $.clock.now());
+    const text = `Cost Guard: the ${planName(plan.kind)} plan limit is ${plan.percent}% used${when ? `, and resets ${when}` : ""}.`;
+    $.ui.toast(text);
+    void tell($, c, text);
   }
   if (said.length !== g.warned.length) await update($, gate, () => ({ ...g, warned: said }));
 }
@@ -697,17 +753,49 @@ async function buildReport($: EngineInterface): Promise<Report> {
   const tasks = rows.slice(-50);
   const judged = tasks.filter((t) => !t.isStopped);
   const within = judged.filter((t) => t.actual <= t.p80).length;
+  const hasConsent = (await consentOf($)) === "yes";
+  const usage = await $.session.usage().catch(() => undefined);
+  const unpriced = [
+    ...((hasConsent ? (await loadHistory($))?.unknown : undefined) ?? []),
+    ...(usage?.cost?.hasUnknownPrice ? ["a model used in this session"] : []),
+  ];
   return {
     days: lastDays(days, now, 14),
     today: round2(days[dayOf(now)] ?? 0),
     last7: sumDays(days, now, 7),
     last30: sumDays(days, now, 30),
-    source: `Cost Guard's own tracking${(await consentOf($)) === "yes" ? " and your past chats" : ""}, counted at ${basisLabel(c)}`,
+    source: `Cost Guard's own tracking${hasConsent ? " and your past chats" : ""}, counted at ${basisLabel(c)}${isCustom() ? ", with your own prices file" : ""}`,
     tasks,
     withinP80: judged.length ? within / judged.length : 0,
     score: scoreOf(rows),
     digest: digestOf(rows, now),
+    cache: cacheOf(rows, now),
+    unpriced,
   };
+}
+
+/** Saves tasks and daily totals as JSON or CSV, and says where. */
+async function exportData($: EngineInterface, kind: "json" | "csv"): Promise<string> {
+  const dir = await dataDir($);
+  const rows = await readJsonLines<LedgerRow>($, `${dir}/ledger.jsonl`);
+  const days = Object.entries(await mergedDays($))
+    .sort(([a], [b]) => (a < b ? -1 : 1))
+    .map(([day, usd]) => ({ day, usd: round2(usd) }));
+  const note = "They hold the openings of your prompts: read them before sharing.";
+  const count = (n: number, word: string) => `${n} ${word}${n === 1 ? "" : "s"}`;
+  try {
+    if (kind === "json") {
+      const at = new Date(await $.clock.now()).toISOString();
+      const c = await loadConfig($);
+      await $.fs.write(`${dir}/export.json`, exportJson(rows, days, basisLabel(c), at));
+      return `Saved ${count(rows.length, "task")} and ${count(days.length, "day")} to ${dir}/export.json. ${note}`;
+    }
+    await $.fs.write(`${dir}/tasks.csv`, tasksCsv(rows));
+    await $.fs.write(`${dir}/days.csv`, daysCsv(days));
+    return `Saved ${count(rows.length, "task")} to ${dir}/tasks.csv and ${count(days.length, "day")} to ${dir}/days.csv. ${note}`;
+  } catch (err) {
+    return `Could not save the export: ${String(err).slice(0, 200)}.`;
+  }
 }
 
 async function exportDashboard($: EngineInterface): Promise<string> {
@@ -840,8 +928,11 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     case "tips":
       c.tips = /^(on|yes|true)$/i.test(value.trim());
       break;
+    case "notify":
+      c.notify = /^(on|yes|true)$/i.test(value.trim());
+      break;
     default:
-      return "Settings: task, daily, weekly, monthly, alert, discount, emoji, sizing, feedback, tips. For how you pay, use /spend setup.";
+      return "Settings: task, daily, weekly, monthly, alert, discount, emoji, sizing, feedback, tips, notify. For how you pay, use /spend setup.";
   }
   await saveConfig($, c);
   await refreshTotals($, c).catch(() => undefined);
@@ -858,8 +949,12 @@ export const register: Register = (on, options) => {
       name: "spend",
       description: "Cost Guard: see spend and budgets, estimate a task, or change limits",
       argumentHint:
-        "[$limit] <task> | setup | set | report | export | learn | forget | stop | help",
+        "[$limit] <task> | setup | set | report | export [json|csv] | learn | forget | stop | help",
     });
+    // The person's own prices, if they keep a file of them. A bad file is set aside, never in the way.
+    const prices = await loadPrices($, `${await dataDir($)}/prices.json`).catch(() => "none");
+    if (prices === "bad")
+      $.ui.toast("Cost Guard: prices.json could not be read, so built-in prices are used.");
     const c = await loadConfig($);
     await refreshTotals($, c).catch(() => undefined);
     if ((await $.store.get("welcomed").catch(() => true)) !== true) {
@@ -895,8 +990,14 @@ export const register: Register = (on, options) => {
       await showPane($, { view: "report", report: await buildReport($) });
       return say("Cost Guard dashboard opened in the side pane. Figures are estimates.");
     }
-    if (word === "export")
-      return say(`Saved the dashboard to ${await exportDashboard($)} and opened it.`);
+    if (word === "export json" || word === "export csv")
+      return say(await exportData($, word === "export json" ? "json" : "csv"));
+    if (word === "export") {
+      const path = await exportDashboard($).catch(() => null);
+      return say(
+        path ? `Saved the dashboard to ${path} and opened it.` : "Could not save the dashboard.",
+      );
+    }
     if (word === "learn") {
       await $.store.set("consent", "yes");
       void learn($);
@@ -952,7 +1053,10 @@ export const register: Register = (on, options) => {
       } else {
         const c = await loadConfig($);
         const o = estimate(e.text || "continue", await loadHistory($), null, await hintOf($));
-        const task = taskOf(o, c.taskLimit, await listNow($), await $.clock.now(), e.turnId, false);
+        const task = {
+          ...taskOf(o, c.taskLimit, await listNow($), await $.clock.now(), e.turnId, false),
+          project: await projectOf($),
+        };
         await update($, active, () => task);
         // The small model's reading arrives a moment later and sharpens the estimate.
         if (c.sizing && e.text) void resize($, e.turnId, e.text).catch(() => undefined);
@@ -1030,6 +1134,16 @@ export const register: Register = (on, options) => {
       const rate = u ? priceOf(u.model) : null;
       const reread =
         u && rate ? (u.cache_read_input_tokens * rate.cacheRead * multOf(c)) / 1_000_000 : 0;
+      // Cache use of every request of the task, subagents included. Dollars only
+      // where the price is known: a guess would look like a figure.
+      const all = result.usage;
+      const known = all && isKnown(all.model) ? priceOf(all.model) : null;
+      const each = multOf(c) / 1_000_000;
+      const read = all?.cache_read_input_tokens ?? 0;
+      const written = all?.cache_creation_input_tokens ?? 0;
+      const saved = known ? read * Math.max(0, known.input - known.cacheRead) * each : 0;
+      // A cache write costs a quarter more than plain input at the usual five-minute lifetime.
+      const premium = known ? written * known.input * 0.25 * each : 0;
       await update($, active, (x) =>
         x && x.turnId === task.turnId
           ? {
@@ -1038,6 +1152,11 @@ export const register: Register = (on, options) => {
               lastStep: Math.max(0, after - before),
               ctx: Math.max(x.ctx, ctx),
               reread: x.reread + reread,
+              cacheRead: x.cacheRead + read,
+              cacheWrite: x.cacheWrite + written,
+              fresh: x.fresh + (all?.input_tokens ?? 0),
+              saved: x.saved + saved,
+              premium: x.premium + premium,
             }
           : x,
       );
@@ -1144,6 +1263,22 @@ export const register: Register = (on, options) => {
             {isDay
               ? `Today ${m(t.today)} of ${m(c.dailyBudget ?? 0)} daily budget`
               : paceLine(t, c)}
+          </Text>
+        </Box>,
+      );
+    } else if (t?.plan && t.plan.percent >= 80) {
+      // On a subscription, a plan window nearly used up.
+      const ratio = t.plan.percent / 100;
+      const when = whenOf(t.plan.resetsAt, await $.clock.now());
+      rows.push(
+        <Box>
+          <Text color={toneOf(ratio)}>
+            {markOf(c, ratio)}
+            {bar(ratio)}{" "}
+          </Text>
+          <Text dimColor>
+            {planName(t.plan.kind)} plan limit {t.plan.percent}% used
+            {when ? ` · resets ${when}` : ""}
           </Text>
         </Box>,
       );
@@ -1434,6 +1569,14 @@ export const register: Register = (on, options) => {
                     .join(", ")}
                 </Text>
               </Text>
+              {r.digest.byProject.length > 0 && (
+                <Text dimColor>
+                  {`By project: ${r.digest.byProject
+                    .slice(0, 4)
+                    .map((p) => `${p.project} ${m(p.usd)}`)
+                    .join(", ")}`}
+                </Text>
+              )}
               {r.digest.habits.map((hb) => (
                 <Text>
                   <Text color="suggestion">{c.emoji ? "💡 " : "• "}</Text>
@@ -1443,6 +1586,30 @@ export const register: Register = (on, options) => {
               ))}
               {r.digest.habits.length === 0 && <Text dimColor>No costly habits stood out.</Text>}
             </Box>
+          )}
+          {r.cache.read + r.cache.write + r.cache.fresh > 0 && (
+            <Box flexDirection="column">
+              <Text bold>Prompt cache, last 7 days</Text>
+              <Text>
+                {`${Math.round((r.cache.read / (r.cache.read + r.cache.write + r.cache.fresh)) * 100)}% of input was read from the cache`}
+                {r.cache.saved > 0 ? (
+                  <Text color="success">{` · saved about ${m(r.cache.saved)}`}</Text>
+                ) : (
+                  ""
+                )}
+                {r.cache.premium > 0 ? (
+                  <Text dimColor>{` · writing it cost about ${m(r.cache.premium)} extra`}</Text>
+                ) : (
+                  ""
+                )}
+              </Text>
+              <Text dimColor>Rough figures, for models the price table knows.</Text>
+            </Box>
+          )}
+          {r.unpriced.length > 0 && (
+            <Text dimColor>
+              {`Priced as a guess (not in the price table): ${r.unpriced.join(", ")}`}
+            </Text>
           )}
           {r.score.n > 0 && (
             <Box flexDirection="column">

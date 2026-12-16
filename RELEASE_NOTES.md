@@ -1,9 +1,9 @@
 # Release Notes
 
-## 0.4.1 — Pre-release
+## 0.5.0 — Pre-release
 
-Cost Guard 0.4.1 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 23 hook tests, validation and formatting checks. It has
+Cost Guard 0.5.0 is a **pre-1.0 release**. It is feature-complete against
+`PRD.md` and passes its 30 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -24,9 +24,11 @@ the small-model sizing call (about six seconds for `/spend <task>`), the limit
 gate stopping a task when nobody can answer the question, and the subagent cap.
 
 A headless session draws nothing and cannot answer a question. Still unverified:
-the band and its layout, the pane and its buttons, the pause question's four
-answers, the feedback question, the Sonnet and effort tips, and "Edit it" on a
-rewrite. These are the manual checks in `TEST_STRATEGY.md` section 5.
+the band and its layout (including the plan-limit row added in 0.5.0), the pane
+and its buttons and the report sections added in 0.5.0, the notice sent with
+`notify` on, the pause question's four answers, the feedback question, the
+Sonnet and effort tips, and "Edit it" on a rewrite. These are the manual checks
+in `TEST_STRATEGY.md` section 5.
 
 ---
 
@@ -65,14 +67,31 @@ same task.
 
 ### Price table gaps
 
-For past transcripts only: Haiku 5.5's higher price above 100K tokens is not
-modelled; cache-read rates for older models are assumed to be 10% of input;
-unknown models are priced as Sonnet 5.5.
+A `prices.json` file can correct any of these. For past transcripts and cache
+figures only: Haiku 5.5's higher price above 100K tokens is not modelled;
+cache-read rates for older models are assumed to be 10% of input; unknown models
+are priced as Sonnet 5.5.
 
 ### Past chats carry no size
 
 `/spend learn` records a model family for each past task, not a size.
 Size-matched estimates build up only from tasks tracked after installation.
+
+### Cache dollars are rough
+
+"Saved" compares cache reads with the uncached input price. "Extra" assumes
+every cache write has the five-minute lifetime; one-hour writes cost more and
+are not told apart. Both are shown only for models the price table knows.
+
+### Projects are folders
+
+A project is the folder the session was started in. Two worktrees of one
+repository count as two projects. Tasks logged before 0.5.0 have no project.
+
+### Plan limits are read after a request
+
+A plan window that fills from another device shows up at the next request here,
+not before. Nothing forecasts when a window will run out.
 
 ### Personal and per machine
 
@@ -85,6 +104,27 @@ Listed in `TEST_STRATEGY.md` section 4.
 ---
 
 ## What changed in this release
+
+### 0.5.0
+
+- Spend by project: each task is logged with its project folder; the report, the
+  dashboard and the weekly digest show the week by project.
+- Prompt cache: the report and dashboard show the share of input read from the
+  cache, what that saved and what writing the cache cost.
+- Plan limits: on a subscription basis, one notice when a plan window passes
+  80%, a row in the band, and reset times in the pane.
+- `/spend export json` and `/spend export csv`.
+- `prices.json`: your own prices, and a note in the report when a model was
+  priced as a guess.
+- `/spend set notify on|off`: a notice through Claude Code's notifications when
+  a task waits at a limit or a budget passes 80%. Off by default.
+- The Sonnet offer and the digest's savings now take their ratios from the price
+  table. Today's figures are unchanged.
+- Fixed: the help text said `alert` accepts `off`; it does not.
+- The plugin states the Claude Code version it needs (2.1.348 or later, the only
+  version it has been run on) and ships an icon.
+- Development: the Claude Code CLI used by the checks is now a pinned
+  development dependency. The mod itself still has none.
 
 ### 0.4.1
 
@@ -149,6 +189,10 @@ test; none has been checked in an interactive session.
 Settings, totals and history carry over between versions. Session state from an
 older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
+
+From 0.4.1 to 0.5.0: nothing to do. Ledger rows gain optional fields (`project`,
+`cacheRead`, `cacheWrite`, `fresh`, `saved`, `premium`); older rows are read as
+before.
 
 From 0.4.0 to 0.4.1:
 
