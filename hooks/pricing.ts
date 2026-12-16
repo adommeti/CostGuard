@@ -3,7 +3,12 @@
 // cost ledger. Every figure is an estimate: the bill is the authority.
 // Edit this table if your organization has negotiated rates.
 
-type Price = { input: number; output: number; cacheRead: number };
+import type { EngineInterface } from "claude-code";
+
+export type Price = { input: number; output: number; cacheRead: number };
+
+/** The day this table was written. Prices change; a newer model than this is priced as a guess. */
+export const TABLE_DATE = "2026-11-25";
 
 // Order matters: the first pattern that matches the model id wins.
 const TABLE: ReadonlyArray<readonly [RegExp, Price]> = [
@@ -29,10 +34,64 @@ export type RawUsage = {
   cache_creation?: { ephemeral_5m_input_tokens?: number; ephemeral_1h_input_tokens?: number };
 };
 
+// Rows from the person's own prices file. They are tried before the table.
+let custom: ReadonlyArray<readonly [string, Price]> = [];
+
+const rowOf = (id: string): Price | undefined =>
+  custom.find(([part]) => id.includes(part))?.[1] ?? TABLE.find(([p]) => p.test(id))?.[1];
+
 export function priceOf(model: string): Price {
-  const id = model.toLowerCase();
-  for (const [pattern, price] of TABLE) if (pattern.test(id)) return price;
-  return FALLBACK;
+  return rowOf(model.toLowerCase()) ?? FALLBACK;
+}
+
+/** False for a model priced by the fallback: its figures are a guess. */
+export const isKnown = (model: string) => rowOf(model.toLowerCase()) !== undefined;
+
+/** Whether a prices file is in use. */
+export const isCustom = () => custom.length > 0;
+
+// The current model of each family, for comparing families by price.
+const CURRENT: Record<string, string> = {
+  haiku: "haiku-5-5",
+  sonnet: "sonnet-5-5",
+  opus: "opus-5-5",
+  fable: "fable-5-2",
+};
+
+/** How many times the input price of one model family another's is: Opus over Sonnet is 2. */
+export function ratioOf(tier: string, base: string): number {
+  const a = CURRENT[tier];
+  const b = CURRENT[base];
+  if (!a || !b) return 1;
+  const over = priceOf(b).input;
+  return over > 0 ? priceOf(a).input / over : 1;
+}
+
+const isRate = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
+
+/**
+ * Reads the person's prices file, if there is one:
+ * { "models": { "opus-5-5": { "input": 4, "output": 20, "cacheRead": 0.2 } } }
+ * A name matches any model id that contains it. Dollars per million tokens.
+ * "bad" means the file was there and could not be used; built-in prices stand.
+ */
+export async function loadPrices($: EngineInterface, path: string): Promise<"none" | "ok" | "bad"> {
+  custom = [];
+  if (!(await $.fs.exists(path).catch(() => false))) return "none";
+  try {
+    const v = JSON.parse(String(await $.fs.read(path))) as { models?: unknown };
+    if (!v.models || typeof v.models !== "object") return "bad";
+    const rows: [string, Price][] = [];
+    for (const [name, r] of Object.entries(v.models as Record<string, Partial<Price>>)) {
+      if (!name.trim() || !isRate(r?.input) || !isRate(r?.output)) return "bad";
+      const cacheRead = isRate(r.cacheRead) ? r.cacheRead : r.input * 0.1;
+      rows.push([name.trim().toLowerCase(), { input: r.input, output: r.output, cacheRead }]);
+    }
+    custom = rows;
+    return rows.length > 0 ? "ok" : "none";
+  } catch {
+    return "bad";
+  }
 }
 
 /** The estimated dollar cost of one API response's usage. */

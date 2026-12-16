@@ -25,6 +25,8 @@ export type Config = {
   feedback: boolean;
   /** Show cost-saving tips: cheaper model or effort, context, prompt rewrites. */
   tips: boolean;
+  /** Send a notice outside the terminal when a task waits at a limit or a budget is nearly spent. */
+  notify: boolean;
 };
 
 /** What the pre-start estimate says about a task. */
@@ -76,6 +78,16 @@ export type Active = {
   ctx: number;
   /** What the task spent re-reading cached chat history, in dollars. */
   reread: number;
+  /** The project folder the session was started in, or null when unknown. */
+  project: string | null;
+  /** Input tokens across every request of the task, subagents included: read from the cache, written to it, and neither. */
+  cacheRead: number;
+  cacheWrite: number;
+  fresh: number;
+  /** What reading from the cache saved against uncached input, in dollars. */
+  saved: number;
+  /** What writing to the cache cost over uncached input, in dollars. */
+  premium: number;
 };
 
 /** The finished task's summary, shown once. */
@@ -113,6 +125,13 @@ export type LedgerRow = {
   reread?: number;
   /** The model the task was handed to part-way, if any. */
   handed?: string;
+  /** The project folder the session was started in. */
+  project?: string;
+  cacheRead?: number;
+  cacheWrite?: number;
+  fresh?: number;
+  saved?: number;
+  premium?: number;
 };
 
 /**
@@ -126,6 +145,9 @@ export type Spend = {
   unit?: "list";
 };
 
+/** One of a subscription plan's rate-limit windows. */
+export type PlanLimit = { kind: string; percent: number; resetsAt: string | null };
+
 /** Running totals for the band and the gates. */
 export type Totals = {
   day: string;
@@ -136,6 +158,8 @@ export type Totals = {
   projected: number;
   /** The day the period budget is reached at this pace, or null. */
   hitDay: string | null;
+  /** The fullest plan window, on a subscription basis; null otherwise. */
+  plan: PlanLimit | null;
 };
 
 /** Today's answers to budget questions. */
@@ -172,7 +196,9 @@ export type Digest = {
   total: number;
   tasks: number;
   byKind: { kind: TaskKind; usd: number }[];
-  top: { text: string; usd: number }[];
+  /** By the name of the project folder; empty when no task recorded one. */
+  byProject: { project: string; usd: number }[];
+  top: { text: string; usd: number; project?: string }[];
   habits: { text: string; saves: number }[];
 };
 
@@ -189,6 +215,15 @@ export type Score = {
   byKind: { kind: TaskKind; n: number; within: number }[];
 };
 
+/** The last seven days of prompt-cache use. Dollar figures are rough and cover only models the price table knows. */
+export type CacheStats = {
+  read: number;
+  write: number;
+  fresh: number;
+  saved: number;
+  premium: number;
+};
+
 /** The dashboard's figures. */
 export type Report = {
   days: DayCost[];
@@ -200,6 +235,9 @@ export type Report = {
   withinP80: number;
   score: Score;
   digest: Digest;
+  cache: CacheStats;
+  /** Models priced as a guess because the price table does not know them. */
+  unpriced: string[];
 };
 
 export type Panel =
