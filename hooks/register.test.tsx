@@ -40,6 +40,8 @@ function world(on: any, answers: string[] = []) {
     usd: 0,
     modelCalls: 0,
     models: [] as string[],
+    efforts: [] as unknown[],
+    options: [] as string[][],
     asked: [] as string[],
     store: {} as Record<string, unknown>,
     toasts: [] as string[],
@@ -55,6 +57,7 @@ function world(on: any, answers: string[] = []) {
     if (e.tool !== "AskUserQuestion") return { result: {} };
     const question = String(e.questions?.[0]?.question ?? "");
     w.asked.push(question);
+    w.options.push((e.questions?.[0]?.options ?? []).map((o: any) => String(o.label)));
     const a = answers.shift();
     if (a === undefined) return { deny: "dismissed" };
     return { result: { questions: e.questions, answers: { [question]: a } } };
@@ -69,12 +72,17 @@ function world(on: any, answers: string[] = []) {
     w.store[e.key] = e.value;
     return { value: undefined };
   });
+  on("store.delete", (_: unknown, e: any) => {
+    delete w.store[e.key];
+    return { value: undefined };
+  });
   on("prompt.submit", (_: unknown, e: any) => ({ text: e.text }));
   on("turn.start", (_: unknown, e: any) => ({ turnId: e.turnId }));
   on("turn.complete", (_: unknown, e: any) => ({ text: e.answer }));
   on("turn.step", async function* (_: unknown, e: any) {
     w.modelCalls += 1;
     w.models.push(e.model);
+    w.efforts.push(e.effort);
     w.usd += w.stepUsd; // each model request costs $1.20 unless a test says otherwise
     return {
       turnId: e.turnId,
@@ -261,7 +269,7 @@ test("a far-off estimate asks one tap, the answer teaches, and the scorecard sho
   await band.press({ key: "fb-off" });
   await band.unmount();
   // "Estimate was off": the task now counts three times.
-  expect((w.store.history as any).samples.filter((s: any) => s.usd === 6).length).toBe(3);
+  expect((w.store.samples as any).filter((s: any) => s.usd === 6).length).toBe(3);
   expect((w.store.calib as any).ratios.length).toBe(1);
 
   await $.command.run(spend("report"));
@@ -372,4 +380,240 @@ test("subagents asking for Opus run on Sonnet", async ($, on) => {
     model: "opus",
   } as never);
   expect(model).toBe("sonnet");
+});
+
+// ---------------------------------------------------------------- 0.4.1: figures and learning
+
+const NOW = 1_764_000_000_000;
+const finish = ($: any, turnId = "t1", isAborted = false) =>
+  $.turn.complete({
+    turnId,
+    answer: "done",
+    durationMs: 5,
+    isAborted,
+    reason: isAborted ? "aborted" : "answer",
+  } as never);
+
+/** Lets work the hooks started without waiting (sizing, a scan of past chats) run to its end. */
+async function until(isDone: () => boolean): Promise<void> {
+  for (let i = 0; i < 50 && !isDone(); i += 1) await settle();
+  await settle();
+}
+
+/** A ledger kept in memory, and a home folder. */
+function disk(on: any) {
+  const d = { ledger: "" };
+  on("fs.exists", () => ({ value: d.ledger !== "" }));
+  on("fs.read", () => ({ value: d.ledger }));
+  on("fs.stat", () => ({
+    value: { kind: "file" as const, size: d.ledger.length, mtimeMs: 0, isLink: false },
+  }));
+  on("fs.write", (_: unknown, e: any) => {
+    d.ledger = String(e.text ?? e.content ?? "");
+    return { value: undefined };
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  return d;
+}
+
+/** One model request made by a subagent while the main task is running. */
+async function subStep($: any, model: string, effort?: string): Promise<void> {
+  const e = { turnId: "sub1", index: 0, model, effort, messageCount: 1, agentId: "a1" };
+  for await (const c of $.turn.step(e as never)) void c;
+}
+
+test("a hand-off to Sonnet stays in the main chat, and the next pause offers Add $5", async ($, on) => {
+  const w = world(on, ["Finish on Sonnet (+$1.50)", "Add $5", "Add $5"]);
+  await $.command.run(spend("$3 build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await $.turn.start({ turnId: "t1", text: "build a small script" });
+  await step($, 0);
+  await step($, 1);
+  await step($, 2); // handed to Sonnet: limit $4.50, spent $3.60
+  await subStep($, "haiku"); // 3.60 + 1.20 passes 4.50: asks, $5 added
+  expect(w.models).toEqual(["opus", "opus", "sonnet", "haiku"]);
+  // The task is on a cheap model now, so "Finish on Sonnet" is not offered again.
+  expect(w.options[1]).toEqual(["Add $1", "Double the limit", "Add $5", "Stop the task"]);
+  await ui.unmount();
+});
+
+test("an accepted effort tip leaves a subagent's effort alone", async ($, on) => {
+  const w = world(on);
+  on("model.complete", () => ({
+    value: { isAnswered: true, text: "code small clear", usage: USAGE },
+  }));
+  w.store.config = { alertUsd: 0.01 };
+  w.stepUsd = 0.1;
+  // A first turn shows that the chat runs on Sonnet at max effort.
+  const first = { turnId: "t0", index: 0, model: "sonnet", effort: "max", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  let band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  for (let i = 0; i < 50 && !(await band.find({ type: "Button", key: "tip-yes" })); i += 1) {
+    await band.unmount();
+    await settle();
+    band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  }
+  await band.press({ key: "tip-yes" }); // "Use medium effort"
+  await band.unmount();
+  await subStep($, "sonnet", "low");
+  expect(w.efforts.at(-1)).toBe("low");
+  const next = { turnId: "t1", index: 0, model: "sonnet", effort: "max", messageCount: 1 };
+  for await (const c of $.turn.step(next as never)) void c;
+  expect(w.efforts.at(-1)).toBe("medium");
+});
+
+test("changing the cost basis mid-session does not count the session twice", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 5; i += 1) await step($, i); // $6.00 at list prices
+  expect((w.store.spend as any).days["2025-11-24"]).toBe(6);
+  await $.command.run(spend("set discount 50"));
+  // What was counted stays as counted; nothing new was spent.
+  expect((w.store.spend as any).days["2025-11-24"]).toBe(6);
+  await step($, 5); // $1.20 at list prices is $0.60 at half price
+  expect((w.store.spend as any).days["2025-11-24"]).toBe(6.6);
+  // The running task is restated in the new basis: $7.20 at list is $3.60.
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /^\$3\.60/ })).toBeTruthy();
+  await band.unmount();
+});
+
+test("session costs stored before 0.4.1 are read as dollars in the cost basis", async ($, on) => {
+  const w = world(on);
+  // $10 at list prices had been counted as $5 at a 50% discount.
+  w.store.config = { basis: "discount", discountPct: 50, taskLimit: null };
+  w.store.spend = { days: { "2025-11-24": 5 }, sess: { s1: 5 } };
+  w.usd = 10;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $1.20 more at list prices: $0.60
+  expect((w.store.spend as any).days["2025-11-24"]).toBe(5.6);
+  expect((w.store.spend as any).sess.s1).toBe(11.2);
+});
+
+test("/spend learn and /spend forget leave what was learned from tracked tasks", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  on("fs.list", () => ({ value: [] }));
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  await finish($);
+  expect((w.store.samples as any).length).toBe(1);
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  expect((w.store.history as any).scannedAt).toBe(NOW);
+  expect((w.store.samples as any).length).toBe(1);
+  await $.command.run(spend("forget"));
+  expect(w.store.history).toBe(undefined);
+  expect((w.store.samples as any).length).toBe(1);
+});
+
+test("history stored before 0.4.1 is split into tracked and learned samples", async ($, on) => {
+  const w = world(on);
+  w.store.history = {
+    scannedAt: 5,
+    files: 1,
+    days: {},
+    samples: [
+      { kind: "code", usd: 1, day: "2025-11-01", tier: "opus" }, // from a past chat
+      { kind: "code", usd: 2, day: "2025-11-02", tier: "opus", size: "small" }, // tracked
+    ],
+  };
+  await $.command.run(spend("forget"));
+  expect(w.store.history).toBe(undefined);
+  expect((w.store.samples as any).map((s: any) => s.usd)).toEqual([2]);
+});
+
+test("a task learned from past chats includes what its subagents cost", async ($, on) => {
+  const w = world(on);
+  const at = (ms: number) => new Date(NOW - ms).toISOString();
+  const lines = (rows: object[]) => rows.map((r) => JSON.stringify(r)).join("\n");
+  // 100k input tokens on Opus 5.5 at $4 a million: $0.40.
+  const main = lines([
+    { type: "user", timestamp: at(9000), message: { content: "tidy the parser module" } },
+    {
+      type: "assistant",
+      timestamp: at(8000),
+      message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 100_000 } },
+    },
+  ]);
+  // 1M input tokens on Sonnet 5.5 at $2 a million: $2.00.
+  const side = lines([
+    {
+      type: "assistant",
+      timestamp: at(7000),
+      isSidechain: true,
+      message: { id: "m2", model: "claude-sonnet-5-5", usage: { input_tokens: 1_000_000 } },
+    },
+  ]);
+  const entry = (kind: "file" | "dir", name: string, size = 0) => ({
+    kind,
+    name,
+    size,
+    mtimeMs: NOW,
+    isLink: false,
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.list", (_: unknown, e: any) => {
+    const p = String(e.path);
+    if (p.endsWith("/projects")) return { value: [entry("dir", "proj")] };
+    if (p.endsWith("/projects/proj"))
+      return { value: [entry("file", "s1.jsonl", main.length), entry("dir", "s1")] };
+    if (p.endsWith("/s1/subagents")) return { value: [entry("file", "a.jsonl", side.length)] };
+    return { value: [] };
+  });
+  on("fs.read", (_: unknown, e: any) => ({
+    value: String(e.path).includes("subagents") ? side : main,
+  }));
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  const h = w.store.history as any;
+  expect(h.samples.length).toBe(1);
+  expect(h.samples[0].usd).toBe(2.4);
+  expect(h.samples[0].tier).toBe("opus"); // the model of the main chat, not the subagent
+  expect(h.days["2025-11-24"]).toBe(2.4);
+});
+
+test("four raises that are not enough pause the task", async ($, on) => {
+  const w = world(on, ["Add $1", "Add $1", "Add $1", "Add $1"]);
+  w.stepUsd = 6;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $6 spent against the $5 default
+  // The next request would make $12. Four times $1 brings the limit to $9: still passed.
+  expect(await step($, 1)).toContain("Cost Guard paused this task");
+  expect(w.asked.length).toBe(4);
+  expect(w.modelCalls).toBe(1);
+});
+
+test("a stop at the daily budget is recorded as that, not as a task limit", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  const d = disk(on);
+  w.store.config = { dailyBudget: 2, taskLimit: 5, alertUsd: 1 };
+  await $.turn.start({ turnId: "t1", text: "research the market" });
+  await step($, 0);
+  await step($, 1); // today $2.40, over $2
+  await step($, 2);
+  await finish($);
+  expect(d.ledger).toContain('"isStopped":true');
+  expect(d.ledger).toContain('"stoppedBy":"day"');
+  // No question about the task limit: it was not the limit in the way.
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "fb-low" })).toBeFalsy();
+  await band.unmount();
+});
+
+test("a turn that was cut short is logged but not learned from", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  await finish($, "t1", true);
+  expect(d.ledger).toContain('"actual":1.2');
+  expect(d.ledger).toContain('"isAborted":true');
+  expect(w.store.samples).toBe(undefined);
+  expect(w.store.calib).toBe(undefined);
 });

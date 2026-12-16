@@ -17,6 +17,7 @@ import type {
   Panel,
   Report,
   Size,
+  StopCause,
   TaskKind,
   Tip,
   Totals,
@@ -26,6 +27,7 @@ import {
   basisLabel,
   flushSpend,
   fmt,
+  listNow,
   loadConfig,
   loadSpend,
   markOf,
@@ -36,7 +38,6 @@ import {
   spark,
   toneOf,
   totalsOf,
-  usdNow,
 } from "./config";
 import { dashboardHtml } from "./dashboard";
 import {
@@ -48,6 +49,7 @@ import {
   estimate,
   lastDays,
   loadHistory,
+  loadTracked,
   readJsonLines,
   saveHistory,
   scanTranscripts,
@@ -61,8 +63,8 @@ import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
-const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-2" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-4" });
+const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-3" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-5" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-1" });
@@ -369,6 +371,11 @@ async function answerNudge(
 
 // ---------------------------------------------------------------- tasks
 
+/** What the task has cost so far, in the user's dollars. Its baseline is at list prices, so a change of cost basis restates it. */
+async function spentOf($: EngineInterface, c: Config, a: Active): Promise<number> {
+  return Math.max(0, (await listNow($)) - a.startUsd) * multOf(c);
+}
+
 function taskOf(
   o: Offer,
   limit: number | null,
@@ -389,6 +396,7 @@ function taskOf(
     spent: 0,
     lastStep: 0,
     isStopped: false,
+    stoppedBy: null,
     isExplicit,
     model: null,
     size: o.size,
@@ -408,17 +416,16 @@ async function startTask(
   limit: number | null,
   model: string | null = null,
 ): Promise<void> {
-  const c = await loadConfig($);
-  const a = { ...taskOf(o, limit, await usdNow($, c), await $.clock.now(), null, true), model };
+  const a = { ...taskOf(o, limit, await listNow($), await $.clock.now(), null, true), model };
   await update($, active, () => a);
   await update($, panel, (): Panel => ({ view: "home", days: [] }));
   await $.prompt.submit({ text: o.text, asUser: true });
 }
 
-async function finishTask($: EngineInterface, a: Active): Promise<void> {
+async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Promise<void> {
   const c = await loadConfig($);
   const m = fmt(c);
-  const actual = Math.max(0, Math.round(((await usdNow($, c)) - a.startUsd) * 10_000) / 10_000);
+  const actual = Math.round((await spentOf($, c, a)) * 10_000) / 10_000;
   await update($, active, (x) => (x && x.turnId === a.turnId ? null : x));
   await refreshTotals($, c).catch(() => undefined);
   if (actual < 0.0005) return;
@@ -433,6 +440,8 @@ async function finishTask($: EngineInterface, a: Active): Promise<void> {
     limit: a.limit,
     actual,
     isStopped: a.isStopped,
+    ...(a.isStopped && a.stoppedBy ? { stoppedBy: a.stoppedBy } : {}),
+    ...(isAborted ? { isAborted: true } : {}),
     isExplicit: a.isExplicit,
     ...(a.size ? { size: a.size } : {}),
     ...(a.tier ? { tier: a.tier } : {}),
@@ -445,7 +454,8 @@ async function finishTask($: EngineInterface, a: Active): Promise<void> {
   await appendLine($, `${await dataDir($)}/ledger.jsonl`, JSON.stringify(row)).catch(
     () => undefined,
   );
-  if (!a.isStopped) {
+  // A task that was stopped or cut short did not cost what it would have: it teaches nothing.
+  if (!a.isStopped && !isAborted) {
     const sample = {
       kind: a.kind,
       usd: actual,
@@ -466,14 +476,19 @@ async function finishTask($: EngineInterface, a: Active): Promise<void> {
       })
       .catch(() => undefined);
   }
-  // Ask one tap only when it would teach something: a pause, or an estimate far off.
+  // Ask one tap only when it would teach something: a pause at the task's own
+  // limit, or an estimate far off. A budget stop says nothing about the task.
   const why = a.isStopped
-    ? "paused"
-    : actual >= 0.5 && actual > a.p80 * 2
-      ? "over"
-      : a.p50 >= 0.5 && actual < a.p50 / 4
-        ? "under"
-        : null;
+    ? a.stoppedBy === "task"
+      ? "paused"
+      : null
+    : isAborted
+      ? null
+      : actual >= 0.5 && actual > a.p80 * 2
+        ? "over"
+        : a.p50 >= 0.5 && actual < a.p50 / 4
+          ? "under"
+          : null;
   await update($, nudge, (): Nudge | null =>
     c.feedback && why ? { why, actual, p50: a.p50, kind: a.kind, day: row.day } : null,
   );
@@ -497,7 +512,14 @@ async function finishTask($: EngineInterface, a: Active): Promise<void> {
   if (a.isExplicit) {
     await showPane($, {
       view: "done",
-      done: { text: a.text, p50: a.p50, actual, limit: a.limit, isStopped: a.isStopped },
+      done: {
+        text: a.text,
+        p50: a.p50,
+        actual,
+        limit: a.limit,
+        isStopped: a.isStopped,
+        stoppedBy: a.stoppedBy,
+      },
     });
   } else if (actual >= c.alertUsd) {
     $.ui.toast(`That task cost about ${m(actual)} (estimate ${m(a.p50)}).`);
@@ -518,7 +540,7 @@ async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
   const a = await read($, active);
   if (a) {
     if (a.isStopped) return { kind: "stopped" };
-    const spent = Math.max(0, (await usdNow($, c)) - a.startUsd);
+    const spent = await spentOf($, c, a);
     // The next request will cost about what the last one did.
     if (a.limit !== null && spent + Math.max(a.lastStep, 0.005) >= a.limit)
       return { kind: "task", spent, limit: a.limit };
@@ -561,13 +583,15 @@ async function resolveGate(
   model: string,
 ): Promise<"go" | "stop"> {
   const m = fmt(c);
+  const stoppedBy: StopCause = v.kind === "day" || v.kind === "period" ? v.kind : "task";
   const stop = async (why: string) => {
-    await update($, active, (x) => (x ? { ...x, isStopped: true } : x));
+    await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
     $.ui.toast(why);
     return "stop" as const;
   };
   if (v.kind === "task") {
-    const isCheap = /sonnet|haiku/i.test(model);
+    // A task already handed to Sonnet is on a cheap model, whatever the request asked for.
+    const isCheap = /sonnet|haiku/i.test((await read($, active))?.model ?? model);
     const bump = Math.max(0.5, round2(v.limit * 0.5));
     const third = isCheap ? "Add $5" : `Finish on Sonnet (+${m(bump)})`;
     const ans = await ask(
@@ -880,9 +904,11 @@ export const register: Register = (on, options) => {
     }
     if (word === "forget") {
       await $.store.set("consent", "no");
+      // Sets aside what tracked tasks taught first, so only what past chats taught is deleted.
+      await loadTracked($);
       await $.store.delete("history").catch(() => undefined);
       return say(
-        "Cost Guard will not read past chats, and what it learned is deleted. Starter figures are used from now on.",
+        "Cost Guard will not read past chats, and what it learned from them is deleted. Estimates keep what tracked tasks have taught.",
       );
     }
     if (word === "stop") {
@@ -926,14 +952,7 @@ export const register: Register = (on, options) => {
       } else {
         const c = await loadConfig($);
         const o = estimate(e.text || "continue", await loadHistory($), null, await hintOf($));
-        const task = taskOf(
-          o,
-          c.taskLimit,
-          await usdNow($, c),
-          await $.clock.now(),
-          e.turnId,
-          false,
-        );
+        const task = taskOf(o, c.taskLimit, await listNow($), await $.clock.now(), e.turnId, false);
         await update($, active, () => task);
         // The small model's reading arrives a moment later and sharpens the estimate.
         if (c.sizing && e.text) void resize($, e.turnId, e.text).catch(() => undefined);
@@ -946,11 +965,18 @@ export const register: Register = (on, options) => {
   on("turn.step", async function* ($, e, next) {
     const c = await loadConfig($);
     let isHalted = false;
-    for (let i = 0; i < 4 && !isHalted; i += 1) {
+    for (let asks = 0; !isHalted; asks += 1) {
       const v = await verdictOf($, c);
       if (v.kind === "ok") break;
       if (v.kind === "stopped") isHalted = true;
-      else isHalted = (await askOnce(() => resolveGate($, c, v, e.model))) === "stop";
+      else if (asks < 4) isHalted = (await askOnce(() => resolveGate($, c, v, e.model))) === "stop";
+      else {
+        // Four answers and a limit is still in the way: the safe reading is not to spend.
+        const stoppedBy: StopCause = v.kind;
+        await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
+        $.ui.toast("Cost Guard paused: after four answers a limit was still in the way.");
+        isHalted = true;
+      }
     }
     if (isHalted) {
       const msg =
@@ -980,19 +1006,22 @@ export const register: Register = (on, options) => {
         await update($, active, (x) => (x && x.turnId === a!.turnId ? { ...x, tier, effort } : x));
       }
     }
-    const before = a ? Math.max(0, (await usdNow($, c)) - a.startUsd) : 0;
+    const before = a ? await spentOf($, c, a) : 0;
+    // A hand-off is for the main chat. A subagent keeps the model and effort it
+    // asked for, so a hand-off can never raise one.
+    const hand = e.agentId === undefined ? a : null;
     const result = yield* next(
-      a && (a.model || a.effortTo)
+      hand && (hand.model || hand.effortTo)
         ? {
             ...e,
-            ...(a.model ? { model: a.model } : {}),
-            ...(a.effortTo ? { effort: a.effortTo } : {}),
+            ...(hand.model ? { model: hand.model } : {}),
+            ...(hand.effortTo ? { effort: hand.effortTo } : {}),
           }
         : e,
     );
     const task = a;
     if (task) {
-      const after = Math.max(0, (await usdNow($, c)) - task.startUsd);
+      const after = await spentOf($, c, task);
       // What this request was answered over, and what re-reading cached history cost.
       const u = e.agentId === undefined ? result.usage : null;
       const ctx = u
@@ -1046,7 +1075,7 @@ export const register: Register = (on, options) => {
     const r = await next(e);
     if (e.agentId === undefined) {
       const a = await read($, active);
-      if (a && a.turnId === e.turnId) await finishTask($, a);
+      if (a && a.turnId === e.turnId) await finishTask($, a, e.isAborted === true);
     }
     return r;
   });
@@ -1329,7 +1358,11 @@ export const register: Register = (on, options) => {
       const d = p.done;
       const isOver = d.actual > d.p50;
       const verdict = d.isStopped
-        ? `Paused at the ${m(d.limit ?? 0)} limit.`
+        ? d.stoppedBy === "day"
+          ? "Paused at the daily budget."
+          : d.stoppedBy === "period"
+            ? "Paused at the weekly or monthly budget."
+            : `Paused at the ${m(d.limit ?? 0)} limit.`
         : isOver
           ? "Went over the estimate."
           : "Came in under the estimate.";

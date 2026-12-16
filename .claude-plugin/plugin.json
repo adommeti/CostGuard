@@ -1,6 +1,6 @@
 {
   "name": "cost-guard",
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Tracks what every task costs, estimates it up front, pauses and asks before a task, daily or longer budget is passed, keeps subagents on Sonnet or Haiku, and shows a themed band and dashboard. All figures are local estimates.",
   "license": "MIT",
   "author": {

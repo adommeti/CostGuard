@@ -42,21 +42,28 @@ checked by hand. See section 5.
 
 ## 3. What the hook tests cover
 
-| Area                                  | Test                                                                                             |
-| ------------------------------------- | ------------------------------------------------------------------------------------------------ |
-| Estimate before start                 | `/spend <task>` shows an estimate with start buttons                                             |
-| Silent tracking, default limit, pause | every prompt is tracked with the default $5 limit, and the pause asks first                      |
-| Continue in place                     | "Add $1" lets the task continue in place                                                         |
-| Model hand-off                        | "Finish on Sonnet" hands the rest of the task to Sonnet                                          |
-| Daily budget, band                    | a daily budget pauses and asks, and the band shows the task                                      |
-| Ledger and totals                     | finishing a task logs it and counts it into today                                                |
-| Home pane, dashboard                  | `/spend` opens the home pane with budgets, and the dashboard draws                               |
-| Small-model sizing                    | the small model sizes a task, for `/spend` and for tracked prompts                               |
-| Feedback, calibration, scorecard      | a far-off estimate asks one tap, the answer teaches, and the scorecard shows                     |
-| Sonnet offer, rewrite                 | a routine, vague `/spend` task offers Sonnet and a tighter prompt                                |
-| Context tip, weekly digest            | a task that mostly re-reads a long chat gets a /compact tip, and the week digest names the habit |
-| Settings                              | `/spend set` changes one setting                                                                 |
-| Subagent cap                          | subagents asking for Opus run on Sonnet                                                          |
+| Area                                  | Test                                                                                                                                            |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| Estimate before start                 | `/spend <task>` shows an estimate with start buttons                                                                                            |
+| Silent tracking, default limit, pause | every prompt is tracked with the default $5 limit, and the pause asks first                                                                     |
+| Continue in place                     | "Add $1" lets the task continue in place                                                                                                        |
+| Model hand-off                        | "Finish on Sonnet" hands the rest of the task to Sonnet                                                                                         |
+| Daily budget, band                    | a daily budget pauses and asks, and the band shows the task                                                                                     |
+| Ledger and totals                     | finishing a task logs it and counts it into today                                                                                               |
+| Home pane, dashboard                  | `/spend` opens the home pane with budgets, and the dashboard draws                                                                              |
+| Small-model sizing                    | the small model sizes a task, for `/spend` and for tracked prompts                                                                              |
+| Feedback, calibration, scorecard      | a far-off estimate asks one tap, the answer teaches, and the scorecard shows                                                                    |
+| Sonnet offer, rewrite                 | a routine, vague `/spend` task offers Sonnet and a tighter prompt                                                                               |
+| Context tip, weekly digest            | a task that mostly re-reads a long chat gets a /compact tip, and the week digest names the habit                                                |
+| Settings                              | `/spend set` changes one setting                                                                                                                |
+| Subagent cap                          | subagents asking for Opus run on Sonnet                                                                                                         |
+| Hand-off scope                        | a hand-off to Sonnet stays in the main chat, and the next pause offers Add $5; an accepted effort tip leaves a subagent's effort alone          |
+| Cost basis change                     | changing the cost basis mid-session does not count the session twice; session costs stored before 0.4.1 are read as dollars in the cost basis   |
+| Learn and forget                      | /spend learn and /spend forget leave what was learned from tracked tasks; history stored before 0.4.1 is split into tracked and learned samples |
+| Transcript scan                       | a task learned from past chats includes what its subagents cost                                                                                 |
+| Gate after four answers               | four raises that are not enough pause the task                                                                                                  |
+| Budget stop                           | a stop at the daily budget is recorded as that, not as a task limit                                                                             |
+| Cut-short turn                        | a turn that was cut short is logged but not learned from                                                                                        |
 
 ## 4. Known gaps in automated coverage
 

@@ -4,6 +4,16 @@ const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
+function resultOf(t: Report["tasks"][number]): string {
+  if (t.isStopped)
+    return t.stoppedBy === "day"
+      ? "paused at daily budget"
+      : t.stoppedBy === "period"
+        ? "paused at longer budget"
+        : "paused at limit";
+  return t.isAborted ? "cut short" : "finished";
+}
+
 function bars(r: Report): string {
   const w = 720;
   const h = 220;
@@ -34,7 +44,7 @@ export function dashboardHtml(r: Report, generatedAt: string): string {
     .reverse()
     .map(
       (t) =>
-        `<tr><td>${esc(t.day)}</td><td>${esc(t.text)}</td><td>${esc(t.kind)}</td><td class="num">${usd(t.p50)}</td><td class="num">${usd(t.actual)}</td><td class="num">${t.limit === null ? "—" : usd(t.limit)}</td><td>${t.isStopped ? "paused at limit" : "finished"}</td></tr>`,
+        `<tr><td>${esc(t.day)}</td><td>${esc(t.text)}</td><td>${esc(t.kind)}</td><td class="num">${usd(t.p50)}</td><td class="num">${usd(t.actual)}</td><td class="num">${t.limit === null ? "—" : usd(t.limit)}</td><td>${resultOf(t)}</td></tr>`,
     )
     .join("\n");
   return `<!doctype html>

@@ -117,7 +117,8 @@ budget, and a longer budget.
   there are not. With little history it uses starter figures.
 - **Past chats.** `/spend learn` asks permission, then reads your last 30 days
   of Claude Code chats on this computer to seed the history. `/spend forget`
-  deletes what it learned.
+  deletes what it learned from them, and keeps what it learned from tasks it
+  tracked itself.
 - **Feedback.** When a task cost far more or less than estimated, or was paused,
   the band asks one question.
 

@@ -37,7 +37,9 @@ Guard adds a second, smaller request; it adds no new recipient.
 ## 4. Data read from past chats
 
 - Read only after the person answers yes to `/spend learn`. Consent is stored
-  and can be withdrawn with `/spend forget`, which deletes what was learned.
+  and can be withdrawn with `/spend forget`, which deletes what was learned from
+  them. What Cost Guard learned from tasks it tracked itself is kept; it holds
+  no prompt text.
 - Scope: transcripts modified in the last 30 days, at most 600 files, the last 4
   MB of each.
 - Kept: the kind, model family, cost and day of each task. Prompt text is used
@@ -76,8 +78,9 @@ attach the dashboard to a ticket or message without reading it first.
 Cost Guard rewrites the model of a request in three cases only: the subagent
 cap, "Finish on Sonnet" at a pause, and an accepted Sonnet tip. It rewrites
 effort only on an accepted effort tip. Each is either a setting the person can
-turn off or a button the person pressed. It never raises a model or an effort
-level.
+turn off or a button the person pressed. A hand-off changes the main chat's
+requests only; a subagent keeps the model and effort it asked for. It never
+raises a model or an effort level.
 
 ## 9. Fail open
 

@@ -1,9 +1,9 @@
 # Release Notes
 
-## 0.4.0 — Pre-release
+## 0.4.1 — Pre-release
 
-Cost Guard 0.4.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 13 hook tests, validation and formatting checks. It has
+Cost Guard 0.4.1 is a **pre-1.0 release**. It is feature-complete against
+`PRD.md` and passes its 23 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -86,6 +86,29 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 ## What changed in this release
 
+### 0.4.1
+
+Fixes to figures and to what is learned. No new features. Each fix has a hook
+test; none has been checked in an interactive session.
+
+- A hand-off to Sonnet, or to medium effort, now applies to the main chat only.
+  It used to be applied to subagents too, and could move one from Haiku to
+  Sonnet or from low effort to medium.
+- Changing the cost basis in the middle of a session no longer adds the
+  session's cost to today a second time.
+- `/spend forget` deletes only what was learned from past chats, and
+  `/spend learn` replaces only that. What tracked tasks have taught is kept.
+- A task learned from past chats now includes what its subagents cost.
+- When four answers at a pause still leave a limit in the way, the task pauses.
+  It used to send the request.
+- After a hand-off to Sonnet, a later pause offers "Add $5", not "Finish on
+  Sonnet" again.
+- A stop at the daily, weekly or monthly budget is recorded as that. It is no
+  longer logged as a task-limit pause and no longer asks whether the task limit
+  was too low.
+- A turn that was cut short is logged, marked as such, and left out of estimates
+  and the scorecard.
+
 ### 0.4.0
 
 - Tips: Sonnet and medium-effort offers, context and cache notes, prompt
@@ -126,6 +149,18 @@ Listed in `TEST_STRATEGY.md` section 4.
 Settings, totals and history carry over between versions. Session state from an
 older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
+
+From 0.4.0 to 0.4.1:
+
+- Samples are sorted once into those learned from past chats and those from
+  tracked tasks. A sample with a size or an effort is taken as tracked; with no
+  scan on record, all are. A tracked task that had neither, stored after a scan,
+  is kept as learned and goes with `/spend forget`.
+- Session costs are now remembered at list prices. Totals for past days stay as
+  they were counted. A day that was double-counted by a change of cost basis
+  under 0.4.0 is not corrected.
+- Ledger rows gain `stoppedBy` and `isAborted`. Older rows have neither and are
+  read as before.
 
 ## Reporting problems
 
