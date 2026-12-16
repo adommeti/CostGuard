@@ -102,6 +102,22 @@ Team reporting is out of scope (section 8).
 - FR-25: `/spend export` writes a self-contained HTML dashboard with no scripts
   and no network requests.
 
+### 4.9 Reporting and reach (0.5.0)
+
+- FR-26: Each task is logged with the project folder the session was started in.
+  Reports show the last seven days by project.
+- FR-27: Reports show the share of input read from the prompt cache, what that
+  saved and what writing the cache cost, as rough figures.
+- FR-28: On a subscription basis, one notice when a plan window passes 80%, with
+  its reset time. Plan limits never pause a task.
+- FR-29: `/spend export json` and `/spend export csv` write tasks and daily
+  totals to local files.
+- FR-30: A local `prices.json` overrides or adds prices. A model priced as a
+  guess is named in the report.
+- FR-31: With `notify` on, a notice is sent through Claude Code's own
+  notifications when a task waits at a limit or a budget passes 80%. Off by
+  default.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent.
@@ -126,6 +142,7 @@ Team reporting is out of scope (section 8).
 | Tips                           | On              |
 | Emoji                          | Off             |
 | Subagent cap                   | On              |
+| Notices outside the terminal   | Off             |
 
 ## 7. Success measures
 

@@ -1,6 +1,7 @@
 # Enhancement Plan: Where Cost Guard Could Grow
 
-- Status: E1 done in 0.4.1; E2 to E8 proposed, not started
+- Status: E1 done in 0.4.1; E2 to E8 done in 0.5.0, with E8 built on the
+  engine's own notifications instead of a webhook (see ADR-005)
 - Date: 2026-12-16
 - Builds on: `docs/ARCHITECTURE-NOTES.md` (defect numbers below refer to its
   section 4.1)

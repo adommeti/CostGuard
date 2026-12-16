@@ -21,6 +21,7 @@ session are reached only through the engine interface, `$`.
 | History and estimates | `hooks/history.ts`   | Keyword classifier, transcript scanner, estimator, scorecard, weekly digest, file helpers        |
 | Prices                | `hooks/pricing.ts`   | Per-model list prices; the cost formula for past transcripts                                     |
 | Dashboard             | `hooks/dashboard.ts` | The self-contained HTML dashboard                                                                |
+| Exports               | `hooks/export.ts`    | JSON and CSV files of tasks and daily totals                                                     |
 | State contract        | `types/index.d.ts`   | Types for session state and every stored shape                                                   |
 
 ## 3. Repository layout
@@ -59,7 +60,7 @@ Defined in `types/index.d.ts`.
 
 | Event                     | What Cost Guard does                                                                                                                                                    |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session.start`           | Registers `/spend`, counts the session's spend into today, shows a one-time welcome toast                                                                               |
+| `session.start`           | Reads `prices.json`, registers `/spend`, counts the session's spend into today, shows a one-time welcome toast                                                          |
 | `command.run` (`spend`)   | Home pane, setup, single settings, report, export, learn, forget, stop, or an estimate for a task                                                                       |
 | `turn.start`              | Starts tracking the turn as a task, or binds it to a `/spend` task; starts small-model sizing without waiting for it                                                    |
 | `turn.step`               | Runs the limit gates and the pause question before the request; applies a model or effort switch; afterwards updates spend, totals, context size and cache re-read cost |
@@ -121,6 +122,40 @@ are accepted (ADR-001):
 Known gaps in `pricing.ts`: Haiku 5.5's higher price above 100K tokens is not
 modelled; cache-read rates for older models are assumed to be 10% of input;
 unknown models are priced as Sonnet 5.5.
+
+### 8.1 Prices a person can correct
+
+`~/.claude/cost-guard/prices.json` is read at `session.start`:
+
+```json
+{ "models": { "opus-5-5": { "input": 4, "output": 20, "cacheRead": 0.2 } } }
+```
+
+A name matches any model id that contains it, and is tried before the built-in
+table. Dollars per million tokens; `cacheRead` defaults to a tenth of `input`. A
+file that cannot be used is set aside with one notice and built-in prices stand.
+The file changes only what `pricing.ts` is used for: past transcripts, cache
+figures and the Sonnet offer's ratio. Live cost is still the session's figure.
+
+`isKnown()` says whether a model has a row. Cache dollars are recorded only for
+known models, and the report names models a scan priced by the fallback.
+
+### 8.2 Cache figures
+
+After every request, main chat and subagents, the task adds up input tokens read
+from the cache, written to it, and neither. "Saved" is cache-read tokens times
+the gap between the model's input and cache-read prices. "Extra" is cache-write
+tokens times a quarter of the input price, which assumes the five-minute
+lifetime.
+
+### 8.3 Files for other tools
+
+`/spend export json` writes `export.json`: `schema` (1), `generatedAt`, `basis`,
+`currency`, `days` and `tasks`, where each task is a ledger row.
+`/spend export csv` writes `tasks.csv` and `days.csv`. The ledger row
+(`LedgerRow` in `types/index.d.ts`) is a supported format: a field is only ever
+added as optional, and `schema` rises if one changes meaning or goes away
+(ADR-005).
 
 ## 9. Estimator
 
@@ -184,6 +219,8 @@ the first request (ADR-003).
 | Plugin store `calib`, `tally`, `tips`, `consent`, `welcomed` | Calibration ratios; feedback counts; tips accepted and declined; consent; welcome shown                                                            | Across sessions                        |
 | `~/.claude/cost-guard/ledger.jsonl`                          | One row per task, with the first 160 characters of the prompt                                                                                      | Permanent; rotates to `.old` past 3 MB |
 | `~/.claude/cost-guard/dashboard.html`                        | Last exported dashboard                                                                                                                            | Overwritten on export                  |
+| `~/.claude/cost-guard/export.json`, `tasks.csv`, `days.csv`  | Last export                                                                                                                                        | Overwritten on export                  |
+| `~/.claude/cost-guard/prices.json`                           | The person's own prices; written by the person, only read by Cost Guard                                                                            | Until they delete it                   |
 
 Each session-state atom carries a `shape` version. A shape change makes a reload
 start that value afresh, so new code never reads an old value's layout.

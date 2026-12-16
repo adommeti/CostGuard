@@ -51,11 +51,11 @@ npm run check
 
 runs, in order:
 
-| Script         | Command                    | What it proves                                         |
-| -------------- | -------------------------- | ------------------------------------------------------ |
-| `format:check` | `prettier --check .`       | Formatting                                             |
-| `validate`     | `claude plugin validate .` | Manifest, marketplace file, type check, state contract |
-| `test`         | `claude plugin test .`     | The hook tests                                         |
+| Script         | Command                             | What it proves                                         |
+| -------------- | ----------------------------------- | ------------------------------------------------------ |
+| `format:check` | `prettier --check .`                | Formatting                                             |
+| `validate`     | `claude plugin validate --strict .` | Manifest, marketplace file, type check, state contract |
+| `test`         | `claude plugin test .`              | The hook tests                                         |
 
 `npm run format` rewrites files in place.
 
@@ -92,15 +92,15 @@ test("a daily budget pauses and asks", async ($, on) => {
 
 Constants a change is likely to touch, all in `hooks/`:
 
-| Constant                     | File                                                 | Meaning                          |
-| ---------------------------- | ---------------------------------------------------- | -------------------------------- |
-| `DEFAULTS`                   | `config.ts`                                          | Every setting's default          |
-| `STARTER`                    | `history.ts`                                         | Starter estimates by kind        |
-| `SIZE_FACTOR`, `TIER_FACTOR` | `history.ts`                                         | Scaling by size and model family |
-| `TABLE`                      | `pricing.ts`                                         | Per-model list prices            |
-| Sizing and rewrite prompts   | `register.tsx` (`sizeUp`, `rewriteOf`)               | What the small model is asked    |
-| Feedback thresholds          | `register.tsx` (`finishTask`)                        | When the question is raised      |
-| Tip thresholds               | `register.tsx` (`resize`, `turn.step`, `finishTask`) | When each tip is raised          |
+| Constant                     | File                                                 | Meaning                                                                      |
+| ---------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------- |
+| `DEFAULTS`                   | `config.ts`                                          | Every setting's default                                                      |
+| `STARTER`                    | `history.ts`                                         | Starter estimates by kind                                                    |
+| `SIZE_FACTOR`, `TIER_FACTOR` | `history.ts`                                         | Scaling by size and model family                                             |
+| `TABLE`, `CURRENT`           | `pricing.ts`                                         | Per-model list prices; the model that stands for each family in price ratios |
+| Sizing and rewrite prompts   | `register.tsx` (`sizeUp`, `rewriteOf`)               | What the small model is asked                                                |
+| Feedback thresholds          | `register.tsx` (`finishTask`)                        | When the question is raised                                                  |
+| Tip thresholds               | `register.tsx` (`resize`, `turn.step`, `finishTask`) | When each tip is raised                                                      |
 
 Changing a price in `TABLE` affects only past-transcript pricing and cache
 re-read figures. Live cost comes from Claude Code.

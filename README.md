@@ -7,11 +7,11 @@ what it did cost, and pauses to ask before a task, daily, weekly or monthly
 budget is passed. It learns from every finished task and suggests cheaper ways
 to work. It has no dependencies and keeps everything on your computer.
 
-[![Release](https://img.shields.io/badge/release-0.4.1-blue)](RELEASE_NOTES.md)
+[![Release](https://img.shields.io/badge/release-0.5.0-blue)](RELEASE_NOTES.md)
 [![Platform](https://img.shields.io/badge/platform-Claude%20Code-lightgrey)](docs/INSTALLATION.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-> **This is a pre-1.0 release.** 0.4.1 is feature-complete against its spec and
+> **This is a pre-1.0 release.** 0.5.0 is feature-complete against its spec and
 > passes its test suite, but it has had little use in live sessions. Every
 > dollar figure is a client-side estimate; the invoice is the authority. Read
 > the [Release Notes](RELEASE_NOTES.md) before relying on it.
@@ -92,6 +92,29 @@ can be turned off in the plugin's settings.
 `/spend` opens today, budgets and a 7-day sparkline. `/spend report` adds 14
 days, recent tasks, the weekly digest and an accuracy scorecard. `/spend export`
 saves the same as a self-contained HTML page.
+
+### Spend by project, and what the cache saved
+
+Each task is logged with the project folder it ran in, and the report shows the
+week by project. It also shows how much of your input was read from the prompt
+cache, and roughly what that saved and what re-writing the cache cost.
+
+### Plan limits, for subscriptions
+
+On a subscription basis, Cost Guard says once when a plan window (5-hour or
+weekly) passes 80%, and when it resets.
+
+### Your data, in files
+
+`/spend export json` and `/spend export csv` save tasks and daily totals for a
+spreadsheet or another tool. A `prices.json` file in Cost Guard's folder
+corrects a price or adds a model the built-in table does not know.
+
+### A notice when a task is waiting
+
+Off by default. `/spend set notify on` sends a notice through Claude Code's own
+notifications when a task pauses at a limit or a budget passes 80%. Nothing is
+sent over the network.
 
 ## Installation
 

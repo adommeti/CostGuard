@@ -4,12 +4,12 @@
 
 Cost Guard draws in four places. Each has one job.
 
-| Surface                 | Job                                      | When it shows                                  |
-| ----------------------- | ---------------------------------------- | ---------------------------------------------- |
-| Band (above the prompt) | Live status, the feedback question, tips | Only when there is something to say            |
-| Pane (side panel)       | Estimates, reports, settings summary     | On `/spend` commands                           |
-| Question dialog         | Pause-and-ask at a limit; setup          | When a limit is reached; on `/spend setup`     |
-| Toast                   | One-line notices                         | Welcome, 80% of a budget, finished costly task |
+| Surface                 | Job                                      | When it shows                                                 |
+| ----------------------- | ---------------------------------------- | ------------------------------------------------------------- |
+| Band (above the prompt) | Live status, the feedback question, tips | Only when there is something to say                           |
+| Pane (side panel)       | Estimates, reports, settings summary     | On `/spend` commands                                          |
+| Question dialog         | Pause-and-ask at a limit; setup          | When a limit is reached; on `/spend setup`                    |
+| Toast                   | One-line notices                         | Welcome, 80% of a budget or plan window, finished costly task |
 
 ## 2. The band
 
@@ -30,7 +30,12 @@ band threshold.
 - Suffixes appear only when true: `on <model>`, `<level> effort`, `paused`.
 
 When no task qualifies and a daily or longer budget is at 80% or more, the row
-shows that budget instead.
+shows that budget instead. Failing that, on a subscription basis, it shows a
+plan window that is 80% or more used:
+
+```
+▰▰▰▰▰▰▰▱ 5-hour plan limit 85% used · resets 14:30
+```
 
 ### 2.2 Feedback question
 
@@ -81,6 +86,20 @@ Tip: This looks routine. Sonnet would cost about $0.60 instead of $1.20.  4: Use
 A vague request adds a rewritten prompt with three buttons: Use this prompt,
 Edit it, Keep mine. "Edit it" puts `/spend <rewrite>` in the prompt box.
 
+### 3.2 Report view sections
+
+In order: daily bars, recent tasks, This week (total, by kind, by project,
+habits), Prompt cache, a line naming any model priced as a guess, Estimate
+accuracy. A section with nothing to show is left out.
+
+```
+Prompt cache, last 7 days
+57% of input was read from the cache · saved about $0.76 · writing it cost about $0.10 extra
+Rough figures, for models the price table knows.
+```
+
+Only a project folder's own name is shown, never its path.
+
 ## 4. The pause question
 
 Header "Cost Guard". At most four options, as the question dialog allows; a
@@ -95,6 +114,10 @@ typed amount goes under Other.
 
 Dismissing the dialog is the same as Stop. Subagents that reach a limit together
 share one question.
+
+With `notify` on, opening a pause question also sends one notice through Claude
+Code's notifications, for example "Cost Guard: a task is waiting at its $5.00
+limit." It holds amounts and the limit's name, never prompt text.
 
 ## 5. Wording
 
