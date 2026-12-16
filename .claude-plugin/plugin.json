@@ -1,11 +1,19 @@
 {
   "name": "cost-guard",
-  "version": "0.4.1",
-  "description": "Tracks what every task costs, estimates it up front, pauses and asks before a task, daily or longer budget is passed, keeps subagents on Sonnet or Haiku, and shows a themed band and dashboard. All figures are local estimates.",
+  "displayName": "Cost Guard",
+  "version": "0.5.0",
+  "description": "Tracks what every task costs, estimates it up front, pauses and asks before a task, daily or longer budget is passed, keeps subagents on Sonnet or Haiku, and reports spend by project, by day and by prompt-cache use. All figures are local estimates.",
   "license": "MIT",
   "author": {
     "name": "Anantha Dommeti"
   },
+  "homepage": "https://github.com/adommeti/CostGuard",
+  "repository": "https://github.com/adommeti/CostGuard",
+  "keywords": ["cost", "budget", "spend", "usage", "limits", "prompt-cache"],
+  "engines": {
+    "claude-code": ">=2.1.348"
+  },
+  "icon": "./.claude-plugin/icon.png",
   "types": "./types/index.d.ts",
   "userConfig": {
     "capSubagents": {

@@ -1,5 +1,5 @@
-# Weekly update pull requests for the two things this repository pins:
-# the actions the workflows use, and Prettier.
+# Weekly update pull requests for what this repository pins: the actions the
+# workflows use, Prettier, and the Claude Code CLI the checks run on.
 version: 2
 updates:
   - package-ecosystem: github-actions

@@ -7,7 +7,10 @@
   "plugins": [
     {
       "name": "cost-guard",
-      "source": "./"
+      "source": "./",
+      "description": "Spend control for Claude Code: estimates, limits that pause and ask, budgets and reports.",
+      "category": "productivity",
+      "tags": ["cost", "budget", "usage"]
     }
   ]
 }
