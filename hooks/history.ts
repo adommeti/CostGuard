@@ -108,7 +108,7 @@ export function tierOf(model: string | null | undefined): string | undefined {
   return m ? (m[0] === "mythos" ? "fable" : m[0]) : undefined;
 }
 
-/** What a scan of past transcripts found, kept in $.store. */
+/** What a scan of past transcripts found, kept in $.store under `history`. */
 export type History = {
   scannedAt: number;
   files: number;
@@ -116,33 +116,73 @@ export type History = {
   days: Record<string, number>;
 };
 
-const STORE_KEY = "history";
+// Two stores, so that reading past chats again, or forgetting them, never
+// touches what was learned from tasks Cost Guard tracked itself.
+const LEARNED_KEY = "history";
+const TRACKED_KEY = "samples";
 const MAX_SAMPLES = 3000;
 
-export async function loadHistory($: EngineInterface): Promise<History | null> {
-  const v = (await $.store.get(STORE_KEY).catch(() => undefined)) as History | undefined;
+/** What the last scan of past chats found, or null. */
+export async function loadLearned($: EngineInterface): Promise<History | null> {
+  const v = (await $.store.get(LEARNED_KEY).catch(() => undefined)) as History | undefined;
   return v && Array.isArray(v.samples) && typeof v.days === "object" ? v : null;
 }
 
+/** Replaces what was learned from past chats. */
 export async function saveHistory($: EngineInterface, h: History): Promise<void> {
-  await $.store.set(STORE_KEY, { ...h, samples: h.samples.slice(-MAX_SAMPLES) });
+  await $.store.set(LEARNED_KEY, { ...h, samples: h.samples.slice(-MAX_SAMPLES) });
 }
 
-/** Adds one finished task to the stored samples, so estimates keep learning. */
+/** The finished tasks Cost Guard tracked itself. */
+export async function loadTracked($: EngineInterface): Promise<Sample[]> {
+  const v = await $.store.get(TRACKED_KEY).catch(() => undefined);
+  if (Array.isArray(v)) return v as Sample[];
+  // Before 0.4.1 both kinds shared one list. Only a tracked task carries a size
+  // or an effort, and with no scan yet every sample was tracked.
+  const h = await loadLearned($);
+  if (!h) return [];
+  const isTracked = (s: Sample) => h.scannedAt === 0 || Boolean(s.size ?? s.effort);
+  const tracked = h.samples.filter(isTracked);
+  await $.store.set(TRACKED_KEY, tracked).catch(() => undefined);
+  await $.store
+    .set(LEARNED_KEY, { ...h, samples: h.samples.filter((s) => !isTracked(s)) })
+    .catch(() => undefined);
+  return tracked;
+}
+
+/**
+ * Everything estimates draw on: tracked tasks, and tasks learned from past
+ * chats on days Cost Guard tracked nothing itself, so no task counts twice.
+ */
+export async function loadHistory($: EngineInterface): Promise<History | null> {
+  const tracked = await loadTracked($);
+  const h = await loadLearned($);
+  if (!h && tracked.length === 0) return null;
+  const days = new Set(tracked.map((s) => s.day));
+  return {
+    scannedAt: h?.scannedAt ?? 0,
+    files: h?.files ?? 0,
+    days: h?.days ?? {},
+    samples: [...(h?.samples ?? []).filter((s) => !days.has(s.day)), ...tracked],
+  };
+}
+
+/** Adds one finished task to the tracked samples, so estimates keep learning. */
 export async function addSample($: EngineInterface, s: Sample, times = 1): Promise<void> {
-  const h = (await loadHistory($)) ?? { scannedAt: 0, files: 0, samples: [], days: {} };
-  await saveHistory($, {
-    ...h,
-    samples: [...h.samples, ...Array.from({ length: times }, () => s)],
-  });
+  const tracked = await loadTracked($);
+  const more = Array.from({ length: times }, () => s);
+  await $.store.set(TRACKED_KEY, [...tracked, ...more].slice(-MAX_SAMPLES));
 }
 
 /** Takes back the latest sample of this cost: the person said the task was a one-off. */
 export async function dropSample($: EngineInterface, usd: number, day: string): Promise<void> {
-  const h = await loadHistory($);
-  if (!h) return;
-  const at = h.samples.findLastIndex((s) => s.day === day && Math.abs(s.usd - usd) < 0.00005);
-  if (at >= 0) await saveHistory($, { ...h, samples: h.samples.filter((_, i) => i !== at) });
+  const tracked = await loadTracked($);
+  const at = tracked.findLastIndex((s) => s.day === day && Math.abs(s.usd - usd) < 0.00005);
+  if (at >= 0)
+    await $.store.set(
+      TRACKED_KEY,
+      tracked.filter((_, i) => i !== at),
+    );
 }
 
 type Row = {
@@ -180,8 +220,8 @@ async function readTail($: EngineInterface, path: string, size: number): Promise
 
 /**
  * Reads this computer's Claude Code transcripts from the last `daysBack` days:
- * the cost of each task (a typed prompt and everything until the next one)
- * and the cost of each day. Nothing leaves the machine.
+ * the cost of each task (a typed prompt and everything until the next one,
+ * its subagents included) and the cost of each day. Nothing leaves the machine.
  */
 export async function scanTranscripts(
   $: EngineInterface,
@@ -191,19 +231,30 @@ export async function scanTranscripts(
   const home = await homeOf($);
   const root = `${home}/.claude/projects`;
   const cutoff = (await $.clock.now()) - daysBack * 86_400_000;
-  const files: { path: string; size: number; isSub: boolean }[] = [];
+  // `chat` names the main chat a file belongs to: a subagent's file sits in a folder named after it.
+  const files: { path: string; size: number; isSub: boolean; chat: string }[] = [];
 
   for (const proj of await $.fs.list(root).catch(() => [])) {
     if (proj.kind !== "dir") continue;
     const dir = `${root}/${proj.name}`;
     for (const f of await $.fs.list(dir).catch(() => [])) {
       if (f.kind === "file" && f.name.endsWith(".jsonl") && f.mtimeMs >= cutoff)
-        files.push({ path: `${dir}/${f.name}`, size: f.size, isSub: false });
+        files.push({
+          path: `${dir}/${f.name}`,
+          size: f.size,
+          isSub: false,
+          chat: `${dir}/${f.name.slice(0, -".jsonl".length)}`,
+        });
       if (f.kind === "dir") {
         const sub = `${dir}/${f.name}/subagents`;
         for (const s of await $.fs.list(sub).catch(() => [])) {
           if (s.kind === "file" && s.name.endsWith(".jsonl") && s.mtimeMs >= cutoff)
-            files.push({ path: `${sub}/${s.name}`, size: s.size, isSub: true });
+            files.push({
+              path: `${sub}/${s.name}`,
+              size: s.size,
+              isSub: true,
+              chat: `${dir}/${f.name}`,
+            });
         }
       }
     }
@@ -211,7 +262,9 @@ export async function scanTranscripts(
   files.sort((a, b) => Number(a.isSub) - Number(b.isSub));
   const chosen = files.slice(0, 600);
 
-  const samples: Sample[] = [];
+  type Task = { startMs: number; kind: TaskKind; usd: number; day: string; tier?: string };
+  // Main chats are read first, so a subagent's file finds its chat's tasks here.
+  const chats = new Map<string, Task[]>();
   const days: Record<string, number> = {};
   const seen = new Set<string>();
 
@@ -224,17 +277,8 @@ export async function scanTranscripts(
     } catch {
       continue;
     }
-    let task: { kind: TaskKind; usd: number; day: string; tier?: string } | null = null;
-    const close = () => {
-      if (task && task.usd > 0.0005)
-        samples.push({
-          kind: task.kind,
-          usd: Math.round(task.usd * 10_000) / 10_000,
-          day: task.day,
-          ...(task.tier ? { tier: task.tier } : {}),
-        });
-      task = null;
-    };
+    const tasks = chats.get(f.chat) ?? [];
+    if (!f.isSub) chats.set(f.chat, tasks);
     for (const line of text.split("\n")) {
       if (!line) continue;
       let row: Row;
@@ -247,8 +291,7 @@ export async function scanTranscripts(
       if (!Number.isFinite(ms) || ms < cutoff) continue;
       const prompt = f.isSub ? null : promptText(row);
       if (prompt !== null) {
-        close();
-        task = { kind: kindOf(prompt), usd: 0, day: dayOf(ms) };
+        tasks.push({ startMs: ms, kind: kindOf(prompt), usd: 0, day: dayOf(ms) });
         continue;
       }
       if (row.type === "assistant" && row.message?.usage) {
@@ -258,15 +301,27 @@ export async function scanTranscripts(
         const usd = costOf(row.message.model ?? "", row.message.usage);
         const day = dayOf(ms);
         days[day] = (days[day] ?? 0) + usd;
+        // A subagent's request belongs to the task that was running when it was made.
+        const task = f.isSub ? tasks.findLast((t) => t.startMs <= ms) : tasks.at(-1);
         if (task) {
-          const t = task as { usd: number; tier?: string };
-          t.usd += usd;
-          t.tier = tierOf(row.message.model) ?? t.tier;
+          task.usd += usd;
+          // The task's model family is the main chat's.
+          if (!f.isSub) task.tier = tierOf(row.message.model) ?? task.tier;
         }
       }
     }
-    close();
   }
+
+  const samples: Sample[] = [];
+  for (const tasks of chats.values())
+    for (const t of tasks)
+      if (t.usd > 0.0005)
+        samples.push({
+          kind: t.kind,
+          usd: Math.round(t.usd * 10_000) / 10_000,
+          day: t.day,
+          ...(t.tier ? { tier: t.tier } : {}),
+        });
 
   for (const d of Object.keys(days)) days[d] = Math.round(days[d]! * 100) / 100;
   return { scannedAt: await $.clock.now(), files: chosen.length, samples, days };
@@ -400,7 +455,7 @@ export type { LedgerRow };
 
 /** How good the estimates have been, over tasks that ran to their end. */
 export function scoreOf(rows: readonly LedgerRow[]): Score {
-  const done = rows.filter((r) => !r.isStopped && r.actual >= 0.01 && r.p50 > 0);
+  const done = rows.filter((r) => !r.isStopped && !r.isAborted && r.actual >= 0.01 && r.p50 > 0);
   const share = (list: readonly LedgerRow[]) =>
     list.length ? list.filter((r) => r.actual <= r.p80).length / list.length : 0;
   const ratios = done.map((r) => r.actual / r.p50).sort((a, b) => a - b);
@@ -471,7 +526,7 @@ export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
       saves: sum(vague) * 0.2,
     });
   }
-  const paused = week.filter((r) => r.isStopped).length;
+  const paused = week.filter((r) => r.isStopped && (r.stoppedBy ?? "task") === "task").length;
   if (paused >= 3)
     habits.push({
       text: `${paused} tasks were stopped at their limit. If the limit is too low for your work, raise it with /spend set task.`,

@@ -31,10 +31,15 @@ export async function saveConfig($: EngineInterface, c: Config): Promise<void> {
 export const multOf = (c: Config) =>
   c.basis === "discount" ? Math.max(0, 1 - c.discountPct / 100) : 1;
 
+/** The session's cost so far at list prices, as Claude Code counts it. An estimate. */
+export async function listNow($: EngineInterface): Promise<number> {
+  const u = await $.session.usage().catch(() => undefined);
+  return u?.cost?.usd ?? 0;
+}
+
 /** The session's cost so far, in the user's dollars. An estimate. */
 export async function usdNow($: EngineInterface, c: Config): Promise<number> {
-  const u = await $.session.usage().catch(() => undefined);
-  return (u?.cost?.usd ?? 0) * multOf(c);
+  return (await listNow($)) * multOf(c);
 }
 
 /** Formats dollars; on a subscription they are API-equivalent, marked with ≈. */
@@ -75,6 +80,8 @@ let chain: Promise<unknown> = Promise.resolve();
 /**
  * Adds what this session has cost since it was last counted to today's total.
  * Calls run one at a time, so two subagents finishing together count once each.
+ * Sessions are remembered at list prices and only the new spend is converted,
+ * so a change of cost basis counts nothing twice.
  */
 export function flushSpend($: EngineInterface, c: Config): Promise<Spend> {
   const run = chain.then(() => doFlush($, c));
@@ -85,11 +92,16 @@ export function flushSpend($: EngineInterface, c: Config): Promise<Spend> {
 async function doFlush($: EngineInterface, c: Config): Promise<Spend> {
   const s = await loadSpend($);
   const id = (await $.session.id().catch(() => "")) || "unknown";
-  const usd = await usdNow($, c);
-  const seen = s.sess[id] ?? 0;
+  const mult = multOf(c);
+  // Before 0.4.1 session costs were kept in the cost basis: bring them back to list prices once.
+  const isList = s.unit === "list";
+  const old: Record<string, number> = {};
+  for (const [k, n] of Object.entries(s.sess)) old[k] = isList || mult <= 0 ? n : n / mult;
+  const list = await listNow($);
+  const seen = old[id] ?? 0;
   // A session whose cost fell (a /clear) starts counting again from zero.
-  const delta = usd + 0.0001 < seen ? usd : Math.max(0, usd - seen);
-  if (delta === 0 && s.sess[id] !== undefined) return s;
+  const delta = (list + 0.0001 < seen ? list : Math.max(0, list - seen)) * mult;
+  if (delta === 0 && old[id] !== undefined && isList) return s;
   const now = await $.clock.now();
   const today = dayOf(now);
   const cutoff = dayOf(now - 120 * 86_400_000);
@@ -97,9 +109,9 @@ async function doFlush($: EngineInterface, c: Config): Promise<Spend> {
   for (const [d, n] of Object.entries(s.days)) if (d >= cutoff) days[d] = n;
   days[today] = round4((days[today] ?? 0) + delta);
   const sess: Record<string, number> = {};
-  for (const [k, n] of Object.entries(s.sess).slice(-40)) if (k !== id) sess[k] = n;
-  sess[id] = round4(usd);
-  const out = { days, sess };
+  for (const [k, n] of Object.entries(old).slice(-40)) if (k !== id) sess[k] = round4(n);
+  sess[id] = round4(list);
+  const out: Spend = { days, sess, unit: "list" };
   await $.store.set("spend", out).catch(() => undefined);
   return out;
 }

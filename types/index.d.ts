@@ -4,6 +4,9 @@ export type TaskKind = "research" | "code" | "debug" | "review" | "docs" | "data
 /** How big a task looks: minutes, a solid piece of work, or a long multi-step job. */
 export type Size = "small" | "medium" | "large";
 
+/** Which limit a task was stopped at. */
+export type StopCause = "task" | "day" | "period";
+
 /** The user's settings, kept across sessions. */
 export type Config = {
   /** How cost is counted: list prices, list prices less a discount, or a subscription plan. */
@@ -49,12 +52,15 @@ export type Active = {
   p50: number;
   p80: number;
   limit: number | null;
+  /** The session's cost at list prices when the task started. */
   startUsd: number;
   startedAt: number;
   turnId: string | null;
   spent: number;
   lastStep: number;
   isStopped: boolean;
+  /** The limit the task was stopped at, or null while it runs. */
+  stoppedBy: StopCause | null;
   /** Started with /spend, not tracked silently. */
   isExplicit: boolean;
   /** A model the rest of the task was handed to, or null. */
@@ -79,6 +85,7 @@ export type Done = {
   actual: number;
   limit: number | null;
   isStopped: boolean;
+  stoppedBy: StopCause | null;
 };
 
 export type DayCost = { day: string; usd: number };
@@ -93,6 +100,10 @@ export type LedgerRow = {
   limit: number | null;
   actual: number;
   isStopped: boolean;
+  /** The limit a stopped task was stopped at. Rows from before 0.4.1 have none: read them as "task". */
+  stoppedBy?: StopCause;
+  /** The turn was cut short, so its cost is not what the task would have cost. */
+  isAborted?: boolean;
   isExplicit?: boolean;
   size?: Size;
   tier?: string;
@@ -104,8 +115,16 @@ export type LedgerRow = {
   handed?: string;
 };
 
-/** Spend by day, and what each session had cost when last counted. */
-export type Spend = { days: Record<string, number>; sess: Record<string, number> };
+/**
+ * Spend by day in the user's dollars, and what each session had cost when last
+ * counted. Session costs are at list prices once `unit` says so; before 0.4.1
+ * they were in the cost basis of the time.
+ */
+export type Spend = {
+  days: Record<string, number>;
+  sess: Record<string, number>;
+  unit?: "list";
+};
 
 /** Running totals for the band and the gates. */
 export type Totals = {
