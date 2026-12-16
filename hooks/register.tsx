@@ -103,7 +103,9 @@ async function consentOf($: EngineInterface): Promise<"yes" | "no" | undefined> 
 
 async function showPane($: EngineInterface, p: Panel): Promise<void> {
   await update($, panel, () => p);
-  await $.ui.open({ id: PANE, title: TITLE });
+  // A terminal pane takes no key until it has the keyboard, and takes a click
+  // only in fullscreen rendering: ask for the keyboard, or no button can be pressed.
+  await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true });
 }
 
 /** Counts the session's new spend into today and refreshes the running totals. */
@@ -1410,7 +1412,7 @@ export const register: Register = (on, options) => {
       return (
         <Box flexDirection="column" gap={1}>
           <Text>{p.text}</Text>
-          <Button key="ok" label="OK" onPress={close} />
+          <Button key="ok" hotkey="c" autoFocus label="OK (c)" onPress={close} />
         </Box>
       );
     }
@@ -1475,15 +1477,22 @@ export const register: Register = (on, options) => {
           </Box>
           <Text dimColor>{settingsLine(c)} Change with /spend setup. Estimates only.</Text>
           <Box gap={1}>
-            <Button key="report" label="14-day dashboard" onPress={openReport} />
+            <Button
+              key="report"
+              hotkey="d"
+              autoFocus
+              label="14-day dashboard (d)"
+              onPress={openReport}
+            />
             <Button
               key="export"
-              label="Open as web page"
+              hotkey="w"
+              label="Open as web page (w)"
               onPress={async () => {
                 await exportDashboard($);
               }}
             />
-            <Button key="close" label="Close" onPress={close} />
+            <Button key="close" hotkey="c" label="Close (c)" onPress={close} />
           </Box>
         </Box>
       );
@@ -1511,8 +1520,8 @@ export const register: Register = (on, options) => {
           </Text>
           <Text dimColor>Estimates only; your bill is the authority.</Text>
           <Box gap={1}>
-            <Button key="report" label="Dashboard" onPress={openReport} />
-            <Button key="close" label="Close" onPress={close} />
+            <Button key="report" hotkey="d" autoFocus label="Dashboard (d)" onPress={openReport} />
+            <Button key="close" hotkey="c" label="Close (c)" onPress={close} />
           </Box>
         </Box>
       );
@@ -1636,12 +1645,13 @@ export const register: Register = (on, options) => {
           <Box gap={1}>
             <Button
               key="export"
-              label="Open as web page"
+              hotkey="w"
+              label="Open as web page (w)"
               onPress={async () => {
                 await exportDashboard($);
               }}
             />
-            <Button key="close" label="Close" onPress={close} />
+            <Button key="close" hotkey="c" label="Close (c)" onPress={close} />
           </Box>
         </Box>
       );
@@ -1670,8 +1680,10 @@ export const register: Register = (on, options) => {
         <Box flexDirection="column">
           <Button
             key="limit"
+            hotkey="s"
+            autoFocus
             variant="primary"
-            label={`Start with a ${m(limit)} limit`}
+            label={`Start with a ${m(limit)} limit (s)`}
             onPress={async () => {
               if (o.alt) await tipTally($, "model", false);
               await startTask($, o, limit);
@@ -1680,15 +1692,21 @@ export const register: Register = (on, options) => {
           {o.alt && (
             <Button
               key="alt"
-              label={`Start on Sonnet, about ${m(o.alt.p50)} (${m(limit)} limit)`}
+              hotkey="o"
+              label={`Start on Sonnet, about ${m(o.alt.p50)}, ${m(limit)} limit (o)`}
               onPress={async () => {
                 await tipTally($, "model", true);
                 await startTask($, o, limit, "sonnet");
               }}
             />
           )}
-          <Button key="nolimit" label="Start with no limit" onPress={() => startTask($, o, null)} />
-          <Button key="cancel" label="Not now" onPress={close} />
+          <Button
+            key="nolimit"
+            hotkey="n"
+            label="Start with no limit (n)"
+            onPress={() => startTask($, o, null)}
+          />
+          <Button key="cancel" hotkey="c" label="Not now (c)" onPress={close} />
         </Box>
         {o.rewrite && (
           <Box flexDirection="column">
@@ -1700,7 +1718,8 @@ export const register: Register = (on, options) => {
             <Box gap={1}>
               <Button
                 key="rw-use"
-                label="Use this prompt"
+                hotkey="u"
+                label="Use this prompt (u)"
                 onPress={async () => {
                   await tipTally($, "rewrite", true);
                   await startTask($, { ...o, text: o.rewrite ?? o.text }, limit);
@@ -1708,7 +1727,8 @@ export const register: Register = (on, options) => {
               />
               <Button
                 key="rw-edit"
-                label="Edit it"
+                hotkey="e"
+                label="Edit it (e)"
                 onPress={async () => {
                   await tipTally($, "rewrite", true);
                   await $.prompt.fill({ text: `/spend ${o.rewrite ?? ""}`, mode: "replace" });
@@ -1717,7 +1737,8 @@ export const register: Register = (on, options) => {
               />
               <Button
                 key="rw-no"
-                label="Keep mine"
+                hotkey="k"
+                label="Keep mine (k)"
                 onPress={async () => {
                   await tipTally($, "rewrite", false);
                   await update($, panel, (x): Panel | null =>
@@ -1739,7 +1760,8 @@ export const register: Register = (on, options) => {
             <Box gap={1}>
               <Button
                 key="learn"
-                label="Yes, learn from my chats"
+                hotkey="y"
+                label="Yes, learn from my chats (y)"
                 onPress={async () => {
                   await $.store.set("consent", "yes");
                   await update($, panel, (x) =>
@@ -1756,7 +1778,8 @@ export const register: Register = (on, options) => {
               />
               <Button
                 key="nolearn"
-                label="Not now"
+                hotkey="x"
+                label="Not now (x)"
                 onPress={async () => {
                   await $.store.set("consent", "no");
                   await update($, panel, (x) =>

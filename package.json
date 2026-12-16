@@ -1,6 +1,6 @@
 {
   "name": "cost-guard",
-  "version": "0.5.0",
+  "version": "0.5.1",
   "private": true,
   "description": "Development tooling for the Cost Guard mod. The mod itself has no dependencies.",
   "license": "MIT",

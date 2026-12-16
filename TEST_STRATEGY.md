@@ -71,6 +71,9 @@ only on a subscription; CSV and JSON exports, including a prompt that begins
 with a formula; a prices file that corrects a rate and one that cannot be read;
 a model the price table does not know; the notice sent with `notify` on.
 
+Added in 0.5.1: the pane asks for the keyboard, and each button has a key named
+in its label.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

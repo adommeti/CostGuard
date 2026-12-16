@@ -45,12 +45,16 @@ function world(on: any, answers: string[] = []) {
     asked: [] as string[],
     store: {} as Record<string, unknown>,
     toasts: [] as string[],
+    opened: [] as any[],
     notes: [] as string[],
     rateLimits: [] as unknown[],
     root: "/Users/me/work/billing",
   };
   on("command.register", () => ({ value: { command: "spend" } }));
-  on("ui.open", () => ({ value: { isPlaced: true } }));
+  on("ui.open", (_: unknown, e: any) => {
+    w.opened.push(e);
+    return { value: { isPlaced: true } };
+  });
   on("ui.status", () => ({ value: undefined }));
   on("ui.notify", (_: unknown, e: any) => {
     w.notes.push(String(e.text ?? ""));
@@ -834,4 +838,32 @@ test("with notify on, a pause sends a notice outside the terminal; off, it does 
   expect(w.notes.length).toBe(1);
   expect(w.notes[0]).toContain("waiting");
   expect(w.notes[0]).toContain("$10.00 limit");
+});
+
+// ---------------------------------------------------------------- 0.5.1: a pane you can press
+
+test("the pane asks for the keyboard, and every button in it has a key", async ($, on) => {
+  const w = world(on);
+  await $.command.run(spend(""));
+  // Without focus, nothing in a terminal pane can be pressed.
+  expect(w.opened.at(-1).focus).toBe(true);
+  expect(w.opened.at(-1).closeOnEscape).toBe(true);
+  const home = await $.ui.mount({ ...PANE, surface: "terminal" });
+  for (const [key, hotkey] of [
+    ["report", "d"],
+    ["export", "w"],
+    ["close", "c"],
+  ]) {
+    const b = await home.find({ type: "Button", key });
+    expect(b?.props.hotkey).toBe(hotkey);
+    expect(b?.text).toContain(`(${hotkey})`); // the terminal shows no key unless the label names it
+  }
+  await home.unmount();
+
+  await $.command.run(spend("$3 build a small script"));
+  const offer = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect((await offer.find({ type: "Button", key: "limit" }))?.props.hotkey).toBe("s");
+  expect((await offer.find({ type: "Button", key: "nolimit" }))?.props.hotkey).toBe("n");
+  expect((await offer.find({ type: "Button", key: "cancel" }))?.props.hotkey).toBe("c");
+  await offer.unmount();
 });

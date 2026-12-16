@@ -76,6 +76,12 @@ Tip: This looks routine. Sonnet would cost about $0.60 instead of $1.20.  4: Use
 | Report | `/spend report`        | 14-day bars, recent tasks, weekly digest, scorecard                               |
 | Note   | Help, settings changes | Plain text                                                                        |
 
+The pane asks for the keyboard when it opens. Every button has a one-letter key,
+named in its label ("Close (c)"), because a terminal shows no key on a bracketed
+button and takes a click only in fullscreen rendering. The first button has the
+focus, so Enter presses it. Esc closes the pane. The pane is given the keyboard
+only when the prompt is empty; otherwise Ctrl+X then Tab moves to it.
+
 ### 3.1 Offer view buttons
 
 1. Start with a $N limit (primary)

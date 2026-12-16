@@ -49,6 +49,16 @@ happens at a normal width, report it with the terminal's column count.
 **Fix:** move focus to the band (ctrl+x then tab, or click it), then press the
 number.
 
+### The pane's buttons do nothing
+
+**Cause:** the pane does not have the keyboard. Before 0.5.1 it never asked for
+it. From 0.5.1 it does, but is given it only when the prompt box is empty.
+
+**Fix:** update to 0.5.1 or later. Press the letter named on the button, for
+example `d` for "14-day dashboard (d)". If nothing happens, press Ctrl+X then
+Tab to move to the pane first. A click works only in fullscreen rendering.
+`/spend report` and `/spend export` do the same as the two buttons.
+
 ## Limits and pauses
 
 ### A task stopped and I did not choose Stop
