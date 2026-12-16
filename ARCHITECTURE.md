@@ -96,7 +96,8 @@ It applies to the main chat and to every subagent.
 - **Period:** this week's or month's spend reaches the longer budget.
 
 When a check fails, the hook awaits a question (`$.ui.ask`). An answer that
-raises a limit lets the loop re-check, up to four times; Stop, or a dismissed
+raises a limit lets the loop re-check, up to four times, and if a limit is still
+in the way after the fourth answer the task pauses; Stop, or a dismissed
 question, ends the turn by yielding a text chunk and a stop chunk in place of
 the request. Subagents that reach a limit at the same moment share one in-flight
 question.
@@ -173,15 +174,16 @@ the first request (ADR-003).
 
 ## 12. State and storage
 
-| Store                                                        | Holds                                                                                                   | Lifetime                               |
-| ------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Session state (`$.state`)                                    | Pane view, active task, totals, today's budget answers, last model and effort, pending question and tip | One session; survives mod reloads      |
-| Plugin store `config`                                        | Settings                                                                                                | Across sessions                        |
-| Plugin store `spend`                                         | Spend by day (120 days); what each recent session had cost when last counted (40 sessions)              | Across sessions                        |
-| Plugin store `history`                                       | Kind, size, model family, effort, cost and day of up to 3,000 tasks; no prompt text                     | Across sessions                        |
-| Plugin store `calib`, `tally`, `tips`, `consent`, `welcomed` | Calibration ratios; feedback counts; tips accepted and declined; consent; welcome shown                 | Across sessions                        |
-| `~/.claude/cost-guard/ledger.jsonl`                          | One row per task, with the first 160 characters of the prompt                                           | Permanent; rotates to `.old` past 3 MB |
-| `~/.claude/cost-guard/dashboard.html`                        | Last exported dashboard                                                                                 | Overwritten on export                  |
+| Store                                                        | Holds                                                                                                                                              | Lifetime                               |
+| ------------------------------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| Session state (`$.state`)                                    | Pane view, active task, totals, today's budget answers, last model and effort, pending question and tip                                            | One session; survives mod reloads      |
+| Plugin store `config`                                        | Settings                                                                                                                                           | Across sessions                        |
+| Plugin store `spend`                                         | Spend by day (120 days); what each recent session had cost when last counted (40 sessions)                                                         | Across sessions                        |
+| Plugin store `history`                                       | What the last scan of past chats found: kind, model family, cost and day of each task, and cost by day; no prompt text. Deleted by `/spend forget` | Across sessions                        |
+| Plugin store `samples`                                       | Kind, size, model family, effort, cost and day of up to 3,000 tasks Cost Guard tracked itself; no prompt text                                      | Across sessions                        |
+| Plugin store `calib`, `tally`, `tips`, `consent`, `welcomed` | Calibration ratios; feedback counts; tips accepted and declined; consent; welcome shown                                                            | Across sessions                        |
+| `~/.claude/cost-guard/ledger.jsonl`                          | One row per task, with the first 160 characters of the prompt                                                                                      | Permanent; rotates to `.old` past 3 MB |
+| `~/.claude/cost-guard/dashboard.html`                        | Last exported dashboard                                                                                                                            | Overwritten on export                  |
 
 Each session-state atom carries a `shape` version. A shape change makes a reload
 start that value afresh, so new code never reads an old value's layout.
