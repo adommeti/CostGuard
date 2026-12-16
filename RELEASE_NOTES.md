@@ -1,9 +1,9 @@
 # Release Notes
 
-## 0.5.0 — Pre-release
+## 0.5.1 — Pre-release
 
-Cost Guard 0.5.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 30 hook tests, validation and formatting checks. It has
+Cost Guard 0.5.1 is a **pre-1.0 release**. It is feature-complete against
+`PRD.md` and passes its 31 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -104,6 +104,16 @@ Listed in `TEST_STRATEGY.md` section 4.
 ---
 
 ## What changed in this release
+
+### 0.5.1
+
+- Fixed: the pane's buttons could not be pressed in a terminal. The pane opened
+  without the keyboard, its buttons had no keys, and a click reaches a terminal
+  pane only in fullscreen rendering. The pane now asks for the keyboard when it
+  opens, every button has a key named in its label, such as "14-day dashboard
+  (d)", and Esc closes it. Found in the first interactive use of the mod. The
+  fix is covered by a hook test and was confirmed in an interactive terminal
+  session on macOS on 2026-12-16.
 
 ### 0.5.0
 

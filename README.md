@@ -7,11 +7,11 @@ what it did cost, and pauses to ask before a task, daily, weekly or monthly
 budget is passed. It learns from every finished task and suggests cheaper ways
 to work. It has no dependencies and keeps everything on your computer.
 
-[![Release](https://img.shields.io/badge/release-0.5.0-blue)](RELEASE_NOTES.md)
+[![Release](https://img.shields.io/badge/release-0.5.1-blue)](RELEASE_NOTES.md)
 [![Platform](https://img.shields.io/badge/platform-Claude%20Code-lightgrey)](docs/INSTALLATION.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-> **This is a pre-1.0 release.** 0.5.0 is feature-complete against its spec and
+> **This is a pre-1.0 release.** 0.5.1 is feature-complete against its spec and
 > passes its test suite, but it has had little use in live sessions. Every
 > dollar figure is a client-side estimate; the invoice is the authority. Read
 > the [Release Notes](RELEASE_NOTES.md) before relying on it.
