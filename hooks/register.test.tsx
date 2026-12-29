@@ -3403,7 +3403,7 @@ test("/spend help says how old the price table is", async ($, on) => {
   expect(out).toMatch(/Prices are from \d{4}-\d\d-\d\d\./);
 });
 
-// ---------------------------------------------------------------- 0.6.0: tip controls
+// ---------------------------------------------------------------- 0.7.0: tip controls
 
 /** A chat on Opus, and a small model that calls every request a small, vague piece of writing. */
 async function routineOnOpus($: any, on: any): Promise<void> {
@@ -3565,7 +3565,7 @@ test('"/spend tips on gardening" is a task, not a setting', async ($, on) => {
   expect((w.store.tips as any).cache.isOff).toBe(true);
 });
 
-// ---------------------------------------------------------------- 0.6.0: the report as text
+// ---------------------------------------------------------------- 0.7.0: the report as text
 
 /** The sample week on record, with the same $7.80 counted into today. */
 function weekOnRecord(w: any, on: any): void {
@@ -3615,7 +3615,7 @@ test("the report as text says so when nothing is on record", async ($, on) => {
   expect(out).toContain("No tasks recorded in the last seven days.");
 });
 
-// ---------------------------------------------------------------- 0.6.0: safe to spend today
+// ---------------------------------------------------------------- 0.7.0: safe to spend today
 
 /** The home pane's line about what today can bear, or nothing. */
 async function safeLine($: any): Promise<string> {
@@ -3734,7 +3734,7 @@ test("after the clocks go forward, a month still counts today", async ($, on) =>
   await ui.unmount();
 });
 
-// ---------------------------------------------------------------- 0.6.0: limits for a task left to run
+// ---------------------------------------------------------------- 0.7.0: limits for a task left to run
 
 const dailyNotices = (w: any) =>
   w.toasts.filter((t: string) => t.includes("of the $10.00 daily budget"));
@@ -3962,7 +3962,7 @@ test("a count that is not written as a whole number is not half-read", async ($,
   expect(w.store.config).toBe(undefined);
 });
 
-// ---------------------------------------------------------------- 0.6.0: amounts read whole
+// ---------------------------------------------------------------- 0.7.0: amounts read whole
 
 test("an amount is read whole or not at all", async ($, on) => {
   const w = world(on);
@@ -4033,7 +4033,7 @@ test("in setup, a discount of nothing ends a discount", async ($, on) => {
   expect(c.discountPct).toBe(0);
 });
 
-// ---------------------------------------------------------------- 0.6.0: questions nobody answers
+// ---------------------------------------------------------------- 0.7.0: questions nobody answers
 
 /** A task at its $5 limit, its question open, and nobody there to answer it. */
 async function leftWaiting($: any, w: any): Promise<{ fifth: Promise<string> }> {
@@ -4140,7 +4140,7 @@ test("a question before a task starts, left unanswered, does not start the task"
   expect(w.modelCalls).toBe(0);
 });
 
-// ---------------------------------------------------------------- 0.6.0: wrap up
+// ---------------------------------------------------------------- 0.7.0: wrap up
 
 /** A task at its $5 limit: four requests made, and the next would pass it. */
 async function atItsLimit($: any): Promise<void> {
@@ -4262,7 +4262,7 @@ test('"Add $1", answered after its task has ended, raises no other task\'s limit
   expect(w.asked[1]).toContain("$5.00 limit");
 });
 
-// ---------------------------------------------------------------- 0.6.0: no prompt text kept
+// ---------------------------------------------------------------- 0.7.0: no prompt text kept
 
 test("with prompts off, the ledger keeps no prompt text and only the project folder's name", async ($, on) => {
   const w = world(on);
@@ -4354,7 +4354,7 @@ test("setup changes what it asks about, and leaves a setting changed while it wa
   expect(c.alertUsd).toBe(2);
 });
 
-// ---------------------------------------------------------------- 0.6.0: spend by branch
+// ---------------------------------------------------------------- 0.7.0: spend by branch
 
 const ROOT = "/Users/me/work/billing";
 /** One task from start to finish, and the line it left in the ledger. */
@@ -4453,7 +4453,7 @@ test("a git file too large to be what it should be is not read for a branch", as
   expect(await loggedTask($, f)).not.toContain('"branch"');
 });
 
-// ---------------------------------------------------------------- 0.6.0: a ledger a month, and pruning
+// ---------------------------------------------------------------- 0.7.0: a ledger a month, and pruning
 
 test("a finished task is written to the ledger for its month, and a new month starts a new file", async ($, on) => {
   const w = world(on);
@@ -4599,7 +4599,7 @@ test("with a ledger that cannot be read, nothing is asked and nothing is removed
   expect(d.f).toEqual(mixedLedgers());
 });
 
-// ---------------------------------------------------------------- 0.6.0: a weekly and a monthly budget together
+// ---------------------------------------------------------------- 0.7.0: a weekly and a monthly budget together
 
 /** Wednesday 26 November, with $49 spent this week and $149 this month. */
 function midWeek(w: any): void {

@@ -11,7 +11,7 @@ to work. It has no dependencies and keeps everything on your computer.
 [![Platform](https://img.shields.io/badge/platform-Claude%20Code-lightgrey)](docs/INSTALLATION.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-> **This is a pre-1.0 release.** 0.6.0 is feature-complete against its spec and
+> **This is a pre-1.0 release.** 0.7.0 is feature-complete against its spec and
 > passes its test suite, but it has had little use in live sessions. Every
 > dollar figure is a client-side estimate; the invoice is the authority. Read
 > the [Release Notes](RELEASE_NOTES.md) before relying on it.
