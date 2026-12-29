@@ -2329,8 +2329,9 @@ test("the band says nothing of re-reading when it is a small part of a step", as
   const w = world(on);
   w.store.config = { taskLimit: null, alertUsd: 0.05, tips: false };
   w.stepUsd = 0.5;
-  // $0.08 of a $0.50 request: under a third of it.
-  w.usage = rereading(400_000);
+  // The same $0.08 of re-reading, in a request that also wrote 20k tokens of output at $20 a
+  // million. By its own tokens the request is $0.08 + $0.004 + $0.40: re-reading is a sixth.
+  w.usage = { ...rereading(400_000), output_tokens: 20_000 };
   await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
   await step($, 0);
   const band = await $.ui.mount({ ...BAND, surface: "terminal" });
@@ -2359,5 +2360,55 @@ test("the /compact note comes while the task is still running, and once", async 
   // Acknowledged once today: it is not raised again when the task ends.
   band = await $.ui.mount({ ...BAND, surface: "terminal" });
   expect(await band.find({ type: "Text", text: /re-reading \d+k tokens/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test("re-reading is judged against the request's own cost, not what else was spent meanwhile", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, alertUsd: 0.05, tips: false };
+  // The session's cost rises by $0.50 while this request runs, most of it a subagent's.
+  // By its own tokens the request is $0.086, and $0.08 of that is re-reading.
+  w.stepUsd = 0.5;
+  w.usage = rereading(400_000);
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(
+    await band.find({ type: "Text", text: /re-reading the chat costs about \$0\.08 a step/ }),
+  ).toBeTruthy();
+  await band.unmount();
+});
+
+test("the re-reading figure goes when the main chat's next request reports no tokens", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, alertUsd: 0.05, tips: false };
+  w.stepUsd = 0.1;
+  w.usage = rereading(400_000);
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  w.usage = null;
+  await subStep($, "sonnet"); // a subagent's request says nothing about the main chat: the figure stays
+  let band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /re-reading the chat costs/ })).toBeTruthy();
+  await band.unmount();
+  await step($, 1); // the main chat's own request, with nothing reported
+  band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /re-reading the chat costs/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test("a /compact note left unanswered is reworded when its task ends", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { taskLimit: null, alertUsd: 0.05 };
+  w.stepUsd = 0.1;
+  w.usage = rereading(400_000);
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  await step($, 1); // $0.16 of $0.20 by the end
+  await finish($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /\$0\.16 of that task \(80%\)/ })).toBeTruthy();
+  expect(await band.find({ type: "Text", text: /so far/ })).toBeFalsy();
   await band.unmount();
 });

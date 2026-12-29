@@ -146,7 +146,9 @@ it.
 
 Added in 0.6.0, for a long chat: the band's figure for re-reading at each step,
 and its absence when that is a small part of a step; the `/compact` note raised
-during a task, and not again when the task ends.
+during a task, and not again when the task ends, but reworded then if it was
+left unanswered; the figure judged against the request's own cost, and gone when
+the main chat's next request reports no tokens.
 
 ## 4. Known gaps in automated coverage
 

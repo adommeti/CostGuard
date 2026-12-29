@@ -599,15 +599,23 @@ async function compactNote(
 ): Promise<void> {
   if (!c.tips || ctx < COMPACT_CTX || spent < c.alertUsd / 2 || reread < spent * COMPACT_SHARE)
     return;
-  const g = await gateOf($);
-  if (g.warned.includes("compact")) return;
-  await update($, gate, () => ({ ...g, warned: [...g.warned, "compact"] }));
   const m = fmt(c);
   const share = Math.round((reread / spent) * 100);
   const chat = `${Math.round(ctx / 1000)}k tokens of chat history`;
   const text = isDone
     ? `About ${m(reread)} of that task (${share}%) went on re-reading ${chat}. /compact, or a fresh chat for a new topic, would cut that.`
     : `About ${m(reread)} of this task so far (${share}%) has gone on re-reading ${chat}. /compact when it ends, or sooner if much is left to do, would cut that.`;
+  const g = await gateOf($);
+  if (g.warned.includes("compact")) {
+    // Said already today. If this task's own note is still unanswered when the task
+    // ends, it is put in the past tense with the final figures; nothing new is raised.
+    if (isDone)
+      await update($, tip, (t) =>
+        t && t.kind === "compact" && t.turnId === turnId ? { ...t, text } : t,
+      );
+    return;
+  }
+  await update($, gate, () => ({ ...g, warned: [...g.warned, "compact"] }));
   await update($, tip, (): Tip => ({ kind: "compact", text, turnId, isInfo: true }));
 }
 
@@ -1691,8 +1699,9 @@ export const register: Register = (on, options) => {
         ? u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
         : 0;
       const rate = u ? priceOf(u.model, ctx) : null;
-      const reread =
-        u && rate ? (u.cache_read_input_tokens * rate.cacheRead * multOf(c)) / 1_000_000 : 0;
+      // At list prices, to set beside the request's own cost at list prices.
+      const rereadList = u && rate ? (u.cache_read_input_tokens * rate.cacheRead) / 1_000_000 : 0;
+      const reread = rereadList * multOf(c);
       // Cache use of every request of the task, subagents included. Dollars only
       // where the price is known: a guess would look like a figure.
       const all = result.usage;
@@ -1722,12 +1731,14 @@ export const register: Register = (on, options) => {
               isAsked: x.isAsked || e.agentId === undefined,
               ctx: Math.max(x.ctx, ctx),
               reread: x.reread + reread,
-              // Kept only where re-reading was a large part of the main chat's request.
-              stepReread: u
-                ? reread >= Math.max(0, after - before) * REREAD_NOTE_SHARE
+              // The main chat's latest request: kept only where re-reading was a large part
+              // of that request by its own tokens. What the session spent meanwhile may be
+              // a subagent's. A subagent's request says nothing of the main chat.
+              stepReread: isSub
+                ? x.stepReread
+                : u && rate && rough > 0 && rereadList >= rough * REREAD_NOTE_SHARE
                   ? reread
-                  : 0
-                : x.stepReread,
+                  : 0,
               cacheRead: x.cacheRead + read,
               cacheWrite: x.cacheWrite + written,
               fresh: x.fresh + (all?.input_tokens ?? 0),
