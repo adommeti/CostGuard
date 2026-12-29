@@ -9,6 +9,7 @@ export const DEFAULTS: Config = {
   basis: "list",
   discountPct: 0,
   taskLimit: 5,
+  autoLimit: false,
   dailyBudget: null,
   period: null,
   alertUsd: 1,

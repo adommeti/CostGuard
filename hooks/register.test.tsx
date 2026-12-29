@@ -1052,3 +1052,90 @@ test("the welcome says how cost is counted and whether there is a task limit", a
   expect(hello).toContain("subscription");
   expect(hello).toContain("no task limit");
 });
+
+// ---------------------------------------------------------------- 0.6.0: limits that follow the estimate
+
+test("on auto, a small task is paused well before $5", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  on("model.complete", () => ({
+    value: { isAnswered: true, text: "docs small clear", usage: USAGE },
+  }));
+  w.store.config = { autoLimit: true };
+  await $.turn.start({ turnId: "t1", text: "write a short note about the release" });
+  await settle();
+  // A small docs task: 80% figure $1.20 x 0.45 = $0.54. Twice that is $1.08, and the
+  // next 50 cents up is $1.50.
+  expect(await step($, 0)).toBe("");
+  expect(await step($, 1)).toContain("Cost Guard paused"); // $1.20 spent: another would pass $1.50
+  expect(w.asked[0]).toContain("$1.50 limit");
+  expect(w.modelCalls).toBe(1);
+});
+
+test("on auto, a large task is given room past $5", async ($, on) => {
+  const w = world(on);
+  on("model.complete", () => ({
+    value: { isAnswered: true, text: "code large clear", usage: USAGE },
+  }));
+  w.store.config = { autoLimit: true };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await settle();
+  // A large code task: 80% figure $3.50 x 2.4 = $8.40. Twice that is $16.80: a $17.00 limit.
+  for (let i = 0; i < 6; i += 1) expect(await step($, i)).toBe(""); // $7.20 and no question
+  expect(w.asked.length).toBe(0);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /of \$17\.00/ })).toBeTruthy();
+  await band.unmount();
+});
+
+test("on auto, a limit the person raised stands when the task is sized later", async ($, on) => {
+  const w = world(on, ["Double the limit"]);
+  // The small model's reply is held back until the test lets it go.
+  let reply: (v: any) => void = () => undefined;
+  on(
+    "model.complete",
+    () =>
+      new Promise<any>((resolve) => {
+        reply = resolve;
+      }),
+  );
+  w.store.config = { autoLimit: true };
+  w.stepUsd = 3;
+  // Unsized, a code task's 80% figure is $3.50: a $7.00 limit.
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $6.00 spent
+  await step($, 2); // another $3.00 would pass $7.00: asked, and doubled to $14.00
+  expect(w.asked[0]).toContain("$7.00 limit");
+  // The small model now says the task is small, which alone would mean a $3.50 limit.
+  reply({ value: { isAnswered: true, text: "code small clear", usage: USAGE } });
+  await settle();
+  await $.command.run(spend(""));
+  const pane = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await pane.find({ type: "Text", text: /small code task/ })).toBeTruthy(); // the reading landed
+  await pane.unmount();
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /of \$14\.00/ })).toBeTruthy();
+  await band.unmount();
+});
+
+test("/spend set task auto turns automatic limits on, and an amount turns them off", async ($, on) => {
+  const w = world(on);
+  const out = await $.command.run(spend("set task auto"));
+  expect(out.text).toContain("Task limit auto");
+  expect((w.store.config as any).autoLimit).toBe(true);
+  const back = await $.command.run(spend("set task 8"));
+  expect(back.text).toContain("Task limit $8.00");
+  expect((w.store.config as any).autoLimit).toBe(false);
+  expect((w.store.config as any).taskLimit).toBe(8);
+});
+
+test("on auto, raising limits does not suggest a higher fixed limit", async ($, on) => {
+  const w = world(on, ["Add $1", "Add $1", "Add $1"]);
+  w.store.config = { autoLimit: true };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" }); // a $7.00 limit, as above
+  // $1.20 a request: the 6th would pass $7.00, the 7th $8.00, the 8th $9.00.
+  for (let i = 0; i < 8; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(3);
+  // There is no one limit to raise: each task's limit comes from its own estimate.
+  expect(w.toasts.some((t) => t.includes("Tasks keep reaching"))).toBe(false);
+});

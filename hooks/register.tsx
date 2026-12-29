@@ -47,6 +47,7 @@ import { daysCsv, exportJson, tasksCsv } from "./export";
 import {
   addSample,
   appendLine,
+  autoLimitOf,
   cacheOf,
   dataDir,
   dayOf,
@@ -85,7 +86,8 @@ const HELP = [
   "  /spend <task>             estimate the task, then choose how to start it",
   "  /spend $5 <task>          the same, with a $5 limit",
   "  /spend setup              how you pay, default task limit, daily and longer budgets",
-  "  /spend set <name> <value> one setting: task, daily, weekly, monthly (dollars or off),",
+  "  /spend set <name> <value> one setting: task (dollars, auto or off),",
+  "                            daily, weekly, monthly (dollars or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify (on or off)",
   "  /spend report             14-day dashboard in the pane",
@@ -297,13 +299,23 @@ async function resize($: EngineInterface, turnId: string, text: string): Promise
     kind: sized.kind,
     size: sized.size,
   });
-  await update($, active, (x) =>
-    x && x.turnId === turnId
-      ? { ...x, kind: o.kind, size: o.size, p50: o.p50, p80: o.p80, isVague: sized.isVague }
-      : x,
-  );
-
   const c = await loadConfig($);
+  await update($, active, (x) => {
+    if (!x || x.turnId !== turnId) return x;
+    // A limit still as the first estimate set it follows the sharper one. A limit
+    // the person has changed at a pause stands.
+    const isUntouched = c.autoLimit && x.limit === autoLimitOf(x.p80);
+    return {
+      ...x,
+      kind: o.kind,
+      size: o.size,
+      p50: o.p50,
+      p80: o.p80,
+      isVague: sized.isVague,
+      limit: isUntouched ? autoLimitOf(o.p80) : x.limit,
+    };
+  });
+
   if (!c.tips || o.p50 < c.alertUsd) return;
   const m = fmt(c);
   const alt = cheaperFor(o, hint.tier);
@@ -338,6 +350,8 @@ async function tallyOf($: EngineInterface): Promise<Tally> {
 /** A limit keeps being raised or called too low: say so once, then start counting again. */
 async function noteLowLimit($: EngineInterface): Promise<void> {
   const c = await loadConfig($);
+  // With limits that follow estimates there is no one limit to raise.
+  if (c.autoLimit) return;
   const t = await tallyOf($);
   const n = t.lowLimit + 1;
   if (n >= 3 && c.taskLimit !== null) {
@@ -826,7 +840,7 @@ function settingsLine(c: Config): string {
   const m = fmt(c);
   const off = (n: number | null) => (n === null ? "off" : m(n));
   const longer = c.period ? `${m(c.period.usd)} a ${c.period.kind}` : "off";
-  return `Counting at ${basisLabel(c)}. Task limit ${off(c.taskLimit)} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
+  return `Counting at ${basisLabel(c)}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
 }
 
 /** "off" → null, "$25" or "25" → 25; undefined when it is neither. */
@@ -865,14 +879,17 @@ async function runSetup($: EngineInterface): Promise<string> {
       c.discountPct = Math.min(95, Math.max(0, pct ?? 0));
     } else c.basis = pay.startsWith("Subscription") ? "subscription" : "list";
 
-    const task = amountOf(
-      await q(
-        "Setup, 2 of 4: what limit should every task get by default? Cost Guard pauses and asks before a task passes it. (Under Other, type an amount.)",
-        ["$5", "$2", "$10", "No default limit"],
-        "Task limit",
-      ),
+    const limit = await q(
+      'Setup, 2 of 4: what limit should every task get by default? Cost Guard pauses and asks before a task passes it. (Under Other, type an amount, or "auto" for a limit from each task\'s own estimate.)',
+      ["$5", "$2", "$10", "No default limit"],
+      "Task limit",
     );
-    if (task !== undefined) c.taskLimit = task;
+    const task = amountOf(limit);
+    if (/^auto$/i.test(limit.trim())) c.autoLimit = true;
+    else if (task !== undefined) {
+      c.taskLimit = task;
+      c.autoLimit = false;
+    }
 
     const daily = amountOf(
       await q(
@@ -905,8 +922,14 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
   const need = `Give an amount or "off", for example /spend set ${name} 25.`;
   switch (name) {
     case "task":
-      if (amount === undefined) return need;
+      if (/^auto$/i.test(value.trim())) {
+        c.autoLimit = true;
+        break;
+      }
+      if (amount === undefined)
+        return 'Give an amount, "auto" or "off", for example /spend set task 5.';
       c.taskLimit = amount;
+      c.autoLimit = false;
       break;
     case "daily":
       if (amount === undefined) return need;
@@ -976,8 +999,11 @@ export const register: Register = (on, options) => {
     await refreshTotals($, c).catch(() => undefined);
     if ((await $.store.get("welcomed").catch(() => true)) !== true) {
       await $.store.set("welcomed", true).catch(() => undefined);
-      const limit =
-        c.taskLimit === null ? "no task limit" : `${fmt(c)(c.taskLimit)} limit per task`;
+      const limit = c.autoLimit
+        ? "a limit from each task's estimate"
+        : c.taskLimit === null
+          ? "no task limit"
+          : `${fmt(c)(c.taskLimit)} limit per task`;
       $.ui.toast(
         `Cost Guard is on: counting at ${basisLabel(c)}, ${limit}. Type /spend setup to change it.`,
       );
@@ -1072,8 +1098,9 @@ export const register: Register = (on, options) => {
       } else {
         const c = await loadConfig($);
         const o = estimate(e.text || "continue", await loadHistory($), null, await hintOf($));
+        const limit = c.autoLimit ? autoLimitOf(o.p80) : c.taskLimit;
         const task = {
-          ...taskOf(o, c.taskLimit, await listNow($), await $.clock.now(), e.turnId, false),
+          ...taskOf(o, limit, await listNow($), await $.clock.now(), e.turnId, false),
           project: await projectOf($),
         };
         await update($, active, () => task);

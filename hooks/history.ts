@@ -372,6 +372,15 @@ export function suggestLimit(p80: number): number {
   return Math.max(0.5, Math.ceil(p80 * 1.25 * 2) / 2);
 }
 
+/**
+ * The limit a task is given when limits follow estimates: twice the 80th
+ * percentile, rounded up to the next 50 cents. Twice, because a pause nobody
+ * asked for should mean the task is far off its estimate, not a little over.
+ */
+export function autoLimitOf(p80: number): number {
+  return Math.max(0.5, Math.ceil(p80 * 2 * 2) / 2);
+}
+
 /** What is known about a task beyond its words. */
 export type Hint = {
   kind?: TaskKind;

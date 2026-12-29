@@ -14,6 +14,8 @@ export type Config = {
   discountPct: number;
   /** The limit every task gets unless one is given; null for none. */
   taskLimit: number | null;
+  /** Each task's limit comes from its own estimate, in place of `taskLimit`. */
+  autoLimit: boolean;
   dailyBudget: number | null;
   period: { kind: "week" | "month"; usd: number } | null;
   /** The band shows for tasks estimated at or above this. */
