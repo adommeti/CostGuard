@@ -200,6 +200,15 @@ an 80th-percentile figure (`p80`).
    20 actual-to-estimate ratios, kept between 0.5 and 2. Matched and blended
    estimates are not: they are already built from the person's own costs
    (ADR-006).
+5. **Recent tasks.** Where the last 90 days hold ten or more tasks, only those
+   are drawn on; otherwise every task is (ADR-009).
+6. **This chat's length.** A past task's cost is taken without what it spent
+   reading its own chat again. What this chat will cost to read again is then
+   added: the price of one reading, from the length of the main chat's last
+   request, times the number of requests the task is likely to make. That number
+   is the matched group's own where five or more of its tasks recorded one, and
+   otherwise a starter figure by size: 4, 12 or 30, with half as many again for
+   the 80% figure. The chat's length is the one the task started with (ADR-009).
 
 The suggested limit is the 80% figure plus a quarter, rounded up to the next
 $0.50, and at least $0.50.
@@ -249,18 +258,18 @@ because the question it may raise is about the task's size (ADR-008).
 
 ## 12. State and storage
 
-| Store                                                                      | Holds                                                                                                                                              | Lifetime                               |
-| -------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Session state (`$.state`)                                                  | Pane view, active task, totals, today's budget answers, last model and effort, pending question and tip                                            | One session; survives mod reloads      |
-| Plugin store `config`                                                      | Settings                                                                                                                                           | Across sessions                        |
-| Plugin store `spend`                                                       | Spend by day (120 days); what each recent session had cost when last counted (40 sessions)                                                         | Across sessions                        |
-| Plugin store `history`                                                     | What the last scan of past chats found: kind, model family, cost and day of each task, and cost by day; no prompt text. Deleted by `/spend forget` | Across sessions                        |
-| Plugin store `samples`                                                     | Kind, size, model family, effort, cost and day of up to 3,000 tasks Cost Guard tracked itself; no prompt text                                      | Across sessions                        |
-| Plugin store `calib`, `tally`, `tips`, `consent`, `welcomed`, `digestSaid` | Calibration ratios; feedback counts; tips accepted and declined; consent; welcome shown; the week whose notice was last shown                      | Across sessions                        |
-| `~/.claude/cost-guard/ledger.jsonl`                                        | One row per task, with the first 160 characters of the prompt                                                                                      | Permanent; rotates to `.old` past 3 MB |
-| `~/.claude/cost-guard/dashboard.html`                                      | Last exported dashboard                                                                                                                            | Overwritten on export                  |
-| `~/.claude/cost-guard/export.json`, `tasks.csv`, `days.csv`                | Last export                                                                                                                                        | Overwritten on export                  |
-| `~/.claude/cost-guard/prices.json`                                         | The person's own prices; written by the person, only read by Cost Guard                                                                            | Until they delete it                   |
+| Store                                                                                 | Holds                                                                                                                                                                                         | Lifetime                               |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
+| Session state (`$.state`)                                                             | Pane view, active task, totals, today's budget answers, last model and effort, pending question and tip                                                                                       | One session; survives mod reloads      |
+| Plugin store `config`                                                                 | Settings                                                                                                                                                                                      | Across sessions                        |
+| Plugin store `spend`                                                                  | Spend by day (120 days); what each recent session had cost when last counted (40 sessions)                                                                                                    | Across sessions                        |
+| Plugin store `history`                                                                | What the last scan of past chats found: kind, model family, cost and day of each task, and cost by day; no prompt text. Deleted by `/spend forget`                                            | Across sessions                        |
+| Plugin store `samples`                                                                | Kind, size, model family, effort, cost and day of up to 3,000 tasks Cost Guard tracked itself; no prompt text                                                                                 | Across sessions                        |
+| Plugin store `calib`, `tally`, `tips`, `consent`, `welcomed`, `digestSaid`, `noticed` | Calibration ratios; feedback counts; tips accepted and declined; consent; welcome shown; the week whose notice was last shown; the budget period and plan windows an 80% notice was given for | Across sessions                        |
+| `~/.claude/cost-guard/ledger.jsonl`                                                   | One row per task, with the first 160 characters of the prompt                                                                                                                                 | Permanent; rotates to `.old` past 3 MB |
+| `~/.claude/cost-guard/dashboard.html`                                                 | Last exported dashboard                                                                                                                                                                       | Overwritten on export                  |
+| `~/.claude/cost-guard/export.json`, `tasks.csv`, `days.csv`                           | Last export                                                                                                                                                                                   | Overwritten on export                  |
+| `~/.claude/cost-guard/prices.json`                                                    | The person's own prices; written by the person, only read by Cost Guard                                                                                                                       | Until they delete it                   |
 
 Each session-state atom carries a `shape` version. A shape change makes a reload
 start that value afresh, so new code never reads an old value's layout.
@@ -269,6 +278,7 @@ start that value afresh, so new code never reads an old value's layout.
 
 - The `agent.spawn` hook has a `.catch` that passes the event through unchanged.
 - Store and file writes are wrapped so a failed write never throws into a hook.
+  A setting that could not be saved is reported in the command's reply.
 - A failed or slow small-model call returns null and the keyword classifier's
   result stands.
 - A hook whose drawing fails is skipped by the engine alone; other plugins still

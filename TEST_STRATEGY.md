@@ -150,6 +150,22 @@ during a task, and not again when the task ends, but reworded then if it was
 left unanswered; the figure judged against the request's own cost, and gone when
 the main chat's next request reports no tokens.
 
+Added in 0.6.0, for estimates: an estimate in a long chat against the same one
+in a fresh chat; past tasks taken without their own re-reading, and the group's
+own number of requests; what a finished task records; the last 90 days used when
+they hold ten tasks, and every task when they do not, with the day before the
+ninety counted as old; an offer priced again after learning; a task sized for
+the chat as it was when it started.
+
+Added in 0.6.0, for seven small defects: a tip arriving after its task ended;
+`/spend learn` after a run that could not open the pane; the home pane's seven
+days after a `/spend` task starts; the weekly budget's and a plan window's 80%
+notice on a second day, and for a new window; seven different days across a
+change of clocks, which fails without the fix only in a zone that changes its
+clocks; ledger lines that are not tasks; a setting that cannot be saved;
+`/spend forget` and `/spend learn` when the choice cannot be recorded; a plan
+window reported with no reset time.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

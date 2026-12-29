@@ -52,7 +52,9 @@ export async function readJsonLines<T>($: EngineInterface, path: string): Promis
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
-      rows.push(JSON.parse(line) as T);
+      // A line that is valid JSON and not a row, such as `null` or a number, is no task.
+      const row: unknown = JSON.parse(line);
+      if (row && typeof row === "object" && !Array.isArray(row)) rows.push(row as T);
     } catch {
       // a torn line: skip it
     }
@@ -61,6 +63,16 @@ export async function readJsonLines<T>($: EngineInterface, path: string): Promis
 }
 
 // ---------------------------------------------------------------- dates
+
+/**
+ * The day `n` days before the day of `ms`. Counted from noon, so that the hour a
+ * change of clocks adds or takes away cannot skip a day or give one twice.
+ */
+export function dayBefore(ms: number, n: number): string {
+  const noon = new Date(ms);
+  noon.setHours(12, 0, 0, 0);
+  return dayOf(noon.getTime() - n * 86_400_000);
+}
 
 export function dayOf(ms: number): string {
   const d = new Date(ms);
@@ -110,6 +122,9 @@ export type Sample = {
   size?: Size;
   tier?: string;
   effort?: string;
+  /** What the task spent reading the chat again, in dollars, and how many requests the main chat made. */
+  reread?: number;
+  steps?: number;
 };
 
 /** The model family of a model id: haiku, sonnet, opus or fable. */
@@ -393,7 +408,26 @@ export type Hint = {
   ctx?: number;
   /** What a list-price dollar is worth to this person. Starter figures are at list prices. */
   mult?: number;
+  /** What one request pays to read the chat again as it now stands, in dollars. */
+  reread?: number;
+  /** The first day of the stretch estimates prefer to draw on. */
+  since?: string;
 };
+
+// A person's work and prices change. Estimates draw on this many days of tasks
+// when those days hold enough tasks to go on, and on every task otherwise.
+const RECENT_DAYS = 90;
+const RECENT_ENOUGH = 10;
+
+/**
+ * The first of the days estimates prefer to draw from: ninety dates, today among
+ * them. Counted from noon, so a change of clocks cannot move it by a day.
+ */
+export const recentSince = (nowMs: number): string => dayBefore(nowMs, RECENT_DAYS - 1);
+
+// How many requests the main chat makes for a task of each size, until this
+// person's own tasks say. Judgement, as the starter figures are.
+const STARTER_STEPS: Record<Size, number> = { small: 4, medium: 12, large: 30 };
 
 const SIZE_FACTOR: Record<Size, number> = { small: 0.45, medium: 1, large: 2.4 };
 // Starter figures assume an Opus-class model.
@@ -409,38 +443,38 @@ export function estimate(
   const size = hint.size ?? null;
   const tier = hint.tier ?? null;
   const effort = hint.effort ?? null;
-  const samples = h?.samples ?? [];
+  const every = h?.samples ?? [];
+  const since = hint.since;
+  const recent = since ? every.filter((s) => s.day >= since) : every;
+  const samples = recent.length >= RECENT_ENOUGH ? recent : every;
+  // A past task's cost is taken without what it spent reading its own chat again:
+  // that belonged to the chat it ran in, and this chat's is added below.
   const costs = (keep: (s: Sample) => boolean) =>
     samples
       .filter(keep)
-      .map((s) => s.usd)
+      .map((s) => Math.max(0, s.usd - (s.reread ?? 0)))
       .sort((a, b) => a - b);
   const all = costs(() => true);
 
   // The closest match with at least five past tasks wins.
-  const levels: { costs: number[]; label: string; hasSize: boolean }[] = [];
-  if (size && tier && effort) {
-    levels.push({
-      costs: costs(
-        (s) => s.kind === kind && s.size === size && s.tier === tier && s.effort === effort,
-      ),
-      label: `${size} ${kind} tasks on ${tier} at ${effort} effort`,
-      hasSize: true,
-    });
-  }
+  type Match = (s: Sample) => boolean;
+  const levels: { keep: Match; costs: number[]; label: string; hasSize: boolean }[] = [];
+  const level = (keep: Match, label: string, hasSize: boolean) =>
+    levels.push({ keep, costs: costs(keep), label, hasSize });
+  if (size && tier && effort)
+    level(
+      (s) => s.kind === kind && s.size === size && s.tier === tier && s.effort === effort,
+      `${size} ${kind} tasks on ${tier} at ${effort} effort`,
+      true,
+    );
   if (size && tier)
-    levels.push({
-      costs: costs((s) => s.kind === kind && s.size === size && s.tier === tier),
-      label: `${size} ${kind} tasks on ${tier}`,
-      hasSize: true,
-    });
-  if (size)
-    levels.push({
-      costs: costs((s) => s.kind === kind && s.size === size),
-      label: `${size} ${kind} tasks`,
-      hasSize: true,
-    });
-  levels.push({ costs: costs((s) => s.kind === kind), label: `${kind} tasks`, hasSize: false });
+    level(
+      (s) => s.kind === kind && s.size === size && s.tier === tier,
+      `${size} ${kind} tasks on ${tier}`,
+      true,
+    );
+  if (size) level((s) => s.kind === kind && s.size === size, `${size} ${kind} tasks`, true);
+  level((s) => s.kind === kind, `${kind} tasks`, false);
   const hit = levels.find((l) => l.costs.length >= 5);
 
   // Without a size, a longer request usually means a bigger task.
@@ -472,6 +506,23 @@ export function estimate(
     p80 = STARTER[kind].p80 * sizeFactor * t * bias;
     basis = "starter figures (little local history yet)";
   }
+  // Every request the main chat makes reads the whole chat again. Add that for the
+  // chat as it now stands: once for each request this task is likely to make.
+  const perStep = Math.max(0, hint.reread ?? 0);
+  if (perStep > 0) {
+    const known = hit
+      ? samples
+          .filter(hit.keep)
+          .map((s) => s.steps ?? 0)
+          .filter((n) => n > 0)
+          .sort((a, b) => a - b)
+      : [];
+    // With no figures of the person's own, the 80% figure allows for half as many requests again.
+    const guess = STARTER_STEPS[size ?? "medium"];
+    p50 += (known.length >= 5 ? quantile(known, 0.5) : guess) * perStep;
+    p80 += (known.length >= 5 ? quantile(known, 0.8) : guess * 1.5) * perStep;
+    basis += ", with this chat's length counted";
+  }
   p50 = round2(Math.max(0.01, p50));
   p80 = round2(Math.max(p50, p80));
   return { text, kind, p50, p80, basis, size, askedLimit, suggestedLimit: suggestLimit(p80) };
@@ -482,7 +533,7 @@ export function estimate(
 export function lastDays(days: Record<string, number>, todayMs: number, count: number): DayCost[] {
   const out: DayCost[] = [];
   for (let i = count - 1; i >= 0; i -= 1) {
-    const day = dayOf(todayMs - i * 86_400_000);
+    const day = dayBefore(todayMs, i);
     out.push({ day, usd: round2(days[day] ?? 0) });
   }
   return out;
@@ -529,7 +580,7 @@ export function projectName(path: string | undefined): string {
 
 /** Prompt-cache use over the last seven days' tasks. */
 export function cacheOf(rows: readonly LedgerRow[], nowMs: number): CacheStats {
-  const from = dayOf(nowMs - 6 * 86_400_000);
+  const from = dayBefore(nowMs, 6);
   const out: CacheStats = { read: 0, write: 0, fresh: 0, saved: 0, premium: 0 };
   for (const r of rows) {
     if (r.day < from) continue;
@@ -564,7 +615,7 @@ export function effortOf(r: LedgerRow): string {
  * the habits that would save the most. Savings are rough.
  */
 export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
-  const from = dayOf(nowMs - 6 * 86_400_000);
+  const from = dayBefore(nowMs, 6);
   const to = dayOf(nowMs);
   const week = rows.filter((r) => r.day >= from && r.day <= to && r.actual > 0);
   const sum = (list: readonly LedgerRow[]) => list.reduce((s, r) => s + r.actual, 0);

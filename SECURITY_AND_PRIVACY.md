@@ -37,10 +37,12 @@ Guard adds a second, smaller request; it adds no new recipient.
 
 ## 4. Data read from past chats
 
-- Read only after the person answers yes to `/spend learn`. Consent is stored
-  and can be withdrawn with `/spend forget`, which deletes what was learned from
-  them. What Cost Guard learned from tasks it tracked itself is kept; it holds
-  no prompt text.
+- Read only after the person answers yes to `/spend learn`, and only once that
+  answer is on record: if it cannot be stored, nothing is read. `/spend forget`
+  reports plainly when it could not record the refusal or delete what was
+  learned. Consent is stored and can be withdrawn with `/spend forget`, which
+  deletes what was learned from them. What Cost Guard learned from tasks it
+  tracked itself is kept; it holds no prompt text.
 - Scope: transcripts modified in the last 30 days, at most 600 files, the last 4
   MB of each.
 - Kept: the kind, model family, cost and day of each task. Prompt text is used

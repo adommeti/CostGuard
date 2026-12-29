@@ -49,6 +49,10 @@ function world(on: any, answers: string[] = []) {
     notes: [] as string[],
     rateLimits: [] as unknown[],
     root: "/Users/me/work/billing",
+    /** The time, which a test can move. */
+    now: 1_764_000_000_000,
+    /** The pane cannot be opened. */
+    failOpen: false,
     /** A store key that cannot be written. */
     failSet: null as null | string,
     /** Something that happens while a question is open, before it is answered. */
@@ -56,6 +60,7 @@ function world(on: any, answers: string[] = []) {
   };
   on("command.register", () => ({ value: { command: "spend" } }));
   on("ui.open", (_: unknown, e: any) => {
+    if (w.failOpen) throw new Error("the pane cannot be opened");
     w.opened.push(e);
     return { value: { isPlaced: true } };
   });
@@ -81,7 +86,7 @@ function world(on: any, answers: string[] = []) {
     };
     return w.whileAsked ? w.whileAsked().then(answer) : answer();
   });
-  on("clock.now", () => ({ value: 1_764_000_000_000 }));
+  on("clock.now", () => ({ value: w.now }));
   on("session.id", () => ({ value: "s1" }));
   on("session.usage", () => ({
     value: {
@@ -954,6 +959,7 @@ test('"Estimate was off" repeats the task as it was learned: size, model and eff
     size: "small",
     tier: "opus",
     effort: "high",
+    steps: 5, // the main chat's five requests, kept from 0.6.0
   };
   expect(w.store.samples).toEqual([one, one, one]);
 });
@@ -2125,8 +2131,9 @@ test("the Sonnet tip counts what re-reading the chat on Sonnet would cost", asyn
   await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
   await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
   const tip = await tipSoon($);
-  // A medium docs task is likely $0.40 on Opus and half that on Sonnet: $0.20 + $0.05.
-  expect(tip?.text).toContain("Sonnet would cost about $0.25 instead of $0.40");
+  // A medium docs task is likely $0.40 on Opus, and twelve requests reading 20k tokens at
+  // $0.20 a million add $0.05: $0.45. Sonnet is half that, $0.23, and the $0.05 to switch.
+  expect(tip?.text).toContain("Sonnet would cost about $0.28 instead of $0.45");
   expect(tip?.text).toContain("$0.05 to re-read this chat");
 });
 
@@ -2248,9 +2255,10 @@ test("with a discount, the Sonnet tip is still judged in what the person pays", 
   const w = world(on);
   sizedAs(on, "docs medium clear");
   w.store.config = { alertUsd: 0.1, basis: "discount", discountPct: 50 };
-  // 100k tokens of chat on Opus 5.6. At half price the task is likely $0.20 on Opus. On Sonnet
-  // it is $0.10, and reading the chat again is 100k x $2.30 a million x 0.5 = $0.12: no saving.
-  await chatSoFar($, w, "claude-opus-5-6", undefined, 100_000);
+  // 400k tokens of chat on Opus 5.6, at half price. The task is likely $0.20 and twelve
+  // requests re-reading the chat at $0.04 each: $0.68. On Sonnet that halves to $0.34, and
+  // reading the chat again once is 400k x $2.30 a million x 0.5 = $0.46: $0.80, no saving.
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
   await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
   await settle();
   expect(await tipSoon($)).toBe(null);
@@ -2411,4 +2419,303 @@ test("a /compact note left unanswered is reworded when its task ends", async ($,
   expect(await band.find({ type: "Text", text: /\$0\.16 of that task \(80%\)/ })).toBeTruthy();
   expect(await band.find({ type: "Text", text: /so far/ })).toBeFalsy();
   await band.unmount();
+});
+
+// ---------------------------------------------------------------- 0.6.0: estimates that know the chat's length
+
+test("an estimate in a long chat counts what reading the chat again will cost", async ($, on) => {
+  const w = world(on);
+  // The same task, priced in a fresh chat: the debug starter figure.
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $0.90");
+  // Then in a chat of 400k tokens on Opus 5.6. Each request reads it from the cache at $0.20 a
+  // million: $0.08. With no size to go on, a task is taken to make twelve requests: $0.96 more.
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
+  const out = (await $.command.run(spend("fix the failing login test"))).text;
+  expect(out).toContain("about $1.86");
+  // With no history of its own, the 80% figure allows for half as many requests again:
+  // $2.80 and eighteen at $0.08.
+  expect(out).toContain("under $4.24");
+  expect(out).toContain("this chat's length counted");
+});
+
+test("past tasks are learned net of re-reading, so a long chat then does not inflate a short one now", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "debug small clear");
+  // Five small debug tasks on Opus that cost $2.00 each in a long chat: $1.20 of each was
+  // re-reading, over ten requests. The work itself was $0.80.
+  w.store.samples = Array.from({ length: 5 }, () => ({
+    kind: "debug",
+    usd: 2,
+    day: "2025-11-20",
+    size: "small",
+    tier: "opus",
+    reread: 1.2,
+    steps: 10,
+  }));
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 0);
+  // In a fresh chat there is nothing to read again.
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $0.80");
+  // In a chat of 400k tokens, ten requests at $0.08 each: $0.80 more.
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $1.60");
+});
+
+test("a finished task is learned with what it spent re-reading and how many requests it made", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { taskLimit: null };
+  w.stepUsd = 0.1;
+  w.usage = rereading(400_000); // $0.08 of re-reading a request
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  await step($, 1);
+  await subStep($, "sonnet"); // a subagent's request reads nothing of the main chat
+  await finish($);
+  const learned = (w.store.samples as any).at(-1);
+  expect(learned.steps).toBe(2);
+  expect(learned.reread).toBe(0.16);
+});
+
+test("estimates go by the last ninety days when those hold enough tasks", async ($, on) => {
+  const w = world(on);
+  const task = (usd: number, day: string) => ({ kind: "debug", usd, day });
+  // Ten debug tasks this month at $1.00, and fifteen from the spring at $10.00. Taken
+  // together their median would be $10.00.
+  w.store.samples = [
+    ...Array.from({ length: 15 }, () => task(10, "2025-05-01")),
+    ...Array.from({ length: 10 }, () => task(1, "2025-11-10")),
+  ];
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $1.00");
+  // Ninety days means ninety dates, today among them: from 2025-08-27. Ten tasks on the day
+  // before that are not recent, so every task counts and the median is $10.00.
+  w.store.samples = [
+    ...Array.from({ length: 15 }, () => task(10, "2025-05-01")),
+    ...Array.from({ length: 10 }, () => task(1, "2025-08-26")),
+  ];
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $10.00");
+  // With only four recent tasks there is too little to go on, and every task counts.
+  w.store.samples = [
+    ...Array.from({ length: 15 }, () => task(10, "2025-05-01")),
+    ...Array.from({ length: 4 }, () => task(1, "2025-11-10")),
+  ];
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $10.00");
+});
+
+test("an offer priced again after learning from past chats still counts this chat's length", async ($, on) => {
+  const w = world(on);
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", () => ({ value: [] }));
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
+  await $.command.run(spend("fix the failing login test"));
+  let ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect((await ui.find({ type: "Text", text: /Likely about/ }))?.text).toContain("$1.86");
+  await ui.press({ key: "learn" }); // "Yes, learn from my chats"
+  await ui.unmount();
+  await until(() => w.store.history !== undefined);
+  await settle();
+  ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // Nothing was found in past chats, so the figure is the one it was.
+  expect((await ui.find({ type: "Text", text: /Likely about/ }))?.text).toContain("$1.86");
+  await ui.unmount();
+});
+
+test("a task is sized for the chat as it was when the task started", async ($, on) => {
+  const w = world(on);
+  let reply: (v: any) => void = () => undefined;
+  on(
+    "model.complete",
+    () =>
+      new Promise<any>((resolve) => {
+        reply = resolve;
+      }),
+  );
+  w.store.config = { taskLimit: null };
+  // A fresh chat. The task's own first request then reads 400k tokens in.
+  await $.turn.start({ turnId: "t1", text: "fix the failing login test" });
+  w.usage = rereading(400_000);
+  await mainStep($, 0, "claude-opus-5-6");
+  // The small model's reading arrives after that request.
+  reply({ value: { isAnswered: true, text: "debug small clear", usage: USAGE } });
+  await settle();
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // A small debug task in a fresh chat: $0.90 x 0.45. Not that and four requests at $0.08.
+  expect(await ui.find({ type: "Text", text: /Estimate \$0\.41 · small debug task/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+// ---------------------------------------------------------------- 0.6.0: small defects
+
+const DAY = 86_400_000;
+
+test("a tip that arrives after its task has ended is not shown", async ($, on) => {
+  const w = world(on);
+  let reply: (v: any) => void = () => undefined;
+  on(
+    "model.complete",
+    () =>
+      new Promise<any>((resolve) => {
+        reply = resolve;
+      }),
+  );
+  w.store.config = { alertUsd: 0.3 };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 0);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await step($, 0);
+  await finish($);
+  // The small model answers only now: a routine task on Opus, which would earn a Sonnet tip.
+  reply({ value: { isAnswered: true, text: "docs medium clear", usage: USAGE } });
+  // Give the late reading every chance to land before looking.
+  for (let i = 0; i < 5; i += 1) {
+    await settle();
+    await $.command.run(spend("help"));
+  }
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-yes" })).toBeFalsy();
+  await band.unmount();
+});
+
+test("/spend learn can be run again after a run that could not open the pane", async ($, on) => {
+  const w = world(on);
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", () => ({ value: [] }));
+  w.failOpen = true;
+  await $.command.run(spend("learn"));
+  await settle();
+  w.failOpen = false;
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  expect((w.store.history as any)?.scannedAt).toBe(NOW);
+});
+
+test("the home pane keeps its last seven days after a /spend task starts", async ($, on) => {
+  const w = world(on);
+  w.store.spend = { days: { "2025-11-24": 6.1, "2025-11-23": 3 }, sess: { s1: 0 } };
+  await $.command.run(spend("$3 build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+  const home = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await home.find({ type: "Text", text: /last 7 days/ })).toBeTruthy();
+  await home.unmount();
+});
+
+test("the weekly budget's 80% notice is given once in the week, not once a day", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, period: { kind: "week", usd: 10 } };
+  w.stepUsd = 4.2;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $8.40 of $10 this week
+  await finish($);
+  const said = () => w.toasts.filter((t) => t.includes("This week")).length;
+  expect(said()).toBe(1);
+  // The next day, still the same week and still between 80% and the budget.
+  w.now += DAY;
+  w.stepUsd = 0.1;
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(said()).toBe(1);
+});
+
+test("a plan window's 80% notice is given once for the window, not once a day", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription", taskLimit: null };
+  w.stepUsd = 0.1;
+  w.rateLimits = [{ kind: "seven_day", percentUsed: 85, resetsAt: "2025-11-28T04:00:00.000Z" }];
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await finish($);
+  const said = () => w.toasts.filter((t) => t.includes("plan limit")).length;
+  expect(said()).toBe(1);
+  // The next day, the same window, reported with its reset a few seconds off.
+  w.now += DAY;
+  w.rateLimits = [{ kind: "seven_day", percentUsed: 88, resetsAt: "2025-11-28T04:00:07.000Z" }];
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(said()).toBe(1);
+  // A new window is a new notice.
+  w.now += 6 * DAY;
+  w.rateLimits = [{ kind: "seven_day", percentUsed: 81, resetsAt: "2025-12-05T04:00:00.000Z" }];
+  await $.turn.start({ turnId: "t3", text: "add a small helper" });
+  await step($, 0, "t3");
+  expect(said()).toBe(2);
+});
+
+// This one bites only where clocks change. In a zone that keeps one time all year it passes
+// either way; run the suite with TZ=America/New_York to see it fail without the fix.
+test("the last seven days are seven different days across a change of clocks", async ($, on) => {
+  const w = world(on);
+  // 04:30 UTC on 2026-03-09 is half past midnight in New York, the night after clocks went forward.
+  w.now = Date.UTC(2026, 2, 9, 4, 30);
+  // A dollar a day, and five on the 8th, the short day. Stepping back 24 hours at a time
+  // from half past midnight lands on the 7th and misses it.
+  const days: Record<string, number> = {};
+  for (let d = 1; d <= 9; d += 1) days[`2026-03-0${d}`] = d === 8 ? 5 : 1;
+  w.store.spend = { days, sess: { s1: 0 } };
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // The 3rd to the 9th: six days at $1.00 and the 8th at $5.00.
+  expect(await ui.find({ type: "Text", text: /last 7 days · \$11\.00/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("lines in the ledger that are not tasks are passed over", async ($, on) => {
+  world(on);
+  const lines = ["null", "42", '"a string"', "[1, 2]", logged({ actual: 2.4, tier: "opus" })];
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${lines.join("\n")}\n` });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /\$2\.40 over 1 tasks/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a setting that cannot be saved is reported, not thrown", async ($, on) => {
+  const w = world(on);
+  w.failSet = "config";
+  const out = await $.command.run(spend("set daily 25"));
+  expect(out.text).toContain("could not be saved");
+});
+
+test("/spend forget does not say it is done when it could not be", async ($, on) => {
+  const w = world(on);
+  w.store.consent = "yes";
+  w.store.history = { scannedAt: 5, files: 1, days: {}, samples: [] };
+  w.failSet = "consent";
+  const out = (await $.command.run(spend("forget"))).text;
+  // The choice was not recorded, so nothing may be claimed about what is kept.
+  expect(out).toContain("could not");
+  expect(out).not.toContain("is deleted");
+});
+
+test("/spend learn reads nothing when the permission could not be recorded", async ($, on) => {
+  const w = world(on);
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", () => ({ value: [] }));
+  w.failSet = "consent";
+  const out = (await $.command.run(spend("learn"))).text;
+  expect(out).toContain("were not read");
+  await settle();
+  expect(w.store.history).toBe(undefined);
+});
+
+test("a plan window with no reset time is noticed once a day, not once for ever", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription", taskLimit: null };
+  w.stepUsd = 0.1;
+  w.rateLimits = [{ kind: "five_hour", percentUsed: 85 }];
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1);
+  await finish($);
+  const said = () => w.toasts.filter((t) => t.includes("plan limit")).length;
+  expect(said()).toBe(1);
+  // With nothing to tell one window from the next, the day stands in for it.
+  w.now += DAY;
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(said()).toBe(2);
 });

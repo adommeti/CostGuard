@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 121 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 138 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -87,6 +87,14 @@ prompt's length.
 
 `/spend learn` records a model family for each past task, not a size.
 Size-matched estimates build up only from tasks tracked after installation.
+
+### How long a chat was is known only for tasks from 0.6.0
+
+An estimate sets aside what a past task spent reading its own chat again. Tasks
+tracked before 0.6.0, and tasks learned from past chats, did not record that, so
+what they spent on it stays in their cost. Until newer tasks outnumber them, an
+estimate in a long chat counts some re-reading twice and runs high. The number
+of requests a task makes starts as a fixed guess by size.
 
 ### Cache dollars are rough
 
@@ -200,6 +208,26 @@ Listed in `TEST_STRATEGY.md` section 4.
   the note suggesting `/compact` comes while the task is still running, when
   something can still be done about it. Covered by hook tests; not checked in an
   interactive session.
+- Estimates know how long the chat is. The same task costs more in a long chat,
+  because every request reads the chat again, and the estimate now adds that for
+  the chat it is made in. Past tasks are taken without what they spent on it.
+  Estimates also go by the last 90 days when those hold ten or more tasks, so a
+  task from last year no longer counts the same as one from yesterday (ADR-009).
+- Fixed: an offer priced again after "Yes, learn from my chats" lost the small
+  model's reading, the Sonnet offer and the rewrite. It keeps them now.
+- Fixed, seven smaller things:
+  - The 80% notice for a weekly or monthly budget, and for a plan window, came
+    again every day. It is now given once for the period or the window.
+  - A setting that could not be saved made the command fail. The reply now says
+    it could not be saved. `/spend learn` reads nothing if your permission could
+    not be recorded, and `/spend forget` says so if it could not finish.
+  - A line in the ledger that was not a task could stop `/spend report`.
+  - `/spend learn` could refuse to run again until a reload, after a run that
+    failed to open the pane.
+  - A tip could appear for a task that had already ended.
+  - The home pane lost its seven-day line once a `/spend` task started.
+  - Around a change of clocks, the day lists could miss a day or count one
+    twice.
 
 ### 0.5.2
 

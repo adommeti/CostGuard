@@ -69,7 +69,9 @@ Team reporting is out of scope (section 8).
 - FR-12: A small model names each prompt's kind, size and whether it is vague.
   It can be turned off.
 - FR-13: Each finished task corrects estimates for its kind, size, model family
-  and effort.
+  and effort. An estimate counts what reading the chat again will cost in the
+  chat it is made in, and takes past tasks without what they spent on that. It
+  goes by the last 90 days' tasks when there are at least ten of them.
 - FR-14: With consent, the last 30 days of local transcripts seed the estimates.
   The person can undo this.
 - FR-15: When an estimate was far off or a task was paused, one question is
