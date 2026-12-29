@@ -1276,9 +1276,10 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
 
 // ---------------------------------------------------------------- report
 
-async function buildReport($: EngineInterface): Promise<Report> {
+/** `c` is given by a caller that goes on to write the report's figures, so both use one reading of the settings. */
+async function buildReport($: EngineInterface, given?: Config): Promise<Report> {
   const now = await $.clock.now();
-  const c = await loadConfig($);
+  const c = given ?? (await loadConfig($));
   await refreshTotals($, c).catch(() => undefined);
   const days = await mergedDays($);
   const rows = await readLedger<LedgerRow>($);
@@ -1331,12 +1332,10 @@ async function exportData($: EngineInterface, kind: "json" | "csv"): Promise<str
 }
 
 async function exportDashboard($: EngineInterface): Promise<string> {
-  const r = await buildReport($);
+  const c = await loadConfig($);
+  const r = await buildReport($, c);
   const path = `${await dataDir($)}/dashboard.html`;
-  await $.fs.write(
-    path,
-    dashboardHtml(r, new Date(await $.clock.now()).toLocaleString(), fmt(await loadConfig($))),
-  );
+  await $.fs.write(path, dashboardHtml(r, new Date(await $.clock.now()).toLocaleString(), fmt(c)));
   const isWin = (await $.env.get("OS").catch(() => undefined)) === "Windows_NT";
   if (isWin)
     await $.process.run(["explorer.exe", path.replace(/\//g, "\\")]).catch(() => undefined);
