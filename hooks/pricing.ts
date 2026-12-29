@@ -86,7 +86,9 @@ export function switchCostOf(tokens: number, from: string, to: string): number {
   const a = CURRENT[from];
   const b = CURRENT[to];
   if (!a || !b || tokens <= 0) return 0;
-  return (tokens * Math.max(0, priceOf(b).input * 1.25 - priceOf(a).cacheRead)) / 1_000_000;
+  // A model that charges more for a long prompt charges it for this one.
+  const write = priceOf(b, tokens).input * 1.25;
+  return (tokens * Math.max(0, write - priceOf(a, tokens).cacheRead)) / 1_000_000;
 }
 
 const isRate = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;

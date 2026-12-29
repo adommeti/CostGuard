@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 111 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 115 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -194,6 +194,8 @@ Listed in `TEST_STRATEGY.md` section 4.
   that outweighs the saving, as it does on a long chat.
 - The user guide gains "What changes what a task costs", and `/spend help` says
   which models the tips and prices were written for.
+- Fixed: with a discount set, an estimate made from starter figures was at list
+  prices, so it ran high by the size of the discount until history took over.
 
 ### 0.5.2
 
@@ -313,9 +315,12 @@ Settings, totals and history carry over between versions. Session state from an
 older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
 
-From 0.5.2 to 0.6.0: nothing to do. Limits stay as they were unless `task` is
-set to `auto`. Ledger rows gain optional `session`, `effortTo`, `steps`,
-`subSteps`, `out`, `subShare` and `topShare`; older rows are read as before.
+From 0.5.2 to 0.6.0: nothing to do. With a discount set, starter estimates now
+count it; the correction learned from recent tasks had been making up for that,
+so for the next twenty tasks or so those estimates can run low. Limits stay as
+they were unless `task` is set to `auto`. Ledger rows gain optional `session`,
+`effortTo`, `steps`, `subSteps`, `out`, `subShare` and `topShare`; older rows
+are read as before.
 
 From 0.5.1 to 0.5.2: nothing to do. Tasks already learned under the wrong model
 stay as they are. A feedback question on screen during the upgrade is dropped.

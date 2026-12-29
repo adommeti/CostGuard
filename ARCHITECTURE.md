@@ -191,7 +191,8 @@ an 80th-percentile figure (`p80`).
    model family; same kind and size; same kind.
 2. **Thin history.** With ten or more tasks overall but few of this kind, the
    kind's starter figure is blended with the overall median. With less, starter
-   figures are used, scaled by model family.
+   figures are used, scaled by model family and by the cost basis: they are at
+   list prices, and a discount brings them to what the person pays.
 3. **Size.** When the matched group ignores size, figures are scaled: small
    ×0.45, medium ×1, large ×2.4. Without a small-model reading, long prompts are
    scaled up instead.

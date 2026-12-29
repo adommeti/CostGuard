@@ -282,6 +282,38 @@ function sonnetLine(m: (n: number) => string, alt: { p50: number; reread: number
   return `Sonnet would cost about ${m(alt.p50)} instead of ${m(p50)}${reread}.`;
 }
 
+/**
+ * A tip to switch model or effort was priced for the chat as it was. When the
+ * chat has grown, it is priced again, and withdrawn if the switch no longer pays.
+ */
+async function recheckTip(
+  $: EngineInterface,
+  c: Config,
+  task: Active,
+  model: string,
+  chat: number,
+): Promise<void> {
+  const t = await read($, tip);
+  if (!t || t.isInfo || t.turnId !== task.turnId) return;
+  const tier = tierOf(model);
+  if (t.kind === "model") {
+    const alt = cheaperFor(task, tier, chat, multOf(c));
+    await update($, tip, (x) =>
+      x && x.turnId === task.turnId && x.kind === "model"
+        ? alt
+          ? { ...x, text: `This looks routine. ${sonnetLine(fmt(c), alt, task.p50)}` }
+          : null
+        : x,
+    );
+  } else if (t.kind === "effort" && tier) {
+    const rewrite = switchCostOf(chat, tier, tier) * multOf(c);
+    if (rewrite > task.p50 * EFFORT_SWITCH_SHARE)
+      await update($, tip, (x) =>
+        x && x.turnId === task.turnId && x.kind === "effort" ? null : x,
+      );
+  }
+}
+
 /** The person's answer to a tip in the band. */
 async function answerTip($: EngineInterface, t: Tip, isAccepted: boolean): Promise<void> {
   await update($, tip, () => null);
@@ -313,6 +345,7 @@ async function hintOf($: EngineInterface): Promise<Hint> {
     effort: l?.effort ?? null,
     bias: await biasOf($),
     ctx: l?.ctx ?? 0,
+    mult: multOf(await loadConfig($)),
   };
 }
 
@@ -904,6 +937,7 @@ async function askFirst(
     tier: tierOf(model) ?? null,
     effort,
     bias: await biasOf($),
+    mult: multOf(c),
   });
   const sized = {
     kind: o.kind,
@@ -1619,6 +1653,8 @@ export const register: Register = (on, options) => {
         result.usage.cache_read_input_tokens +
         result.usage.cache_creation_input_tokens;
       await update($, last, (l) => (l ? { ...l, ctx: chat } : l));
+      // A switch that has not been taken yet is priced again for the chat as it now is.
+      if (a && !a.model && !a.effortTo) await recheckTip($, c, a, e.model, chat);
     }
     const task = a;
     if (task) {

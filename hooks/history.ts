@@ -391,6 +391,8 @@ export type Hint = {
   bias?: number;
   /** How long the chat is as the task starts, in tokens. */
   ctx?: number;
+  /** What a list-price dollar is worth to this person. Starter figures are at list prices. */
+  mult?: number;
 };
 
 const SIZE_FACTOR: Record<Size, number> = { small: 0.45, medium: 1, large: 2.4 };
@@ -464,7 +466,8 @@ export function estimate(
     p80 = Math.max(p50 * 1.5, quantile(all, 0.8) * sizeFactor);
     basis = `${all.length} of your past tasks (few were ${kind})`;
   } else {
-    const t = (tier ? TIER_FACTOR[tier] : undefined) ?? 1;
+    // Starter figures are at list prices: bring them to what this person pays.
+    const t = ((tier ? TIER_FACTOR[tier] : undefined) ?? 1) * (hint.mult ?? 1);
     p50 = STARTER[kind].p50 * sizeFactor * t * bias;
     p80 = STARTER[kind].p80 * sizeFactor * t * bias;
     basis = "starter figures (little local history yet)";

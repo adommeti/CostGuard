@@ -140,7 +140,9 @@ chat again, and no tip, in the band or the offer view, where that outweighs the
 saving; medium offered to a small task at high effort; high offered to a
 mid-sized task at max, and sent when taken; a large task left alone; no effort
 tip on a long chat; the week's habits for effort and for subagents; the date in
-`/spend help`.
+`/spend help`; a starter estimate and a Sonnet tip under a discount; a switch
+priced at a long prompt's higher rate; a tip withdrawn when the chat outgrows
+it.
 
 ## 4. Known gaps in automated coverage
 

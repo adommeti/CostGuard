@@ -2236,3 +2236,65 @@ test("/spend help says which models the tips and prices were written for", async
   expect(out).toContain("2026-12-28");
   expect(out).toContain("Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2");
 });
+
+test("a starter estimate is in what the person pays, not at list prices", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "discount", discountPct: 50 };
+  // The debug starter figure is $0.90 at list prices: $0.45 at half price.
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $0.45");
+});
+
+test("with a discount, the Sonnet tip is still judged in what the person pays", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.1, basis: "discount", discountPct: 50 };
+  // 100k tokens of chat on Opus 5.6. At half price the task is likely $0.20 on Opus. On Sonnet
+  // it is $0.10, and reading the chat again is 100k x $2.30 a million x 0.5 = $0.12: no saving.
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 100_000);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await settle();
+  expect(await tipSoon($)).toBe(null);
+});
+
+test("a switch is priced at a model's higher rate for a long prompt", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code medium clear");
+  w.store.config = { alertUsd: 0.01 };
+  // Five past tasks of this kind on Haiku at max effort cost $0.50 each, so this one is likely
+  // $0.50, and an effort change may cost the cache up to a tenth of that: $0.05.
+  w.store.samples = Array.from({ length: 5 }, () => ({
+    kind: "code",
+    usd: 0.5,
+    day: "2025-11-20",
+    size: "medium",
+    tier: "haiku",
+    effort: "max",
+  }));
+  // 200k tokens on Haiku 5.5 is over its 100k step: written again at $0.625 a million, less
+  // the $0.05 a read would have cost, is $0.115. At the short-prompt rates it would be $0.023.
+  await chatSoFar($, w, "claude-haiku-5-5", "max", 200_000);
+  await $.turn.start({ turnId: "t1", text: "rework the parser to handle nested blocks" });
+  await settle();
+  expect(await tipSoon($)).toBe(null);
+});
+
+test("a switch tip is withdrawn when the chat grows past the point where it pays", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3 };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  expect((await tipSoon($))?.label).toContain("Use Sonnet"); // on 20k tokens it pays
+  // The task's next request reads a great deal in: the chat is now 400k tokens.
+  w.usage = {
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_input_tokens: 400_000,
+    cache_creation_input_tokens: 0,
+    model: "claude-opus-5-6",
+  };
+  await mainStep($, 0, "claude-opus-5-6");
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-yes" })).toBeFalsy();
+  await band.unmount();
+});
