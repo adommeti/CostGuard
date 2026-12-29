@@ -109,7 +109,7 @@ Team reporting is out of scope (section 8).
 - FR-27: Reports show the share of input read from the prompt cache, what that
   saved and what writing the cache cost, as rough figures.
 - FR-28: On a subscription basis, one notice when a plan window passes 80%, with
-  its reset time. Plan limits never pause a task.
+  its reset time.
 - FR-29: `/spend export json` and `/spend export csv` write tasks and daily
   totals to local files.
 - FR-30: A local `prices.json` overrides or adds prices. A model priced as a
@@ -132,6 +132,17 @@ Team reporting is out of scope (section 8).
 - FR-35: On the first session of a week, one notice gives last week's total and
   names the habit that would have saved the most. Off with `tips`.
 
+### 4.11 Plan limits, on a subscription (0.6.0)
+
+- FR-36: The person says whether they are on a subscription, which has 5-hour
+  and weekly usage limits, or on API or Enterprise use, which has none: in
+  `/spend setup`, or with `/spend set plan subscription` or
+  `/spend set plan api` at any time.
+- FR-37: On a subscription, a task that has used a set share of the 5-hour limit
+  pauses and asks: allow the share again, finish on Sonnet, or stop. The share
+  is set in setup or with `/spend set window <percent>`. Off by default. Without
+  a subscription no plan limit pauses a task.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent.
@@ -145,19 +156,20 @@ Team reporting is out of scope (section 8).
 
 ## 6. Defaults
 
-| Setting                          | Default         |
-| -------------------------------- | --------------- |
-| Cost basis                       | API list prices |
-| Task limit                       | $5              |
-| Band threshold                   | $1              |
-| Daily, weekly, monthly budgets   | Off             |
-| Small-model sizing               | On              |
-| Feedback question                | On              |
-| Tips                             | On              |
-| Emoji                            | Off             |
-| Subagent cap                     | On              |
-| Notices outside the terminal     | Off             |
-| Limits from each task's estimate | Off             |
+| Setting                                 | Default         |
+| --------------------------------------- | --------------- |
+| Cost basis                              | API list prices |
+| Task limit                              | $5              |
+| Band threshold                          | $1              |
+| Daily, weekly, monthly budgets          | Off             |
+| Small-model sizing                      | On              |
+| Feedback question                       | On              |
+| Tips                                    | On              |
+| Emoji                                   | Off             |
+| Subagent cap                            | On              |
+| Notices outside the terminal            | Off             |
+| A task's share of the 5-hour plan limit | Off             |
+| Limits from each task's estimate        | Off             |
 
 ## 7. Success measures
 

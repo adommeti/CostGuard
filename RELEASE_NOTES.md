@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 67 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 76 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -93,6 +93,11 @@ repository count as two projects. Tasks logged before 0.5.0 have no project.
 A plan window that fills from another device shows up at the next request here,
 not before. Nothing forecasts when a window will run out.
 
+A task's share of the 5-hour limit is counted from the session's own readings,
+in whole percentage points. Use on another device during the task is counted as
+the task's. The share is checked before each request, so the last request can
+take a task past it.
+
 ### Automatic limits are as good as the estimates
 
 With `task auto`, a task's limit is twice its 80% figure. Where estimates run
@@ -129,6 +134,14 @@ Listed in `TEST_STRATEGY.md` section 4.
   and silent for a week with nothing spent. Covered by hook tests; whether a
   notice at session start is seen has not been checked in an interactive
   session.
+- Plan type: `/spend set plan subscription` or `/spend set plan api` says
+  whether you are on a subscription, which has usage limits, or on API or
+  Enterprise use, which has none. Setup asks the same.
+- On a subscription, `/spend set window 20` pauses a task once it has used 20%
+  of the 5-hour limit, and asks: allow the same again, finish on Sonnet, or
+  stop. Off by default, and never applied without a subscription. This reverses
+  "plan limits never pause" (ADR-007). Covered by hook tests against a mocked
+  plan reading; not checked on a live subscription.
 
 ### 0.5.2
 

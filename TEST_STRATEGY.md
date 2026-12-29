@@ -105,6 +105,12 @@ said once, counting only last week's tasks; nothing with `tips` off, and the
 plain wording when no habit stood out; nothing for a week with no spend, or when
 the week cannot be marked as said.
 
+Added in 0.6.0, for plan limits: `/spend set plan`; a task pausing at its share
+of the 5-hour limit, logged as stopped at the plan limit; "Allow another" and
+"Finish on Sonnet"; a `/spend` task held to its share; counting from the new
+window after a reset; no pause without a subscription, from the start or after a
+change of plan mid-task; `/spend set window`; the extra setup question.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

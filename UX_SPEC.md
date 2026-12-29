@@ -111,18 +111,24 @@ Only a project folder's own name is shown, never its path.
 Header "Cost Guard". At most four options, as the question dialog allows; a
 typed amount goes under Other.
 
-| Limit                          | Options                                                                        |
-| ------------------------------ | ------------------------------------------------------------------------------ |
-| Task                           | Add $1 · Double the limit · Finish on Sonnet (+half the limit) · Stop the task |
-| Task, already on a cheap model | Add $1 · Double the limit · Add $5 · Stop the task                             |
-| Day                            | Add $5 to today · Ignore the budget today · Stop                               |
-| Week or month                  | Carry on today · Stop                                                          |
+| Limit                                   | Options                                                                        |
+| --------------------------------------- | ------------------------------------------------------------------------------ |
+| Task                                    | Add $1 · Double the limit · Finish on Sonnet (+half the limit) · Stop the task |
+| Task, already on a cheap model          | Add $1 · Double the limit · Add $5 · Stop the task                             |
+| Day                                     | Add $5 to today · Ignore the budget today · Stop                               |
+| Week or month                           | Carry on today · Stop                                                          |
+| A task's share of the 5-hour plan limit | Allow another N% · Finish on Sonnet · Stop the task                            |
 
 Dismissing the dialog is the same as Stop. Subagents that reach a limit together
 share one question.
 
 With `task auto` the limit named in the task question is the task's own, taken
 from its estimate. The question and its options are the same.
+
+The plan-limit question is asked only on a subscription. Its header is "Plan
+limit"; it says how much of the 5-hour limit the task has used, how full the
+limit is now and when it resets. A typed number under Other is a percentage to
+allow. A task already on a cheap model is not offered "Finish on Sonnet".
 
 `/spend limit <amount>` changes the running task's limit without waiting for the
 question, and replies in one line: "This task's limit is now $10.00. About $4.80

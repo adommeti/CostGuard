@@ -5,8 +5,8 @@
 - Covers: releases 0.5.0, 0.6.0 and 0.7.0 as written. Release 0.5.0 and ADR-005
   have since been used for reporting work (`docs/ENHANCEMENT-PLAN.md`), and
   ADR-006 for a fix to estimates, and release 0.6.0 for limits that follow
-  estimates, so read this plan's releases as 0.7.0 to 0.9.0 and its ADRs as 007
-  to 009.
+  estimates, so read this plan's releases as 0.7.0 to 0.9.0. ADR-007 has since
+  been used for plan limits, so read its ADRs as 008 to 010.
 
 ## Goal
 

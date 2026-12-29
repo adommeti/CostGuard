@@ -103,6 +103,14 @@ It applies to the main chat and to every subagent.
 - **Day:** today's spend reaches the daily budget.
 - **Period:** this week's or month's spend reaches the longer budget.
 
+On a subscription, and only there, a fourth check runs after the task's own:
+
+- **Plan:** the plan's 5-hour limit has risen, since the task started, by the
+  share one task is allowed (`windowShare`). The task records where the limit
+  stood when it started and counts from the new window if the limit resets under
+  it. API and Enterprise use has no such limit, so the check asks whether there
+  is a subscription each time it runs (ADR-007).
+
 When a check fails, the hook awaits a question (`$.ui.ask`). An answer that
 raises a limit lets the loop re-check, up to four times, and if a limit is still
 in the way after the fourth answer the task pauses; Stop, or a dismissed

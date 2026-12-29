@@ -122,7 +122,8 @@ before relying on them.
 ## How you pay
 
 `/spend setup` asks four questions: how you pay, the default task limit, a daily
-budget, and a longer budget.
+budget, and a longer budget. On a subscription it asks a fifth, about the 5-hour
+limit.
 
 - **API list prices** (default): figures are dollars at published rates.
 - **Discount**: list prices less a percentage. Also `/spend set discount 15`.
@@ -131,8 +132,46 @@ budget, and a longer budget.
   seven-day limits.
 
 On a subscription, Cost Guard also says once when a plan window passes 80% and
-when it resets, and shows it in the band. It never pauses a task for a plan
-limit, because it cannot raise one.
+when it resets, and shows it in the band.
+
+### Subscription, or API and Enterprise
+
+A subscription has usage limits: one over five hours and one over a week. API
+and Enterprise use is paid by the token and has none. Cost Guard needs to know
+which you are on, because on a subscription the 5-hour limit, not dollars, is
+what stops your work.
+
+Say which in `/spend setup`, or change it at any time:
+
+```
+/spend set plan subscription
+/spend set plan api
+```
+
+`api` covers Enterprise too. Nothing else changes when you switch: budgets,
+totals and history stay as they are.
+
+### A task's share of the 5-hour limit
+
+On a subscription you can hold each task to a share of the 5-hour limit:
+
+```
+/spend set window 20
+```
+
+A task that has used 20% of the limit then pauses and asks.
+
+| Choice            | What happens                                                   |
+| ----------------- | -------------------------------------------------------------- |
+| Allow another 20% | The task may use that much again, and continues                |
+| Finish on Sonnet  | The rest of the task runs on Sonnet, with half the share added |
+| Stop the task     | The turn ends                                                  |
+| Other             | Type a percentage to allow, such as `10`                       |
+
+The share is counted in percentage points of the limit, from where it stood when
+the task started. `/spend set window off` removes it. It is off unless you set
+it, and it does nothing without a subscription. A change applies from the next
+task.
 
 ### Your own prices
 
@@ -245,18 +284,20 @@ they run low; much higher means they run high.
 
 ## Settings
 
-| Name                 | Values                   | Default | Meaning                                                                           |
-| -------------------- | ------------------------ | ------- | --------------------------------------------------------------------------------- |
-| `task`               | dollars, `auto` or `off` | 5       | Limit on every task; `auto` takes it from each task's estimate                    |
-| `daily`              | dollars or `off`         | off     | Daily budget                                                                      |
-| `weekly` / `monthly` | dollars or `off`         | off     | Longer budget                                                                     |
-| `alert`              | dollars                  | 1       | The band shows for tasks estimated at or above this                               |
-| `discount`           | percent                  | 0       | Discount off list prices                                                          |
-| `emoji`              | `on` / `off`             | off     | Emoji marks in the band and pane                                                  |
-| `sizing`             | `on` / `off`             | on      | Small-model reading of each prompt                                                |
-| `feedback`           | `on` / `off`             | on      | The one-tap question                                                              |
-| `tips`               | `on` / `off`             | on      | Cost-saving tips                                                                  |
-| `notify`             | `on` / `off`             | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80% |
+| Name                 | Values                   | Default | Meaning                                                                               |
+| -------------------- | ------------------------ | ------- | ------------------------------------------------------------------------------------- |
+| `task`               | dollars, `auto` or `off` | 5       | Limit on every task; `auto` takes it from each task's estimate                        |
+| `daily`              | dollars or `off`         | off     | Daily budget                                                                          |
+| `weekly` / `monthly` | dollars or `off`         | off     | Longer budget                                                                         |
+| `plan`               | `subscription` or `api`  | api     | Whether you are on a subscription, with its usage limits, or on API or Enterprise use |
+| `window`             | percent or `off`         | off     | On a subscription: the share of the 5-hour limit one task may use before it pauses    |
+| `alert`              | dollars                  | 1       | The band shows for tasks estimated at or above this                                   |
+| `discount`           | percent                  | 0       | Discount off list prices                                                              |
+| `emoji`              | `on` / `off`             | off     | Emoji marks in the band and pane                                                      |
+| `sizing`             | `on` / `off`             | on      | Small-model reading of each prompt                                                    |
+| `feedback`           | `on` / `off`             | on      | The one-tap question                                                                  |
+| `tips`               | `on` / `off`             | on      | Cost-saving tips                                                                      |
+| `notify`             | `on` / `off`             | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80%     |
 
 "Keep subagents on Sonnet or Haiku" is a plugin setting, changed under
 `/plugin`.
