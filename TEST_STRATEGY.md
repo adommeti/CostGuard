@@ -198,6 +198,11 @@ each turned off; a kind that is not one; a task that begins with the word
 when its kind is turned off. The lapsed-cache note itself is covered here for
 the first time.
 
+Added in 0.6.0, for the report as text: `/spend report text`, with every figure
+worked from the sample week and no pane opened; `/spend` and `/spend report`
+where the pane is not placed, and where it cannot be opened; the mark on a
+subscription; nothing on record.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -216,6 +221,9 @@ next change that touches its area.
 - HTML escaping in the exported dashboard.
 - Parallel subagents sharing one pause question.
 - The plan-limit row in the band, and reset times in the pane.
+- Whether a session with no screen reports its pane as not placed, or fails to
+  open it. Both are handled and tested against the harness; which one happens
+  has not been seen.
 - `session.start` cannot be driven to its end in the harness: the prices test
   catches the error it ends in.
 - A failed write during an export.

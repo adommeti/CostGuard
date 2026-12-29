@@ -113,7 +113,9 @@ Team reporting is out of scope (section 8).
 ### 4.8 Reporting
 
 - FR-24: `/spend` shows today, budgets and a 7-day sparkline. `/spend report`
-  shows 14 days, recent tasks, the digest and the scorecard.
+  shows 14 days, recent tasks, the digest and the scorecard. Where no pane can
+  be drawn, both answer with the report as text, and `/spend report text` asks
+  for that anywhere. The text holds no prompt text.
 - FR-25: `/spend export` writes a self-contained HTML dashboard with no scripts
   and no network requests.
 

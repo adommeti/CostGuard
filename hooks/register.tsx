@@ -46,7 +46,7 @@ import {
   totalsOf,
   whenOf,
 } from "./config";
-import { dashboardHtml } from "./dashboard";
+import { dashboardHtml, reportText } from "./dashboard";
 import {
   COMPACT_CTX,
   COMPACT_SHARE,
@@ -124,6 +124,7 @@ const HELP = [
   "  /spend why                where the last task's money went",
   "  /spend tips               each kind of tip, and: off <kind>, reset <kind>",
   "  /spend report             14-day dashboard in the pane",
+  "  /spend report text        the report as text, as where no pane can be drawn",
   "  /spend export             save the dashboard as an HTML page and open it",
   "  /spend export json | csv  save tasks and daily totals as files for other tools",
   "  /spend learn | forget     use, or stop using, your past chats for estimates",
@@ -144,12 +145,23 @@ async function consentOf($: EngineInterface): Promise<"yes" | "no" | undefined> 
   return v === "yes" || v === "no" ? v : undefined;
 }
 
-async function showPane($: EngineInterface, p: Panel): Promise<void> {
+/** Opens the pane on a view, and says whether a surface is drawing it. */
+async function showPane($: EngineInterface, p: Panel): Promise<boolean> {
   await update($, panel, () => p);
   // A terminal pane takes no key until it has the keyboard, and takes a click
   // only in fullscreen rendering: ask for the keyboard, or no button can be pressed.
-  await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true });
+  const { isPlaced } = await $.ui.open({
+    id: PANE,
+    title: TITLE,
+    focus: true,
+    closeOnEscape: true,
+  });
+  return isPlaced;
 }
+
+/** Whether the pane is showing this view. False where nothing draws a pane, or it cannot be opened. */
+const isShown = ($: EngineInterface, p: Panel): Promise<boolean> =>
+  showPane($, p).catch(() => false);
 
 /** Counts the session's new spend into today and refreshes the running totals. */
 async function refreshTotals($: EngineInterface, c: Config): Promise<Totals> {
@@ -1764,9 +1776,12 @@ export const register: Register = (on, options) => {
     const word = args.toLowerCase();
     const say = (text: string) => ({ text, isTextDisplayOnly: true as const });
     if (!args) {
-      await refreshTotals($, await loadConfig($)).catch(() => undefined);
-      await showPane($, { view: "home", days: await recentDays($, 7) });
-      return say("Cost Guard pane opened. Figures are estimates.");
+      const c = await loadConfig($);
+      await refreshTotals($, c).catch(() => undefined);
+      if (await isShown($, { view: "home", days: await recentDays($, 7) }))
+        return say("Cost Guard pane opened. Figures are estimates.");
+      // Nothing draws a pane here, so the figures are given as text.
+      return say(reportText(await buildReport($, c), fmt(c)));
     }
     if (word === "help") return say(HELP);
     if (word === "setup") return say(await runSetup($));
@@ -1774,8 +1789,12 @@ export const register: Register = (on, options) => {
       const [, name = "", ...rest] = args.split(/\s+/);
       return say(await setOne($, name.toLowerCase(), rest.join(" ")));
     }
-    if (word === "report" || word === "dashboard") {
-      await showPane($, { view: "report", report: await buildReport($) });
+    if (word === "report" || word === "dashboard" || word === "report text") {
+      const c = await loadConfig($);
+      const report = await buildReport($, c);
+      // Asked for as text, or in a session with no screen to draw a pane on.
+      if (word === "report text" || !(await isShown($, { view: "report", report })))
+        return say(reportText(report, fmt(c)));
       return say("Cost Guard dashboard opened in the side pane. Figures are estimates.");
     }
     if (word === "export json" || word === "export csv")

@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 177 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 181 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -287,6 +287,10 @@ Listed in `TEST_STRATEGY.md` section 4.
   notes included; `/spend tips reset <kind>` brings one back, which is the way
   to get back a tip that muted itself after three declines. Before, the only
   switch was all tips or none.
+- `/spend report text` gives the report as plain text, for a script or a log. In
+  a session with no screen, `/spend` and `/spend report` now answer that way
+  instead of saying a pane had opened. The text holds no prompt text. Covered by
+  hook tests; not yet run in a session with no screen.
 
 ### 0.5.2
 

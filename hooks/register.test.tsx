@@ -53,6 +53,8 @@ function world(on: any, answers: string[] = []) {
     now: 1_764_000_000_000,
     /** The pane cannot be opened. */
     failOpen: false,
+    /** The pane opens and no surface draws it, as in a session with no screen. */
+    isUnplaced: false,
     /** A store key that cannot be written. */
     failSet: null as null | string,
     /** A store key that cannot be read. */
@@ -66,7 +68,7 @@ function world(on: any, answers: string[] = []) {
   on("ui.open", (_: unknown, e: any) => {
     if (w.failOpen) throw new Error("the pane cannot be opened");
     w.opened.push(e);
-    return { value: { isPlaced: true } };
+    return { value: { isPlaced: !w.isUnplaced } };
   });
   on("ui.status", () => ({ value: undefined }));
   on("ui.notify", (_: unknown, e: any) => {
@@ -3466,4 +3468,54 @@ test('"/spend tips on gardening" is a task, not a setting', async ($, on) => {
   // Nor does "on" quietly change a setting.
   expect((await $.command.run(spend("tips on cache"))).text).toContain("Estimate for this");
   expect((w.store.tips as any).cache.isOff).toBe(true);
+});
+
+// ---------------------------------------------------------------- 0.6.0: the report as text
+
+/** The sample week on record, with the same $7.80 counted into today. */
+function weekOnRecord(w: any, on: any): void {
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${WEEK}\n` });
+  w.store.spend = { days: { "2025-11-24": 7.8 }, sess: { s1: 0 } };
+}
+
+test("/spend report text gives the report as text, and opens no pane", async ($, on) => {
+  const w = world(on);
+  weekOnRecord(w, on);
+  const out = (await $.command.run(spend("report text"))).text;
+  expect(out).toContain("Today $7.80 · last 7 days $7.80 · last 30 days $7.80");
+  // $2.40 + $1.20 + $3.60 + $0.60.
+  expect(out).toContain("This week: $7.80 over 4 tasks");
+  expect(out).toContain("By kind: code $7.80");
+  expect(out).toContain("By model: mixed $3.60, opus $2.40, sonnet $1.20, unknown $0.60");
+  expect(out).toContain("By effort: high $6.00, medium $1.20, unknown $0.60");
+  // Three of the four cost no more than their $3.50 figure.
+  expect(out).toContain("75% of 4 tasks cost no more than the 80% figure");
+  expect(out).toContain("Every figure is an estimate");
+  expect(w.opened.length).toBe(0);
+});
+
+test("where no pane can be drawn, /spend and /spend report answer in text", async ($, on) => {
+  const w = world(on);
+  weekOnRecord(w, on);
+  w.isUnplaced = true;
+  expect((await $.command.run(spend("report"))).text).toContain("This week: $7.80 over 4 tasks");
+  expect((await $.command.run(spend(""))).text).toContain("Today $7.80 · last 7 days $7.80");
+});
+
+test("where the pane cannot be opened at all, /spend report still answers", async ($, on) => {
+  const w = world(on);
+  weekOnRecord(w, on);
+  w.store.config = { basis: "subscription" };
+  w.failOpen = true;
+  // On a subscription the text marks its dollars, as the pane does.
+  expect((await $.command.run(spend("report"))).text).toContain("This week: ≈$7.80 over 4 tasks");
+  expect((await $.command.run(spend(""))).text).toContain("Today ≈$7.80");
+});
+
+test("the report as text says so when nothing is on record", async ($, on) => {
+  world(on);
+  folder(on);
+  const out = (await $.command.run(spend("report text"))).text;
+  expect(out).toContain("Today $0.00");
+  expect(out).toContain("No tasks recorded in the last seven days.");
 });

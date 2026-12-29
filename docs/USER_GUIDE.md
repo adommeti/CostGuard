@@ -271,6 +271,11 @@ A kind of tip you decline three times and never accept stops appearing.
 - `/spend report` — 14 days of daily spend, recent tasks with estimate against
   actual, the weekly digest, and the accuracy scorecard.
 - `/spend why` — where the last finished task's money went.
+- `/spend report text` — the report's figures as plain text: today, 7 and 30
+  days, the week by kind, project, model and effort, the cache, and how good the
+  estimates have been. In a session with no screen (`claude -p`), `/spend` and
+  `/spend report` answer this way by themselves. It names project folders and
+  holds no prompt text.
 - `/spend export` — the same as an HTML page, saved to
   `~/.claude/cost-guard/dashboard.html` and opened in your browser.
 
@@ -337,6 +342,7 @@ be shares of only part of the task.
 | `/spend why`                 | Where the last finished task's money went                               |
 | `/spend tips`                | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back |
 | `/spend report`              | The report in the pane; `/spend dashboard` does the same                |
+| `/spend report text`         | The report as text, for a script or a log                               |
 | `/spend export`              | The report as an HTML page                                              |
 | `/spend export json` / `csv` | Tasks and daily totals as files for other tools                         |
 | `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates                       |
