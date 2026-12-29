@@ -80,8 +80,10 @@ A task is one main-chat turn.
    is taken from the estimate (section 9).
 2. **Size.** The small model's reading arrives a moment later and the estimate
    is recomputed. The update is applied only if the same turn is still active.
-   An automatic limit follows the new estimate, unless the person has changed it
-   at a pause.
+   An automatic limit follows the new estimate until the task first pauses. The
+   task records that its limit is automatic; opening a pause question clears
+   that and fixes the limit at the figure shown, so an answer applies to what
+   the person saw.
 3. **Guard.** Before each model request, three checks run in order: task, day,
    period (section 7).
 4. **Watch.** After each request, spend and totals are updated.

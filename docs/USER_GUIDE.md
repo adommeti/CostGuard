@@ -104,8 +104,9 @@ $0.50. A small task then pauses long before $5, and a large one is not
 interrupted at $5.
 
 The limit can move a moment after a task starts, when the small model's reading
-arrives. Once you have changed it at a pause, it stays as you set it.
-`/spend set task 5` goes back to one limit for every task.
+arrives. Once a task has paused and asked you, its limit no longer moves on its
+own: your answer applies to the figure you were shown. `/spend set task 5` goes
+back to one limit for every task.
 
 These limits are only as good as the estimates. With little history the
 estimates are starter figures, so look at the scorecard in `/spend report`

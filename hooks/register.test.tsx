@@ -49,6 +49,8 @@ function world(on: any, answers: string[] = []) {
     notes: [] as string[],
     rateLimits: [] as unknown[],
     root: "/Users/me/work/billing",
+    /** Something that happens while a question is open, before it is answered. */
+    whileAsked: null as null | (() => Promise<void>),
   };
   on("command.register", () => ({ value: { command: "spend" } }));
   on("ui.open", (_: unknown, e: any) => {
@@ -70,9 +72,12 @@ function world(on: any, answers: string[] = []) {
     const question = String(e.questions?.[0]?.question ?? "");
     w.asked.push(question);
     w.options.push((e.questions?.[0]?.options ?? []).map((o: any) => String(o.label)));
-    const a = answers.shift();
-    if (a === undefined) return { deny: "dismissed" };
-    return { result: { questions: e.questions, answers: { [question]: a } } };
+    const answer = () => {
+      const a = answers.shift();
+      if (a === undefined) return { deny: "dismissed" };
+      return { result: { questions: e.questions, answers: { [question]: a } } };
+    };
+    return w.whileAsked ? w.whileAsked().then(answer) : answer();
   });
   on("clock.now", () => ({ value: 1_764_000_000_000 }));
   on("session.id", () => ({ value: "s1" }));
@@ -1115,6 +1120,66 @@ test("on auto, a limit the person raised stands when the task is sized later", a
   await pane.unmount();
   const band = await $.ui.mount({ ...BAND, surface: "terminal" });
   expect(await band.find({ type: "Text", text: /of \$14\.00/ })).toBeTruthy();
+  await band.unmount();
+});
+
+test("on auto, an answer at a pause applies to the limit the question showed", async ($, on) => {
+  const w = world(on, ["Double the limit"]);
+  let reply: (v: any) => void = () => undefined;
+  on(
+    "model.complete",
+    () =>
+      new Promise<any>((resolve) => {
+        reply = resolve;
+      }),
+  );
+  w.store.config = { autoLimit: true };
+  w.stepUsd = 3;
+  // While the question is open, the small model says the task is large, which alone
+  // would mean a $17.00 limit.
+  let isSizedWhileAsked = false;
+  w.whileAsked = async () => {
+    reply({ value: { isAnswered: true, text: "code large clear", usage: USAGE } });
+    for (let i = 0; i < 50 && !isSizedWhileAsked; i += 1) {
+      await settle();
+      await $.command.run(spend(""));
+      const pane = await $.ui.mount({ ...PANE, surface: "terminal" });
+      isSizedWhileAsked = Boolean(await pane.find({ type: "Text", text: /large code task/ }));
+      await pane.unmount();
+    }
+  };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" }); // unsized: a $7.00 limit
+  await step($, 0);
+  await step($, 1); // $6.00 spent
+  await step($, 2); // asked about the $7.00 limit, and doubled
+  expect(w.asked[0]).toContain("$7.00 limit");
+  expect(isSizedWhileAsked).toBe(true); // the reading landed before the answer
+  // Twice the $7.00 that was shown, not twice a $17.00 nobody saw.
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /of \$14\.00/ })).toBeTruthy();
+  await band.unmount();
+});
+
+test("a fixed limit is not replaced when auto is turned on while the task is being sized", async ($, on) => {
+  const w = world(on);
+  let reply: (v: any) => void = () => undefined;
+  on(
+    "model.complete",
+    () =>
+      new Promise<any>((resolve) => {
+        reply = resolve;
+      }),
+  );
+  // A fixed $7.00 limit, which is also what auto would give an unsized code task.
+  w.store.config = { taskLimit: 7 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await $.command.run(spend("set task auto"));
+  reply({ value: { isAnswered: true, text: "code large clear", usage: USAGE } });
+  await settle();
+  await step($, 0);
+  // The task started under the fixed limit and keeps it.
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /of \$7\.00/ })).toBeTruthy();
   await band.unmount();
 });
 

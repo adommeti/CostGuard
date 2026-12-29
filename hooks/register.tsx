@@ -70,7 +70,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-4" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-6" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-7" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
@@ -299,23 +299,22 @@ async function resize($: EngineInterface, turnId: string, text: string): Promise
     kind: sized.kind,
     size: sized.size,
   });
-  const c = await loadConfig($);
-  await update($, active, (x) => {
-    if (!x || x.turnId !== turnId) return x;
-    // A limit still as the first estimate set it follows the sharper one. A limit
-    // the person has changed at a pause stands.
-    const isUntouched = c.autoLimit && x.limit === autoLimitOf(x.p80);
-    return {
-      ...x,
-      kind: o.kind,
-      size: o.size,
-      p50: o.p50,
-      p80: o.p80,
-      isVague: sized.isVague,
-      limit: isUntouched ? autoLimitOf(o.p80) : x.limit,
-    };
-  });
+  await update($, active, (x) =>
+    x && x.turnId === turnId
+      ? {
+          ...x,
+          kind: o.kind,
+          size: o.size,
+          p50: o.p50,
+          p80: o.p80,
+          isVague: sized.isVague,
+          // A limit that came from the estimate follows the sharper one, until a pause fixes it.
+          limit: x.isAutoLimit ? autoLimitOf(o.p80) : x.limit,
+        }
+      : x,
+  );
 
+  const c = await loadConfig($);
   if (!c.tips || o.p50 < c.alertUsd) return;
   const m = fmt(c);
   const alt = cheaperFor(o, hint.tier);
@@ -419,6 +418,7 @@ function taskOf(
     p50: o.p50,
     p80: o.p80,
     limit,
+    isAutoLimit: false,
     startUsd,
     startedAt,
     turnId,
@@ -652,6 +652,9 @@ async function resolveGate(
     return "stop" as const;
   };
   if (v.kind === "task") {
+    // The person is about to be shown this limit. From here it no longer follows
+    // the estimate, so their answer applies to the figure they saw.
+    await update($, active, (x) => (x ? { ...x, isAutoLimit: false, limit: v.limit } : x));
     // A task already handed to Sonnet is on a cheap model, whatever the request asked for.
     const isCheap = /sonnet|haiku/i.test((await read($, active))?.model ?? model);
     const bump = Math.max(0.5, round2(v.limit * 0.5));
@@ -1101,6 +1104,7 @@ export const register: Register = (on, options) => {
         const limit = c.autoLimit ? autoLimitOf(o.p80) : c.taskLimit;
         const task = {
           ...taskOf(o, limit, await listNow($), await $.clock.now(), e.turnId, false),
+          isAutoLimit: c.autoLimit,
           project: await projectOf($),
         };
         await update($, active, () => task);

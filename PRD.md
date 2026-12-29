@@ -121,8 +121,9 @@ Team reporting is out of scope (section 8).
 ### 4.10 Limits that follow the estimate (0.6.0)
 
 - FR-32: With `task` set to `auto`, a tracked task's limit is twice its 80%
-  figure, rounded up to the next $0.50, in place of the default limit. A limit
-  the person changes at a pause is kept. Off by default.
+  figure, rounded up to the next $0.50, in place of the default limit. Once a
+  pause has shown the limit to the person it no longer moves on its own. Off by
+  default.
 
 ## 5. Non-functional requirements
 

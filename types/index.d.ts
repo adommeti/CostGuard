@@ -56,6 +56,8 @@ export type Active = {
   p50: number;
   p80: number;
   limit: number | null;
+  /** The limit came from the estimate and still follows it. False once a pause has shown it to the person. */
+  isAutoLimit: boolean;
   /** The session's cost at list prices when the task started. */
   startUsd: number;
   startedAt: number;
