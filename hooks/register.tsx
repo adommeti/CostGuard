@@ -118,6 +118,13 @@ const HELP = [
   `Tips and prices were last gone over on ${REVIEWED.date}, for ${reviewedFor()}.`,
 ].join("\n");
 
+/** Writes one value to the store, and says whether it was written. */
+const keep = ($: EngineInterface, key: string, value: unknown): Promise<boolean> =>
+  $.store.set(key, value).then(
+    () => true,
+    () => false,
+  );
+
 async function consentOf($: EngineInterface): Promise<"yes" | "no" | undefined> {
   const v = await $.store.get("consent").catch(() => undefined);
   return v === "yes" || v === "no" ? v : undefined;
@@ -1153,12 +1160,14 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
   // A plan window nearly used up: once for each window.
   const plan = t.plan;
   if (plan && plan.percent >= 80 && plan.percent < 100) {
+    // With no reset time to tell one window from the next, the day stands in for it.
+    const window = plan.resetsAt ?? `day:${dayOf(now)}`;
     const was = kept.plans?.[plan.kind];
-    if (was === undefined || !isSameWindow(was, plan.resetsAt ?? "")) {
+    if (was === undefined || !isSameWindow(was, window)) {
       const when = whenOf(plan.resetsAt, now);
       const pace = paceOf(plan, now);
       await say(
-        { ...kept, plans: { ...kept.plans, [plan.kind]: plan.resetsAt ?? "" } },
+        { ...kept, plans: { ...kept.plans, [plan.kind]: window } },
         `Cost Guard: the ${planName(plan.kind)} plan limit is ${plan.percent}% used${pace ? `, ${pace}` : ""}${when ? `, and resets ${when}` : ""}.`,
       );
     }
@@ -1610,15 +1619,27 @@ export const register: Register = (on, options) => {
       );
     }
     if (word === "learn") {
-      await $.store.set("consent", "yes").catch(() => undefined);
+      // Past chats are read only on a permission that is on record.
+      if (!(await keep($, "consent", "yes")))
+        return say(
+          "Your permission could not be recorded, so past chats were not read. Try /spend learn again.",
+        );
       void learn($).catch(() => undefined);
       return say("Reading your last 30 days of chats on this computer to improve estimates.");
     }
     if (word === "forget") {
-      await $.store.set("consent", "no").catch(() => undefined);
+      const isRefused = await keep($, "consent", "no");
       // Sets aside what tracked tasks taught first, so only what past chats taught is deleted.
       await loadTracked($);
-      await $.store.delete("history").catch(() => undefined);
+      const isGone = await $.store.delete("history").then(
+        () => true,
+        () => false,
+      );
+      // Nothing is claimed about what is kept unless both steps were seen to work.
+      if (!isRefused || !isGone)
+        return say(
+          "Cost Guard could not finish that: what it learned from past chats may still be stored. Try /spend forget again.",
+        );
       return say(
         "Cost Guard will not read past chats, and what it learned from them is deleted. Estimates keep what tracked tasks have taught.",
       );
@@ -2462,7 +2483,8 @@ export const register: Register = (on, options) => {
                 hotkey="y"
                 label="Yes, learn from my chats (y)"
                 onPress={async () => {
-                  await $.store.set("consent", "yes").catch(() => undefined);
+                  // Without the permission on record, nothing is read.
+                  if (!(await keep($, "consent", "yes"))) return;
                   await update($, panel, (x) =>
                     x && x.view === "offer" ? { ...x, askConsent: false } : x,
                   );

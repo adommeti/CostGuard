@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 135 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 138 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -219,7 +219,8 @@ Listed in `TEST_STRATEGY.md` section 4.
   - The 80% notice for a weekly or monthly budget, and for a plan window, came
     again every day. It is now given once for the period or the window.
   - A setting that could not be saved made the command fail. The reply now says
-    it could not be saved.
+    it could not be saved. `/spend learn` reads nothing if your permission could
+    not be recorded, and `/spend forget` says so if it could not finish.
   - A line in the ledger that was not a task could stop `/spend report`.
   - `/spend learn` could refuse to run again until a reload, after a run that
     failed to open the pane.

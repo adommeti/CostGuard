@@ -2677,7 +2677,45 @@ test("a setting that cannot be saved is reported, not thrown", async ($, on) => 
   w.failSet = "config";
   const out = await $.command.run(spend("set daily 25"));
   expect(out.text).toContain("could not be saved");
+});
+
+test("/spend forget does not say it is done when it could not be", async ($, on) => {
+  const w = world(on);
+  w.store.consent = "yes";
+  w.store.history = { scannedAt: 5, files: 1, days: {}, samples: [] };
   w.failSet = "consent";
-  const gone = await $.command.run(spend("forget"));
-  expect(gone.text).toContain("will not read past chats");
+  const out = (await $.command.run(spend("forget"))).text;
+  // The choice was not recorded, so nothing may be claimed about what is kept.
+  expect(out).toContain("could not");
+  expect(out).not.toContain("is deleted");
+});
+
+test("/spend learn reads nothing when the permission could not be recorded", async ($, on) => {
+  const w = world(on);
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", () => ({ value: [] }));
+  w.failSet = "consent";
+  const out = (await $.command.run(spend("learn"))).text;
+  expect(out).toContain("were not read");
+  await settle();
+  expect(w.store.history).toBe(undefined);
+});
+
+test("a plan window with no reset time is noticed once a day, not once for ever", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription", taskLimit: null };
+  w.stepUsd = 0.1;
+  w.rateLimits = [{ kind: "five_hour", percentUsed: 85 }];
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1);
+  await finish($);
+  const said = () => w.toasts.filter((t) => t.includes("plan limit")).length;
+  expect(said()).toBe(1);
+  // With nothing to tell one window from the next, the day stands in for it.
+  w.now += DAY;
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(said()).toBe(2);
 });

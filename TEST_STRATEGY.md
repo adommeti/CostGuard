@@ -162,7 +162,9 @@ Added in 0.6.0, for seven small defects: a tip arriving after its task ended;
 days after a `/spend` task starts; the weekly budget's and a plan window's 80%
 notice on a second day, and for a new window; seven different days across a
 change of clocks, which fails without the fix only in a zone that changes its
-clocks; ledger lines that are not tasks; a setting that cannot be saved.
+clocks; ledger lines that are not tasks; a setting that cannot be saved;
+`/spend forget` and `/spend learn` when the choice cannot be recorded; a plan
+window reported with no reset time.
 
 ## 4. Known gaps in automated coverage
 
