@@ -59,6 +59,18 @@ function world(on: any, answers: string[] = []) {
     failSet: null as null | string,
     /** A store key that cannot be read. */
     failGet: null as null | string,
+    /** Timers the mod has set, each with the time it falls due. */
+    timers: [] as { at: number; fire: () => void }[],
+    /** Moves the clock on, and lets every timer that has fallen due fire. */
+    async pass(ms: number) {
+      w.now += ms;
+      const due = w.timers.filter((t) => t.at <= w.now);
+      w.timers = w.timers.filter((t) => t.at > w.now);
+      for (const t of due) t.fire();
+      await settle();
+    },
+    /** Nobody is there: a question is left open, and no answer ever comes. */
+    isAway: false,
     /** While set, a model request does not come back until this settles. */
     hold: null as null | Promise<void>,
     /** How many times each store key has been written, as the engine's versions count. */
@@ -104,9 +116,17 @@ function world(on: any, answers: string[] = []) {
       if (a === undefined) return { deny: "dismissed" };
       return { result: { questions: e.questions, answers: { [question]: a } } };
     };
+    if (w.isAway) return new Promise<never>(() => {});
     return w.whileAsked ? w.whileAsked().then(answer) : answer();
   });
   on("clock.now", () => ({ value: w.now }));
+  on(
+    "clock.after",
+    (_: unknown, e: any) =>
+      new Promise<{ value: undefined }>((resolve) => {
+        w.timers.push({ at: w.now + Number(e.ms), fire: () => resolve({ value: undefined }) });
+      }),
+  );
   on("session.id", () => ({ value: "s1" }));
   on("session.usage", () => ({
     value: {
@@ -3956,4 +3976,104 @@ test("in setup, a discount of nothing ends a discount", async ($, on) => {
   const c = w.store.config as any;
   expect(c.basis).toBe("list");
   expect(c.discountPct).toBe(0);
+});
+
+// ---------------------------------------------------------------- 0.6.0: questions nobody answers
+
+/** A task at its $5 limit, its question open, and nobody there to answer it. */
+async function leftWaiting($: any, w: any): Promise<{ fifth: Promise<string> }> {
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
+  w.isAway = true;
+  // Handed back inside an object: a promise returned bare would be waited for here.
+  const fifth = step($, 4);
+  await settle();
+  return { fifth };
+}
+
+test("a pause question nobody answers stops the task after an hour", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  const { fifth } = await leftWaiting($, w);
+  expect(w.asked.length).toBe(1);
+  await w.pass(59 * MINUTE);
+  expect(w.modelCalls).toBe(4);
+  expect(w.toasts.some((t) => t.includes("nobody answered"))).toBe(false);
+  await w.pass(MINUTE);
+  const text = await fifth;
+  expect(text).toContain("went unanswered for 60 minutes");
+  // The question may still be on the screen. It is said to do nothing now.
+  expect(text).toContain("no longer does anything");
+  expect(w.modelCalls).toBe(4);
+  expect(w.toasts.filter((t) => t.includes("nobody answered")).length).toBe(1);
+  await finish($);
+  expect(d.ledger).toContain('"isStopped":true');
+  expect(d.ledger).toContain('"stoppedBy":"task"');
+});
+
+test("with notify on, a task stopped for want of an answer sends a notice", async ($, on) => {
+  const w = world(on);
+  w.store.config = { notify: true };
+  const { fifth } = await leftWaiting($, w);
+  await w.pass(60 * MINUTE);
+  await fifth;
+  expect(w.notes.some((n) => n.includes("nobody answered"))).toBe(true);
+});
+
+test("/spend set unattended changes how long a question waits, and off waits without limit", async ($, on) => {
+  const w = world(on);
+  expect((await $.command.run(spend("set unattended 10"))).text).toContain(
+    "an unanswered question stops a task after 10 minutes",
+  );
+  let { fifth } = await leftWaiting($, w);
+  await w.pass(10 * MINUTE);
+  expect(await fifth).toContain("went unanswered for 10 minutes");
+  await finish($);
+
+  w.isAway = false;
+  expect((await $.command.run(spend("set unattended off"))).text).not.toContain(
+    "unanswered question",
+  );
+  expect((w.store.config as any).unattendedMin).toBe(null);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i);
+  w.isAway = true;
+  let isDone = false;
+  fifth = step($, 4).then((t) => {
+    isDone = true;
+    return t;
+  });
+  await w.pass(24 * 60 * MINUTE);
+  expect(isDone).toBe(false);
+  expect((await $.command.run(spend("set unattended 2.5"))).text).toContain("whole number");
+});
+
+test("an answer given in time is acted on, and the wait is forgotten", async ($, on) => {
+  const w = world(on, ["Add $5"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i);
+  // Answered after half an hour.
+  w.whileAsked = () => w.pass(30 * MINUTE);
+  expect(await step($, 4)).toBe("");
+  w.whileAsked = null;
+  // The hour comes round with no question open: nothing is stopped.
+  await w.pass(45 * MINUTE);
+  expect(w.toasts.some((t) => t.includes("nobody answered"))).toBe(false);
+  expect(w.modelCalls).toBe(5);
+});
+
+test("a question before a task starts, left unanswered, does not start the task", async ($, on) => {
+  const w = world(on);
+  on("model.complete", () => ({
+    value: { isAnswered: true, text: "code large clear", usage: USAGE },
+  }));
+  w.store.config = { askAbove: 0.5 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  w.isAway = true;
+  const first = step($, 0);
+  for (let i = 0; i < 20 && w.asked.length === 0; i += 1) await settle();
+  expect(w.asked.length).toBe(1);
+  await w.pass(60 * MINUTE);
+  expect(await first).toContain("Cost Guard did not start this task");
+  expect(w.modelCalls).toBe(0);
 });

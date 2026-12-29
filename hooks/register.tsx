@@ -96,7 +96,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-6" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-14" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-15" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
@@ -120,6 +120,7 @@ const HELP = [
   "                            plan (subscription or api), window (percent or off),",
   "                            ask (dollars or off),",
   "                            steps, minutes (a count for one task, or off),",
+  "                            unattended (minutes a question waits, or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
@@ -663,6 +664,7 @@ function taskOf(
     stepAllow: null,
     minuteAllow: null,
     sent: 0,
+    unanswered: null,
     cacheRead: 0,
     cacheWrite: 0,
     fresh: 0,
@@ -1007,22 +1009,48 @@ type Choice<K extends string> = { id: K; label: string };
 /**
  * Asks, and says which answer was picked by what it means, never by how it is
  * worded. `typed` is what the person wrote under Other. Null when the question
- * was dismissed, or there was nobody to ask.
+ * was dismissed, or there was nobody to ask, or nobody answered in the time a
+ * question may hold a task (`unattendedMin`).
+ *
+ * A question cannot be taken back once it is asked. When the time is up the
+ * wait is given up and the task is marked, so that what is said next can tell
+ * the person the question still on their screen no longer does anything.
  */
 async function choose<K extends string>(
   $: EngineInterface,
+  c: Config,
   question: string,
   choices: Choice<K>[],
   header: string,
 ): Promise<{ id: K | null; typed: string } | null> {
-  let ans: string;
-  try {
-    ans = await $.ui.ask(question, { options: choices.map((c) => c.label), header });
-  } catch {
+  // Settles either way: an answer that comes after the wait was given up goes nowhere.
+  const asked = $.ui.ask(question, { options: choices.map((x) => x.label), header }).then(
+    (ans) => ({ ans }),
+    () => null,
+  );
+  let timer: { cancel: () => void } | undefined;
+  const isLate = Symbol("late");
+  const late = new Promise<typeof isLate>((resolve) => {
+    if (c.unattendedMin === null) return;
+    try {
+      timer = $.clock.after(c.unattendedMin * 60_000, () => resolve(isLate));
+    } catch {
+      // No timer to be had: the question waits as long as it takes.
+    }
+  });
+  const first = await Promise.race([asked, late]);
+  timer?.cancel();
+  if (first === isLate) {
+    const waited = c.unattendedMin ?? 0;
+    await update($, active, (x) => (x ? { ...x, unanswered: waited } : x));
+    const text = `Cost Guard: nobody answered for ${waited} minutes, so the task was stopped.`;
+    $.ui.toast(text);
+    void tell($, c, text);
     return null;
   }
-  const hit = choices.find((c) => c.label === ans);
-  return { id: hit?.id ?? null, typed: hit ? "" : ans };
+  if (first === null) return null;
+  const hit = choices.find((x) => x.label === first.ans);
+  return { id: hit?.id ?? null, typed: hit ? "" : first.ans };
 }
 
 /**
@@ -1058,7 +1086,8 @@ async function resolveGate(
   const stoppedBy: StopCause = v.kind === "ok" || v.kind === "stopped" ? "task" : v.kind;
   const stop = async (why: string) => {
     await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
-    $.ui.toast(why);
+    // Stopped for want of an answer, that has been said already.
+    if ((await read($, active))?.unanswered == null) $.ui.toast(why);
     return "stop" as const;
   };
   if (v.kind === "task") {
@@ -1070,6 +1099,7 @@ async function resolveGate(
     void tell($, c, `Cost Guard: a task is waiting at its ${m(v.limit)} limit.`);
     const ans = await choose(
       $,
+      c,
       `Cost Guard: this task has used about ${m(v.spent)} of its ${m(v.limit)} limit, and the next step would pass it. How should it continue? (Under Other, type a dollar amount to add.)`,
       [
         { id: "add1", label: "Add $1" },
@@ -1116,6 +1146,7 @@ async function resolveGate(
     );
     const ans = await choose(
       $,
+      c,
       `Cost Guard: this task has used about ${v.used}% of your 5-hour plan limit, past the ${v.allow}% allowed for one task. The limit is now ${v.percent}% used${when ? ` and resets ${when}` : ""}. How should it continue? (Under Other, type a percentage to allow.)`,
       [
         { id: "more" as const, label: `Allow another ${step}%` },
@@ -1149,6 +1180,7 @@ async function resolveGate(
     void tell($, c, `Cost Guard: a task is waiting. It ${so}.`);
     const ans = await choose(
       $,
+      c,
       `Cost Guard: this task ${so}. How should it continue? (Under Other, type how many more ${unit} to allow.)`,
       [
         { id: "more", label: `Allow another ${v.more} ${unit}` },
@@ -1180,6 +1212,7 @@ async function resolveGate(
     void tell($, c, `Cost Guard: a task is waiting at the ${m(v.budget)} daily budget.`);
     const ans = await choose(
       $,
+      c,
       `Cost Guard: today's spend is about ${m(v.today)}, at the ${m(v.budget)} daily budget. What now? (Under Other, type a dollar amount to add for today.)`,
       [
         { id: "add5", label: "Add $5 to today" },
@@ -1203,6 +1236,7 @@ async function resolveGate(
     void tell($, c, `Cost Guard: a task is waiting at the ${m(v.budget)} ${name} budget.`);
     const ans = await choose(
       $,
+      c,
       `Cost Guard: spend this ${c.period?.kind ?? "period"} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget. Carry on today? (Change the budget with /spend set ${name} <amount>.)`,
       [
         { id: "carry", label: "Carry on today" },
@@ -1287,6 +1321,7 @@ async function askFirst(
   void tell($, c, `Cost Guard: a task estimated at ${m(a.p50)} is waiting to start.`);
   const ans = await choose(
     $,
+    c,
     `Cost Guard: this looks like a ${a.size ? `${a.size} ` : ""}${a.kind} task, likely about ${m(a.p50)}; 80% of similar tasks cost under ${m(a.p80)}. Start it? (Under Other, type a dollar limit.)`,
     [
       { id: "limit" as const, label: `Start with a ${m(limit)} limit` },
@@ -1612,7 +1647,10 @@ function settingsLine(c: Config): string {
   const first = c.askAbove !== null ? ` · asks first from ${m(c.askAbove)}` : "";
   const run =
     (c.stepLimit !== null ? ` · ${c.stepLimit} requests a task` : "") +
-    (c.minuteLimit !== null ? ` · ${c.minuteLimit} minutes a task` : "");
+    (c.minuteLimit !== null ? ` · ${c.minuteLimit} minutes a task` : "") +
+    (c.unattendedMin !== null
+      ? ` · an unanswered question stops a task after ${c.unattendedMin} minutes`
+      : "");
   return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
 }
 
@@ -1824,15 +1862,17 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       c.windowShare = amount === null ? null : shareOf(amount);
       break;
     case "steps":
-    case "minutes": {
+    case "minutes":
+    case "unattended": {
       // A count: the whole of what was typed is a whole number above zero, or it is "off".
       // "1,000" and "1e2" are not read for the 1 they begin with.
       const typed = value.trim();
       const count = /^\d+$/.test(typed) ? Number(typed) : /^(off|none)$/i.test(typed) ? null : 0;
       if (count === 0 || (count !== null && !Number.isSafeInteger(count)))
-        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "steps" ? 60 : 30}.`;
+        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "minutes" ? 30 : 60}.`;
       if (name === "steps") c.stepLimit = count;
-      else c.minuteLimit = count;
+      else if (name === "minutes") c.minuteLimit = count;
+      else c.unattendedMin = count;
       break;
     }
     case "alert":
@@ -1860,7 +1900,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, steps, minutes, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, unattended, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
@@ -2087,10 +2127,16 @@ export const register: Register = (on, options) => {
       }
     }
     if (isHalted) {
+      const halted = await read($, active);
+      // A question cannot be taken off the screen, so one may still be showing.
+      const stale =
+        halted?.unanswered != null
+          ? ` Its question went unanswered for ${halted.unanswered} minutes. If that question is still on the screen, it no longer does anything.`
+          : "";
       const msg =
-        (await read($, active))?.stoppedBy === "cancelled"
-          ? "Cost Guard did not start this task. Send it again to start it, or use /spend <task> to see an estimate first."
-          : "Cost Guard paused this task at your limit. Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.";
+        halted?.stoppedBy === "cancelled"
+          ? `Cost Guard did not start this task.${stale} Send it again to start it, or use /spend <task> to see an estimate first.`
+          : `Cost Guard paused this task at your limit.${stale} Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.`;
       yield { kind: "text" as const, index: 0, text: msg };
       yield { kind: "stop" as const, stopReason: "end_turn" as const, usage: null };
       return {

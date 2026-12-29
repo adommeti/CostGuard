@@ -68,6 +68,13 @@ Under Other, type the amount and nothing else: `3`, `$2.50` or `add 3`. Anything
 else typed there stops the task. Closing the question without answering stops
 the task. After a stop, your next message starts a new task with a fresh limit.
 
+A question left unanswered for an hour also stops the task, so that a session
+you have walked away from is not held for good. You are told by a toast, and
+outside the terminal with `notify` on. If the question is still on your screen
+when you come back, it no longer does anything: send a message to carry on.
+`/spend set unattended 30` changes the wait to 30 minutes, and
+`/spend set unattended off` waits as long as it takes.
+
 Raising limits often is a sign the default is low. After three raises Cost Guard
 suggests a higher default once.
 

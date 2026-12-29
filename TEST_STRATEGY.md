@@ -235,6 +235,13 @@ left as it was, a longer budget typed as `150 week` read, and a discount that
 cannot be read changing nothing; `150 week` refused as a daily budget; a
 discount of `0%` in setup ending a discount.
 
+Added in 0.6.0, for questions nobody answers: a pause question left for 59
+minutes and then 60, with the turn's last message, one toast and the ledger
+line; the notice with `notify` on; the wait changed, turned off, and refused as
+`2.5`; an answer given after half an hour, with the hour then passing; the
+question before a task starts. These use a test clock that fires the mod's
+timers.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -281,6 +288,10 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
 10. A task started from the `/spend` pane pauses at the limit chosen there, and
     one started while another task runs waits and then does the same. This shows
     that a turn reports the prompt's words as they were sent.
+11. With `/spend set unattended 1` and `/spend set task 0.01`, a task pauses and
+    its question is left alone. After a minute the task stops and says so. Note
+    whether the question is still on the screen, and what pressing it does.
+    `docs/adr/ADR-011` rests on the answer.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

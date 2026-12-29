@@ -126,7 +126,11 @@ after the plan's:
   started. An answer that allows more counts from the moment of the answer, so
   time spent waiting for it is not taken out of what was allowed.
 
-When a check fails, the hook awaits a question (`$.ui.ask`). An answer that
+When a check fails, the hook awaits a question (`$.ui.ask`). The wait is raced
+against a timer (`$.clock.after`) of `unattendedMin` minutes; if the timer wins,
+the task is stopped as for a dismissed question and marked as unanswered, so the
+turn's last message can say the question no longer does anything (ADR-011). A
+hook's time budget stands still while its question is open. An answer that
 raises a limit lets the loop re-check, up to four times, and if a limit is still
 in the way after the fourth answer the task pauses; Stop, or a dismissed
 question, ends the turn by yielding a text chunk and a stop chunk in place of

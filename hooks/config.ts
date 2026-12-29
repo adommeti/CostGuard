@@ -16,6 +16,7 @@ export const DEFAULTS: Config = {
   windowShare: null,
   stepLimit: null,
   minuteLimit: null,
+  unattendedMin: 60,
   alertUsd: 1,
   emoji: false,
   sizing: true,

@@ -30,6 +30,8 @@ export type Config = {
   stepLimit: number | null;
   /** The most minutes one task may run before it pauses and asks; null for no limit. */
   minuteLimit: number | null;
+  /** How many minutes a question that holds a task waits for an answer before the task is stopped; null to wait without limit. */
+  unattendedMin: number | null;
   /** The band shows for tasks estimated at or above this. */
   alertUsd: number;
   emoji: boolean;
@@ -117,6 +119,8 @@ export type Active = {
   minuteAllow: number | null;
   /** Model requests sent for the task, those not yet answered among them. `steps` counts the ones that came back. */
   sent: number;
+  /** How many minutes a question about the task waited before the task was stopped for want of an answer; null where none did. */
+  unanswered: number | null;
   /** Input tokens across every request of the task, subagents included: read from the cache, written to it, and neither. */
   cacheRead: number;
   cacheWrite: number;

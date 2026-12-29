@@ -9,8 +9,9 @@
   ADR-006 for a fix to estimates, and release 0.6.0 for limits that follow
   estimates, so read this plan's releases as 0.7.0 to 0.9.0. ADR-007 has since
   been used for plan limits and ADR-008 for asking before a task starts, so read
-  its ADRs as 011 to 013. ADR-009 has since been used for estimates that count
-  the chat they are made in, and ADR-010 for how the task record is kept whole.
+  its ADRs as 012 to 014. ADR-009 has since been used for estimates that count
+  the chat they are made in, ADR-010 for how the task record is kept whole, and
+  ADR-011 for how long a question waits.
 
 ## Goal
 

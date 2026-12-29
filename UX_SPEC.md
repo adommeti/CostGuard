@@ -139,8 +139,11 @@ the question does.
 | Requests one task may make              | Allow another N requests · Stop the task                                       |
 | Minutes one task may run                | Allow another N minutes · Stop the task                                        |
 
-Dismissing the dialog is the same as Stop. Subagents that reach a limit together
-share one question.
+Dismissing the dialog is the same as Stop. So is leaving it unanswered for the
+time set by `unattended`, 60 minutes by default: a toast says nobody answered,
+and the message that ends the turn says the question went unanswered and that,
+if it is still on the screen, it no longer does anything (ADR-011). Subagents
+that reach a limit together share one question.
 
 With `task auto` the limit named in the task question is the task's own, taken
 from its estimate. The question and its options are the same.

@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 209 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 214 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -319,6 +319,13 @@ Listed in `TEST_STRATEGY.md` section 4.
   one plain number (`25`, `$25`, `.50`, `20%`), in `/spend set` and in setup,
   and the reply says so otherwise. In setup, a discount that cannot be read now
   changes nothing; before, it switched to a discount of 0%.
+- **Changed by default:** a pause question left unanswered for 60 minutes now
+  stops the task, as closing the question does. Before, it waited without limit.
+  `/spend set unattended <minutes>` changes the wait and
+  `/spend set unattended off` brings back waiting without limit (ADR-011).
+  Covered by hook tests. Not checked in an interactive session: a question
+  cannot be taken off the screen once asked, so it may still be showing after
+  the task has stopped, and the stop message says it no longer does anything.
 
 ### 0.5.2
 
