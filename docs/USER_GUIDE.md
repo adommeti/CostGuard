@@ -254,6 +254,7 @@ A kind of tip you decline three times and never accept stops appearing.
 - `/spend` — today, budgets, a 7-day sparkline, the current task.
 - `/spend report` — 14 days of daily spend, recent tasks with estimate against
   actual, the weekly digest, and the accuracy scorecard.
+- `/spend why` — where the last finished task's money went.
 - `/spend export` — the same as an HTML page, saved to
   `~/.claude/cost-guard/dashboard.html` and opened in your browser.
 
@@ -289,6 +290,21 @@ The **scorecard** shows the share of finished tasks that cost no more than their
 80% figure. About 80% means the estimates are well calibrated. Much lower means
 they run low; much higher means they run high.
 
+**Why a task cost what it did.** `/spend why` explains the last finished task in
+a few lines:
+
+```
+Last task: fix the failing login test
+$3.60 over 3 requests, 1 by a subagent, about 57% of the cost. Estimate $0.90.
+The costliest request was about 57% of it.
+Input: 50% read from the cache, 0% written to it, 50% new; 20k tokens of output.
+Shares are rough, priced from token counts. The total is Claude Code's own figure.
+```
+
+A large share for subagents points at fan-out; one request that is most of the
+cost points at a single very large read or reply; a low share read from the
+cache on a long chat points at pauses that let the cache lapse.
+
 ## Commands
 
 | Command                      | What it does                                                   |
@@ -299,6 +315,7 @@ they run low; much higher means they run high.
 | `/spend limit <amount>`      | Change the limit of the task that is running; `off` removes it |
 | `/spend setup`               | How you pay, default task limit, daily and longer budgets      |
 | `/spend set <name> <value>`  | Change one setting                                             |
+| `/spend why`                 | Where the last finished task's money went                      |
 | `/spend report`              | The report in the pane                                         |
 | `/spend export`              | The report as an HTML page                                     |
 | `/spend export json` / `csv` | Tasks and daily totals as files for other tools                |

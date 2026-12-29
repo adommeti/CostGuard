@@ -126,6 +126,10 @@ Sonnet offer; a `/spend` task is not asked again; the setting; the estimate
 taken for the model the request is on; no question once a task has started; a
 typed `.50` and a typed negative amount; no second Sonnet offer in the band.
 
+Added in 0.6.0, for the receipt: `/spend why` for a task with main-chat and
+subagent requests, with the shares worked out by hand; with nothing finished,
+and with other words after it; for a task logged without a breakdown.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

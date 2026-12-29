@@ -153,6 +153,13 @@ Team reporting is out of scope (section 8).
   Sonnet where that applies, start with no limit, or cancel. A cancelled task
   spends nothing. Off by default.
 
+### 4.13 Where a task's money went (0.6.0)
+
+- FR-40: `/spend why` says, for the last finished task: its cost and estimate,
+  the number of model requests and how many were a subagent's, the subagents'
+  rough share of the cost and the costliest request's, how its input split
+  between cache and new, and its largest context.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent.

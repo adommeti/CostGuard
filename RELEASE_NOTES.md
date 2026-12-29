@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 98 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 101 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -165,6 +165,10 @@ Listed in `TEST_STRATEGY.md` section 4.
 - Fixed: an amount typed with a leading point, such as `.50`, was read as 50,
   and a negative amount as a positive one. This applied wherever an amount is
   typed: at a pause question, in setup and in `/spend set`.
+- `/spend why` says where the last finished task's money went: how many
+  requests, how many by subagents and their rough share of the cost, the
+  costliest request's share, and how the input split between cache and new.
+  Covered by hook tests; not checked in an interactive session.
 
 ### 0.5.2
 
@@ -285,8 +289,8 @@ older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
 
 From 0.5.2 to 0.6.0: nothing to do. Limits stay as they were unless `task` is
-set to `auto`. Ledger rows gain optional `session` and `effortTo`; older rows
-are read as before.
+set to `auto`. Ledger rows gain optional `session`, `effortTo`, `steps`,
+`subSteps`, `out`, `subShare` and `topShare`; older rows are read as before.
 
 From 0.5.1 to 0.5.2: nothing to do. Tasks already learned under the wrong model
 stay as they are. A feedback question on screen during the upgrade is dropped.

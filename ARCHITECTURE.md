@@ -61,7 +61,7 @@ Defined in `types/index.d.ts`.
 | Event                     | What Cost Guard does                                                                                                                                                    |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session.start`           | Reads `prices.json`, registers `/spend`, counts the session's spend into today, shows a one-time welcome toast, and once a week says what last week cost                |
-| `command.run` (`spend`)   | Home pane, setup, single settings, the running task's limit, report, export, learn, forget, stop, or an estimate for a task                                             |
+| `command.run` (`spend`)   | Home pane, setup, single settings, the running task's limit, the last task's receipt, report, export, learn, forget, stop, or an estimate for a task                    |
 | `turn.start`              | Starts tracking the turn as a task, or binds it to a `/spend` task; starts small-model sizing without waiting for it                                                    |
 | `turn.step`               | Runs the limit gates and the pause question before the request; applies a model or effort switch; afterwards updates spend, totals, context size and cache re-read cost |
 | `turn.complete`           | Finishes the task: ledger row, history sample, calibration, feedback question, context tip                                                                              |
@@ -133,6 +133,11 @@ are accepted (ADR-001):
 | Daily and period totals   | After every request, each session's new spend is added to today, so several sessions on one machine add up                                                                                                              |
 | Cache re-read cost        | Per main-chat request: cache-read tokens times the model's cache-read rate from `pricing.ts`                                                                                                                            |
 | Past transcripts          | Priced by `pricing.ts`: input and output at each model's rate, cache reads at its cache-read rate, 5-minute cache writes at 1.25 times input, 1-hour writes at 2 times input                                            |
+
+`pricing.ts` has one more narrow job: the receipt (`/spend why`). Each request
+is priced from its token counts so that the subagents' requests, and the
+costliest single request, can be given as shares of the task. Those dollars are
+never shown or added to a total; only the shares are kept.
 
 Known gaps in `pricing.ts`: Haiku 5.5's higher price above 100K tokens is not
 modelled; cache-read rates for older models are assumed to be 10% of input;
