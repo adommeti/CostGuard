@@ -287,7 +287,8 @@ start that value afresh, so new code never reads an old value's layout.
   session's line is not written over; a miss is tried again, six times in all. A
   ledger that cannot be read, or that other writers win every time, is not
   written: that task's line is lost and a toast says so. Setting a large ledger
-  aside starts by creating the new name, which one session alone can do.
+  aside starts by creating the new name, which one session alone can do. The
+  ledger and the files set aside are read together, by one function (ADR-010).
 - A failed or slow small-model call returns null and the keyword classifier's
   result stands.
 - A hook whose drawing fails is skipped by the engine alone; other plugins still

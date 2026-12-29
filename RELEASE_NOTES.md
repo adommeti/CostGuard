@@ -269,7 +269,8 @@ Listed in `TEST_STRATEGY.md` section 4.
 
   The ledger is still read and written whole for each finished task: Claude Code
   offers a mod no way to add to the end of a file. Covered by hook tests; two
-  live sessions writing together has not been tried.
+  live sessions writing together has not been tried. ADR-010 records the rules
+  this rests on.
 
 - Fixed: on a subscription the exported dashboard, and the habits in the week's
   digest, wrote dollars without the `≈` that marks them as approximate.
