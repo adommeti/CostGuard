@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 67 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 102 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -91,7 +91,19 @@ repository count as two projects. Tasks logged before 0.5.0 have no project.
 ### Plan limits are read after a request
 
 A plan window that fills from another device shows up at the next request here,
-not before. Nothing forecasts when a window will run out.
+not before.
+
+### The plan forecast is a straight line
+
+"Full about 13:40 at this pace" divides what has been used by the time since the
+window began. It takes the window to have begun five hours, or seven days,
+before its reset time, which has not been checked against a live subscription. A
+burst early in a window makes the figure pessimistic.
+
+A task's share of the 5-hour limit is counted from the session's own readings,
+in whole percentage points. Use on another device during the task is counted as
+the task's. The share is checked before each request, so the last request can
+take a task past it.
 
 ### Automatic limits are as good as the estimates
 
@@ -129,6 +141,34 @@ Listed in `TEST_STRATEGY.md` section 4.
   and silent for a week with nothing spent. Covered by hook tests; whether a
   notice at session start is seen has not been checked in an interactive
   session.
+- Plan type: `/spend set plan subscription` or `/spend set plan api` says
+  whether you are on a subscription, which has usage limits, or on API or
+  Enterprise use, which has none. Setup asks the same.
+- On a subscription, `/spend set window 20` pauses a task once it has used 20%
+  of the 5-hour limit, and asks: allow the same again, finish on Sonnet, or
+  stop. Off by default, and never applied without a subscription. This reverses
+  "plan limits never pause" (ADR-007). Covered by hook tests against a mocked
+  plan reading; not checked on a live subscription.
+- Fixed: when a subagent's request was the one to meet a limit, "Finish on
+  Sonnet" was offered or withheld by the subagent's model. A chat on Haiku with
+  a subagent on Opus could be moved up to Sonnet. The main chat's model now
+  decides.
+- Fixed: choosing list prices in setup left an earlier discount on record.
+- On a subscription, the pane, the band's plan row and the 80% notice say when a
+  plan limit will be full at the pace so far, where that is before it resets.
+  Covered by hook tests; not checked on a live subscription.
+- `/spend set ask <amount>`: an ordinary prompt estimated at or above the amount
+  is asked about before its first request, with the choices `/spend <task>`
+  gives. Cancelling spends nothing. Off by default. While it is on, the first
+  request of every prompt waits for the small model's reading (ADR-008). Covered
+  by hook tests; not checked in an interactive session.
+- Fixed: an amount typed with a leading point, such as `.50`, was read as 50,
+  and a negative amount as a positive one. This applied wherever an amount is
+  typed: at a pause question, in setup and in `/spend set`.
+- `/spend why` says where the last finished task's money went: how many
+  requests, how many by subagents and their rough share of the cost, the
+  costliest request's share, and how the input split between cache and new.
+  Covered by hook tests; not checked in an interactive session.
 
 ### 0.5.2
 
@@ -249,8 +289,8 @@ older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
 
 From 0.5.2 to 0.6.0: nothing to do. Limits stay as they were unless `task` is
-set to `auto`. Ledger rows gain optional `session` and `effortTo`; older rows
-are read as before.
+set to `auto`. Ledger rows gain optional `session`, `effortTo`, `steps`,
+`subSteps`, `out`, `subShare` and `topShare`; older rows are read as before.
 
 From 0.5.1 to 0.5.2: nothing to do. Tasks already learned under the wrong model
 stay as they are. A feedback question on screen during the upgrade is dropped.

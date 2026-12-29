@@ -105,6 +105,32 @@ said once, counting only last week's tasks; nothing with `tips` off, and the
 plain wording when no habit stood out; nothing for a week with no spend, or when
 the week cannot be marked as said.
 
+Added in 0.6.0, for plan limits: `/spend set plan`; a task pausing at its share
+of the 5-hour limit, logged as stopped at the plan limit; "Allow another" and
+"Finish on Sonnet"; a `/spend` task held to its share; counting from the new
+window after a reset; no pause without a subscription, from the start or after a
+change of plan mid-task; `/spend set window`; the extra setup question; a reset
+that opens above where the task started; the share a task started with after the
+setting changes; a discount dropped in setup; and, at both the task and the plan
+question, that a subagent on Opus does not get a Haiku chat offered Sonnet.
+
+Added in 0.6.0, for the plan forecast: the time a 5-hour limit will be full, in
+the pane; nothing when it will last until it resets, and nothing in the first
+tenth of a window; the weekly limit, and the forecast in the 80% notice.
+
+Added in 0.6.0, for asking first: a prompt above the amount is asked about
+before its first request, having waited for the small model, and once only; one
+below it, and any prompt with the setting off, is not; cancelling spends nothing
+and is not treated as a pause at a limit; no limit, a typed limit, and the
+Sonnet offer; a `/spend` task is not asked again; the setting; the estimate
+taken for the model the request is on; no question once a task has started; a
+typed `.50` and a typed negative amount; no second Sonnet offer in the band.
+
+Added in 0.6.0, for the receipt: `/spend why` for a task with main-chat and
+subagent requests, with the shares worked out by hand; with nothing finished,
+and with other words after it; for a task logged without a breakdown; no shares
+when a request reported no token counts.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

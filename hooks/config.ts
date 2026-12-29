@@ -10,8 +10,10 @@ export const DEFAULTS: Config = {
   discountPct: 0,
   taskLimit: 5,
   autoLimit: false,
+  askAbove: null,
   dailyBudget: null,
   period: null,
+  windowShare: null,
   alertUsd: 1,
   emoji: false,
   sizing: true,
@@ -73,6 +75,11 @@ export async function planOf($: EngineInterface): Promise<PlanLimit[]> {
   }));
 }
 
+/** The plan's 5-hour window, or null when the session reports none. */
+export async function fiveHourOf($: EngineInterface): Promise<PlanLimit | null> {
+  return (await planOf($)).find((r) => r.kind === "five_hour") ?? null;
+}
+
 /** "14:30" for a time today, "11-28 09:00" for another day, "" when unknown. */
 export function whenOf(iso: string | null, nowMs: number): string {
   const ms = iso ? Date.parse(iso) : NaN;
@@ -83,13 +90,48 @@ export function whenOf(iso: string | null, nowMs: number): string {
   return dayOf(ms) === dayOf(nowMs) ? time : `${dayOf(ms).slice(5)} ${time}`;
 }
 
+// How long each plan window runs.
+const WINDOW_MS: Record<string, number> = {
+  five_hour: 5 * 3_600_000,
+  seven_day: 7 * 86_400_000,
+};
+
+/**
+ * When a plan window will be full at the pace so far, or null when it will last
+ * until it resets. Rough: it takes the window to have begun its full length
+ * before the reset time, and the pace to hold.
+ */
+export function runsOutAt(p: PlanLimit, nowMs: number): number | null {
+  const length = WINDOW_MS[p.kind];
+  const resetMs = p.resetsAt ? Date.parse(p.resetsAt) : NaN;
+  if (!length || !Number.isFinite(resetMs) || p.percent <= 0 || p.percent >= 100) return null;
+  const startMs = resetMs - length;
+  const gone = nowMs - startMs;
+  // In the first tenth of a window, what has been used says little about the rest.
+  if (gone < length * 0.1) return null;
+  const fullMs = startMs + (gone * 100) / p.percent;
+  return fullMs < resetMs ? fullMs : null;
+}
+
+/** "full about 13:40 at this pace", or "" when the window will last until it resets. */
+export function paceOf(p: PlanLimit, nowMs: number): string {
+  const fullMs = runsOutAt(p, nowMs);
+  return fullMs === null
+    ? ""
+    : `full about ${whenOf(new Date(fullMs).toISOString(), nowMs)} at this pace`;
+}
+
 /** The plan's rate-limit windows, for subscription users: "5-hour 23% (resets 14:30) · weekly 41%". */
 export async function planLine($: EngineInterface): Promise<string> {
   const now = await $.clock.now();
   return (await planOf($))
     .map((r) => {
-      const when = whenOf(r.resetsAt, now);
-      return `${planName(r.kind)} ${r.percent}%${when ? ` (resets ${when})` : ""}`;
+      const notes = [
+        whenOf(r.resetsAt, now) && `resets ${whenOf(r.resetsAt, now)}`,
+        paceOf(r, now),
+      ];
+      const said = notes.filter(Boolean).join(", ");
+      return `${planName(r.kind)} ${r.percent}%${said ? ` (${said})` : ""}`;
     })
     .join(" · ");
 }

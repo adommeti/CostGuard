@@ -1482,3 +1482,552 @@ test("if the week cannot be marked as said, nothing is said", async ($, on) => {
   // Said now, it would be said again at every session.
   expect(w.toasts.some((t) => t.includes("last week"))).toBe(false);
 });
+
+// ---------------------------------------------------------------- 0.6.0: plan limits, on a subscription
+
+/** The 5-hour plan limit as the session would report it. */
+const fiveHour = (percentUsed: number) => [
+  { kind: "five_hour", percentUsed, resetsAt: "2025-11-24T18:00:00.000Z" },
+];
+
+test("/spend set plan says whether there is a subscription, with its limits, or not", async ($, on) => {
+  const w = world(on);
+  const basis = () => (w.store.config as any).basis;
+  expect((await $.command.run(spend("set plan subscription"))).text).toContain("subscription");
+  expect(basis()).toBe("subscription");
+  await $.command.run(spend("set plan api"));
+  expect(basis()).toBe("list");
+  // With a discount on record, API use is counted at list prices less the discount.
+  await $.command.run(spend("set discount 20"));
+  await $.command.run(spend("set plan subscription"));
+  await $.command.run(spend("set plan enterprise"));
+  expect(basis()).toBe("discount");
+  expect((await $.command.run(spend("set plan banana"))).text).toContain('"subscription" or "api"');
+  expect(basis()).toBe("discount");
+});
+
+test("on a subscription, a task that has used its share of the 5-hour limit pauses and asks", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  const f = folder(on);
+  w.store.config = { basis: "subscription", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" }); // the limit stands at 40%
+  await step($, 0);
+  w.rateLimits = fiveHour(55); // 15 points used by this task
+  expect(await step($, 1)).toBe("");
+  w.rateLimits = fiveHour(61); // 21 points: past its 20
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("about 21% of your 5-hour plan limit");
+  expect(w.asked[0]).toContain("now 61% used");
+  expect(w.options[0]).toEqual(["Allow another 20%", "Finish on Sonnet", "Stop the task"]);
+  expect(w.modelCalls).toBe(2);
+  await finish($);
+  expect(f[`${DATA}/ledger.jsonl`]).toContain('"stoppedBy":"plan"');
+  await $.command.run(spend("export csv"));
+  expect(f[`${DATA}/tasks.csv`]).toContain("paused at plan limit");
+});
+
+test('"Allow another 20%" lets the task carry on to twice its share', async ($, on) => {
+  const w = world(on, ["Allow another 20%"]);
+  w.store.config = { basis: "subscription", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.rateLimits = fiveHour(61);
+  expect(await step($, 1)).toBe(""); // asked at 21 points, allowed 40
+  w.rateLimits = fiveHour(79); // 39 points
+  expect(await step($, 2)).toBe("");
+  expect(w.asked.length).toBe(1);
+  w.rateLimits = fiveHour(80); // 40 points: asked again, and nobody answers
+  expect(await step($, 3)).toContain("Cost Guard paused");
+  expect(w.asked[1]).toContain("past the 40% allowed");
+});
+
+test('"Finish on Sonnet" at a plan pause hands the rest of the task to Sonnet', async ($, on) => {
+  const w = world(on, ["Finish on Sonnet"]);
+  w.store.config = { basis: "subscription", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.rateLimits = fiveHour(61);
+  await step($, 1);
+  expect(w.models).toEqual(["opus", "sonnet"]);
+});
+
+test("a task started with /spend is held to its share of the plan limit too", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { basis: "subscription", windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.command.run(spend("build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "nolimit" });
+  await ui.unmount();
+  await $.turn.start({ turnId: "t1", text: "build a small script" });
+  await step($, 0);
+  w.rateLimits = fiveHour(60);
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("5-hour plan limit");
+});
+
+test("a task counts from the new window when the 5-hour limit resets under it", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { basis: "subscription", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(90);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.rateLimits = fiveHour(3); // the window has reset
+  await step($, 1);
+  w.rateLimits = fiveHour(22); // 19 points since the reset
+  expect(await step($, 2)).toBe("");
+  expect(w.asked.length).toBe(0);
+  w.rateLimits = fiveHour(30); // 27 points since the reset
+  expect(await step($, 3)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("about 27% of your 5-hour plan limit");
+});
+
+test("without a subscription, no plan limit pauses a task", async ($, on) => {
+  const w = world(on);
+  // A share is on record from an earlier subscription. API and Enterprise use has no such limit.
+  w.store.config = { basis: "list", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.rateLimits = fiveHour(95);
+  expect(await step($, 1)).toBe("");
+  expect(w.asked.length).toBe(0);
+  await finish($);
+  // The same when the plan is changed while a task is running.
+  await $.command.run(spend("set plan subscription"));
+  w.rateLimits = fiveHour(10);
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  await $.command.run(spend("set plan api"));
+  w.rateLimits = fiveHour(60);
+  expect(await step($, 1, "t2")).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("/spend set window sets a task's share of the 5-hour limit, and says when it does not apply", async ($, on) => {
+  const w = world(on);
+  const out = await $.command.run(spend("set window 25"));
+  expect((w.store.config as any).windowShare).toBe(25);
+  expect(out.text).toContain("/spend set plan subscription"); // at API prices it has nothing to act on
+  await $.command.run(spend("set plan subscription"));
+  const on2 = await $.command.run(spend("set window 30"));
+  expect(on2.text).toContain("a task may use 30% of the 5-hour plan limit");
+  await $.command.run(spend("set window off"));
+  expect((w.store.config as any).windowShare).toBe(null);
+});
+
+test("setup asks a subscriber about the 5-hour limit", async ($, on) => {
+  const w = world(on, ["Subscription plan", "20%", "$5", "No daily budget", "No longer budget"]);
+  const out = await $.command.run(spend("setup"));
+  expect(out.text).toContain("Saved");
+  expect(w.asked.length).toBe(5);
+  expect(w.asked[1]).toContain("5-hour usage limit");
+  expect((w.store.config as any).basis).toBe("subscription");
+  expect((w.store.config as any).windowShare).toBe(20);
+  expect((w.store.config as any).taskLimit).toBe(5);
+});
+
+test("a reset is noticed even when the new window opens above where the task started", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { basis: "subscription", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(5);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.rateLimits = fiveHour(19);
+  expect(await step($, 1)).toBe("");
+  w.rateLimits = fiveHour(8); // lower than the last reading: the window has reset
+  expect(await step($, 2)).toBe("");
+  w.rateLimits = fiveHour(25); // 17 points since the reset, though 20 above the start
+  expect(await step($, 3)).toBe("");
+  w.rateLimits = fiveHour(28); // 20 points since the reset
+  expect(await step($, 4)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("about 20% of your 5-hour plan limit");
+});
+
+test("a plan pause offers the share the task started with, whatever the setting is now", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { basis: "subscription", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await $.command.run(spend("set window 80")); // for the next task
+  w.rateLimits = fiveHour(61);
+  await step($, 1);
+  expect(w.options[0]?.[0]).toBe("Allow another 20%");
+});
+
+test("a discount dropped in setup does not come back with /spend set plan api", async ($, on) => {
+  const w = world(on, [
+    "API or Enterprise at list prices",
+    "$5",
+    "No daily budget",
+    "No longer budget",
+  ]);
+  await $.command.run(spend("set discount 20"));
+  await $.command.run(spend("setup"));
+  expect((w.store.config as any).basis).toBe("list");
+  await $.command.run(spend("set plan subscription"));
+  await $.command.run(spend("set plan api"));
+  // Counting at 80% again would understate everything spent.
+  expect((w.store.config as any).basis).toBe("list");
+});
+
+/** One request by the main chat on a given model. */
+async function mainStep($: any, index: number, model: string): Promise<void> {
+  for await (const c of $.turn.step({ turnId: "t1", index, model, messageCount: 1 } as never))
+    void c;
+}
+
+test("a subagent on Opus reaching a limit does not offer to move a Haiku chat up to Sonnet", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { taskLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await mainStep($, 0, "haiku");
+  await mainStep($, 1, "haiku"); // $2.40 of $3
+  await subStep($, "opus"); // the subagent's request is the one that meets the limit
+  expect(w.options[0]).toEqual(["Add $1", "Double the limit", "Add $5", "Stop the task"]);
+});
+
+test("the same holds at a plan pause", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { basis: "subscription", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await mainStep($, 0, "haiku");
+  w.rateLimits = fiveHour(61);
+  await subStep($, "opus");
+  expect(w.options[0]).toEqual(["Allow another 20%", "Stop the task"]);
+});
+
+// ---------------------------------------------------------------- 0.6.0: when a plan limit will be full
+
+// The clock stands at 16:00 UTC. A 5-hour window that resets at 18:00 began at 13:00,
+// so three of its five hours have gone.
+
+/** A time as the mod prints one for today: hours and minutes on this computer's clock. */
+const clockTime = (iso: string) => {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+test("the pane says when the 5-hour limit will be full at the pace so far", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription" };
+  // 80% in three hours is full in 3h45m: 16:45, before the reset at 18:00.
+  w.rateLimits = fiveHour(80);
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const line = (await ui.find({ type: "Text", text: /Plan limits used/ }))?.text ?? "";
+  expect(line).toContain(`full about ${clockTime("2025-11-24T16:45:00.000Z")} at this pace`);
+  await ui.unmount();
+});
+
+test("nothing is said about pace when the limit will last until it resets", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription" };
+  // 40% in three hours would take seven and a half: the window resets first.
+  w.rateLimits = fiveHour(40);
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const line = (await ui.find({ type: "Text", text: /Plan limits used/ }))?.text ?? "";
+  expect(line).toContain("5-hour 40%");
+  expect(line).not.toContain("at this pace");
+  await ui.unmount();
+});
+
+test("nothing is said about pace in the first tenth of a window", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription" };
+  // Ten minutes into a window that resets at 20:50: 30% so far says little about the rest.
+  w.rateLimits = [{ kind: "five_hour", percentUsed: 30, resetsAt: "2025-11-24T20:50:00.000Z" }];
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const line = (await ui.find({ type: "Text", text: /Plan limits used/ }))?.text ?? "";
+  expect(line).not.toContain("at this pace");
+  await ui.unmount();
+});
+
+test("the weekly limit gets a forecast too, and the 80% notice carries it", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription" };
+  w.stepUsd = 0.1;
+  // Half the week gone and 85% used: full well before the reset on 11-28.
+  w.rateLimits = [{ kind: "seven_day", percentUsed: 85, resetsAt: "2025-11-28T04:00:00.000Z" }];
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  const said = w.toasts.find((t) => t.includes("plan limit")) ?? "";
+  expect(said).toContain("weekly plan limit is 85% used");
+  expect(said).toContain("at this pace");
+});
+
+// ---------------------------------------------------------------- 0.6.0: asking before an expensive task starts
+
+const sizedAs = (on: any, text: string) =>
+  on("model.complete", () => ({ value: { isAnswered: true, text, usage: USAGE } }));
+
+test("a prompt estimated above the ask-first amount is asked about before its first request", async ($, on) => {
+  const w = world(on, ["Start with a $10.50 limit"]);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  // No waiting here for the small model: the first request does that itself.
+  expect(await step($, 0)).toBe("");
+  // A large code task: likely $1.20 x 2.4 = $2.88, 80% figure $8.40, suggested limit $10.50.
+  expect(w.asked[0]).toContain("large code task");
+  expect(w.asked[0]).toContain("about $2.88");
+  expect(w.options[0]).toEqual(["Start with a $10.50 limit", "Start with no limit", "Cancel"]);
+  expect(w.modelCalls).toBe(1);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /of \$10\.50/ })).toBeTruthy();
+  await band.unmount();
+  // Asked once: the next request goes without a second question.
+  expect(await step($, 1)).toBe("");
+  expect(w.asked.length).toBe(1);
+});
+
+test("a prompt estimated below the ask-first amount starts as it always did", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs small clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "write a short note about the release" });
+  expect(await step($, 0)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("with ask-first off, nothing is asked however large the task looks", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code large clear");
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  expect(await step($, 0)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("cancelling at the ask-first question spends nothing and is not a task-limit pause", async ($, on) => {
+  const w = world(on, ["Cancel"]);
+  disk(on);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  const out = await step($, 0);
+  expect(out).toContain("did not start this task");
+  expect(w.modelCalls).toBe(0);
+  expect(await step($, 1)).toContain("did not start this task"); // it stays cancelled
+  await finish($);
+  // Nothing to ask about a limit: the task never ran.
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "fb-low" })).toBeFalsy();
+  await band.unmount();
+});
+
+test('"Start with no limit" at the ask-first question lets the task run without one', async ($, on) => {
+  const w = world(on, ["Start with no limit"]);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  for (let i = 0; i < 8; i += 1) expect(await step($, i)).toBe(""); // $9.60 and no pause
+  expect(w.asked.length).toBe(1);
+});
+
+test("a typed amount at the ask-first question is the task's limit", async ($, on) => {
+  const w = world(on, ["8"]);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  expect(await step($, 0)).toBe("");
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /of \$8\.00/ })).toBeTruthy();
+  await band.unmount();
+});
+
+test("the ask-first question offers Sonnet for a routine task on Opus", async ($, on) => {
+  const w = world(on, ["Start on Sonnet, about $0.20 ($1.50 limit)"]);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { askAbove: 0.3 };
+  // A first request shows that the chat runs on Opus.
+  const first = { turnId: "t0", index: 0, model: "opus", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await step($, 0);
+  // A medium docs task: likely $0.40, 80% figure $1.20, and a quarter over that is a $1.50 limit.
+  // Sonnet costs half of Opus: about $0.20.
+  expect(w.options[0]).toEqual([
+    "Start with a $1.50 limit",
+    "Start on Sonnet, about $0.20 ($1.50 limit)",
+    "Start with no limit",
+    "Cancel",
+  ]);
+  expect(w.models.at(-1)).toBe("sonnet");
+});
+
+test("a task started with /spend is not asked a second time", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.command.run(spend("rework the billing module end to end"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  expect(await step($, 0)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("/spend set ask sets the amount, and off removes it", async ($, on) => {
+  const w = world(on);
+  const out = await $.command.run(spend("set ask 10"));
+  expect(out.text).toContain("asks first from $10.00");
+  expect((w.store.config as any).askAbove).toBe(10);
+  await $.command.run(spend("set ask off"));
+  expect((w.store.config as any).askAbove).toBe(null);
+});
+
+test("the ask-first estimate is for the model the request is on, not the last one used", async ($, on) => {
+  const w = world(on, ["Cancel"]);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  // The last request this chat made was on Sonnet. The person has since moved to Opus.
+  const earlier = { turnId: "t0", index: 0, model: "sonnet", messageCount: 1 };
+  for await (const c of $.turn.step(earlier as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await mainStep($, 0, "opus");
+  // On Sonnet this task is likely $1.44, under the $2 asked from. On Opus it is $2.88.
+  expect(w.asked.length).toBe(1);
+  expect(w.asked[0]).toContain("about $2.88");
+});
+
+test("turning ask-first on during a task does not ask whether to start it", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code large clear");
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await settle();
+  await step($, 0); // the task has started, and spent $1.20
+  await $.command.run(spend("set ask 2"));
+  expect(await step($, 1)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("a typed amount that starts with a point is cents, and a negative one is not an amount", async ($, on) => {
+  const w = world(on, [".50", "-5"]);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await step($, 0);
+  let band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /of \$0\.50/ })).toBeTruthy(); // not $50.00
+  await band.unmount();
+  await finish($);
+  await $.turn.start({ turnId: "t2", text: "rework the billing module end to end" });
+  // "-5" is no limit to start with: the task is not started.
+  expect(await step($, 0, "t2")).toContain("did not start this task");
+  expect((await $.command.run(spend("set ask .50"))).text).toContain("asks first from $0.50");
+});
+
+test("a Sonnet offer answered at the ask-first question is not offered again in the band", async ($, on) => {
+  const w = world(on, ["Start on Sonnet, about $0.20 ($1.50 limit)"]);
+  sizedAs(on, "docs medium clear");
+  // Low enough that the band's own Sonnet tip would be raised for this task too.
+  w.store.config = { askAbove: 0.3, alertUsd: 0.3 };
+  const first = { turnId: "t0", index: 0, model: "opus", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("sonnet");
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-yes" })).toBeFalsy();
+  await band.unmount();
+  expect((w.store.tips as any).model).toEqual({ yes: 1, no: 0 });
+});
+
+// ---------------------------------------------------------------- 0.6.0: where a task's money went
+
+test("/spend why says where the last task's money went", async ($, on) => {
+  const w = world(on);
+  folder(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the failing login test" });
+  // Two requests by the main chat on Opus 5.5: 100k new input tokens at $4 a million is $0.40 each.
+  w.usage = {
+    input_tokens: 100_000,
+    output_tokens: 0,
+    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    model: "claude-opus-5-5",
+  };
+  await step($, 0);
+  await step($, 1);
+  // One request by a subagent on Sonnet 5.5: 600k read from the cache at $0.10 a million is
+  // $0.06, 400k new at $2 is $0.80, and 20k of output at $10 is $0.20: $1.06.
+  w.usage = {
+    input_tokens: 400_000,
+    output_tokens: 20_000,
+    cache_read_input_tokens: 600_000,
+    cache_creation_input_tokens: 0,
+    model: "claude-sonnet-5-5",
+  };
+  await subStep($, "sonnet");
+  await finish($);
+  const out = (await $.command.run(spend("why"))).text;
+  expect(out).toContain("fix the failing login test");
+  // The total is the session's figure: three requests at $1.20.
+  expect(out).toContain("$3.60 over 3 requests");
+  // By price, the subagent's request was $1.06 of $1.86: 57%. It was also the costliest request.
+  expect(out).toContain("1 by a subagent, about 57% of the cost");
+  expect(out).toContain("costliest request was about 57%");
+  // Input tokens: 600k from the cache and 600k new, of 1.2M.
+  expect(out).toContain("50% read from the cache");
+  expect(out).toContain("20k tokens of output");
+  // The context figure is the main chat's: 100k tokens, not the subagent's million.
+  expect(out).toContain("Largest context in the main chat: 100k tokens");
+});
+
+test("/spend why gives no shares when a request did not report its tokens", async ($, on) => {
+  const w = world(on);
+  folder(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the failing login test" });
+  await step($, 0); // the main chat's request reports no usage
+  w.usage = {
+    input_tokens: 400_000,
+    output_tokens: 0,
+    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    model: "claude-sonnet-5-5",
+  };
+  await subStep($, "sonnet");
+  await finish($);
+  const out = (await $.command.run(spend("why"))).text;
+  expect(out).toContain("$2.40 over 2 requests, 1 by a subagent.");
+  // Priced from the one request that reported, the subagent would look like all of the cost.
+  expect(out).not.toContain("of the cost");
+  expect(out).not.toContain("costliest request");
+});
+
+test("/spend why with nothing finished says so, and more words after it are a task to estimate", async ($, on) => {
+  world(on);
+  folder(on);
+  expect((await $.command.run(spend("why"))).text).toContain("No finished task");
+  const out = await $.command.run(spend("why does the nightly build fail"));
+  expect(out.text).toContain("Estimate for this");
+});
+
+test("/spend why about a task logged before 0.6.0 gives its cost and says there is no breakdown", async ($, on) => {
+  world(on);
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${logged({ actual: 2.4, tier: "opus" })}\n` });
+  const out = (await $.command.run(spend("why"))).text;
+  expect(out).toContain("tidy the parser");
+  expect(out).toContain("$2.40");
+  expect(out).toContain("no breakdown was recorded");
+});

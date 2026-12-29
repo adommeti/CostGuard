@@ -109,7 +109,7 @@ Team reporting is out of scope (section 8).
 - FR-27: Reports show the share of input read from the prompt cache, what that
   saved and what writing the cache cost, as rough figures.
 - FR-28: On a subscription basis, one notice when a plan window passes 80%, with
-  its reset time. Plan limits never pause a task.
+  its reset time.
 - FR-29: `/spend export json` and `/spend export csv` write tasks and daily
   totals to local files.
 - FR-30: A local `prices.json` overrides or adds prices. A model priced as a
@@ -132,12 +132,42 @@ Team reporting is out of scope (section 8).
 - FR-35: On the first session of a week, one notice gives last week's total and
   names the habit that would have saved the most. Off with `tips`.
 
+### 4.11 Plan limits, on a subscription (0.6.0)
+
+- FR-36: The person says whether they are on a subscription, which has 5-hour
+  and weekly usage limits, or on API or Enterprise use, which has none: in
+  `/spend setup`, or with `/spend set plan subscription` or
+  `/spend set plan api` at any time.
+- FR-37: On a subscription, a task that has used a set share of the 5-hour limit
+  pauses and asks: allow the share again, finish on Sonnet, or stop. The share
+  is set in setup or with `/spend set window <percent>`. Off by default. Without
+  a subscription no plan limit pauses a task.
+- FR-38: On a subscription, where a plan window will be full before it resets at
+  the pace so far, the pane, the band's plan row and the 80% notice say when. A
+  rough figure, and nothing in the first tenth of a window.
+
+### 4.12 Asking before an expensive task (0.6.0)
+
+- FR-39: With `ask` set to an amount, an ordinary prompt estimated at or above
+  it is asked about before its first request: start with a limit, start on
+  Sonnet where that applies, start with no limit, or cancel. A cancelled task
+  spends nothing. Off by default.
+
+### 4.13 Where a task's money went (0.6.0)
+
+- FR-40: `/spend why` says, for the last finished task: its cost and estimate,
+  the number of model requests and how many were a subagent's, the subagents'
+  rough share of the cost and the costliest request's, how its input split
+  between cache and new, and its largest context.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent.
   Hooks fail open.
 - NFR-2: The small-model call has a time cap (8 seconds for sizing) and never
-  delays an ordinary prompt: it runs after the turn has started.
+  delays an ordinary prompt: it runs after the turn has started. The one
+  exception is a person who has set `ask`: their first request waits for it
+  (ADR-008).
 - NFR-3: No dependencies. No network access of its own.
 - NFR-4: The look follows the user's theme through theme colour names; no fixed
   colours in the terminal.
@@ -145,19 +175,21 @@ Team reporting is out of scope (section 8).
 
 ## 6. Defaults
 
-| Setting                          | Default         |
-| -------------------------------- | --------------- |
-| Cost basis                       | API list prices |
-| Task limit                       | $5              |
-| Band threshold                   | $1              |
-| Daily, weekly, monthly budgets   | Off             |
-| Small-model sizing               | On              |
-| Feedback question                | On              |
-| Tips                             | On              |
-| Emoji                            | Off             |
-| Subagent cap                     | On              |
-| Notices outside the terminal     | Off             |
-| Limits from each task's estimate | Off             |
+| Setting                                 | Default         |
+| --------------------------------------- | --------------- |
+| Cost basis                              | API list prices |
+| Task limit                              | $5              |
+| Band threshold                          | $1              |
+| Daily, weekly, monthly budgets          | Off             |
+| Small-model sizing                      | On              |
+| Feedback question                       | On              |
+| Tips                                    | On              |
+| Emoji                                   | Off             |
+| Subagent cap                            | On              |
+| Notices outside the terminal            | Off             |
+| Asking before an expensive task         | Off             |
+| A task's share of the 5-hour plan limit | Off             |
+| Limits from each task's estimate        | Off             |
 
 ## 7. Success measures
 

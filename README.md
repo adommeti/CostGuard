@@ -102,8 +102,11 @@ cache, and roughly what that saved and what re-writing the cache cost.
 
 ### Plan limits, for subscriptions
 
-On a subscription basis, Cost Guard says once when a plan window (5-hour or
-weekly) passes 80%, and when it resets.
+A subscription has usage limits; API and Enterprise use has none. Say which you
+are on in `/spend setup` or with `/spend set plan`. On a subscription, Cost
+Guard says once when a plan window (5-hour or weekly) passes 80%, and when it
+resets, and can pause a task once it has used a share of the 5-hour limit that
+you set.
 
 ### Your data, in files
 

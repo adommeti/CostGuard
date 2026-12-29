@@ -25,6 +25,7 @@ import type {
 import {
   bar,
   basisLabel,
+  fiveHourOf,
   flushSpend,
   fmt,
   listNow,
@@ -33,6 +34,7 @@ import {
   markOf,
   multOf,
   paceLine,
+  paceOf,
   periodDays,
   planLine,
   planName,
@@ -61,17 +63,18 @@ import {
   saveHistory,
   scanTranscripts,
   scoreOf,
+  suggestLimit,
   sumDays,
   tierOf,
 } from "./history";
 import { digestOf, isRoutine } from "./history";
-import { isCustom, isKnown, loadPrices, priceOf, ratioOf } from "./pricing";
+import { costOf, isCustom, isKnown, loadPrices, priceOf, ratioOf } from "./pricing";
 import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-5" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-7" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-12" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
@@ -89,9 +92,12 @@ const HELP = [
   "  /spend setup              how you pay, default task limit, daily and longer budgets",
   "  /spend set <name> <value> one setting: task (dollars, auto or off),",
   "                            daily, weekly, monthly (dollars or off),",
+  "                            plan (subscription or api), window (percent or off),",
+  "                            ask (dollars or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
+  "  /spend why                where the last task's money went",
   "  /spend report             14-day dashboard in the pane",
   "  /spend export             save the dashboard as an HTML page and open it",
   "  /spend export json | csv  save tasks and daily totals as files for other tools",
@@ -254,7 +260,7 @@ async function isMuted($: EngineInterface, kind: TipKind): Promise<boolean> {
 
 /** Sonnet's likely cost for a routine task that would run on Opus or Fable; null when there is no case for it. */
 function cheaperFor(
-  o: Offer,
+  o: Pick<Offer, "kind" | "size" | "p50">,
   tier: string | null | undefined,
 ): { model: string; p50: number } | null {
   const ratio = tier === "opus" || tier === "fable" ? ratioOf(tier, "sonnet") : 1;
@@ -291,10 +297,16 @@ async function hintOf($: EngineInterface): Promise<Hint> {
   return { tier: tierOf(l?.model) ?? null, effort: l?.effort ?? null, bias: await biasOf($) };
 }
 
-/** After the turn has started: size the task with the small model, sharpen its estimate, and offer a saving. */
-async function resize($: EngineInterface, turnId: string, text: string): Promise<void> {
+/** What the small model said of a request. */
+type Reading = { kind: TaskKind; size: Size; isVague: boolean };
+
+/**
+ * After the turn has started: size the task with the small model, sharpen its
+ * estimate, and offer a saving. Hands back what the small model said, or null.
+ */
+async function resize($: EngineInterface, turnId: string, text: string): Promise<Reading | null> {
   const sized = await sizeUp($, text);
-  if (!sized) return;
+  if (!sized) return null;
   const hint = await hintOf($);
   const o = estimate(text, await loadHistory($), null, {
     ...hint,
@@ -317,7 +329,7 @@ async function resize($: EngineInterface, turnId: string, text: string): Promise
   );
 
   const c = await loadConfig($);
-  if (!c.tips || o.p50 < c.alertUsd) return;
+  if (!c.tips || o.p50 < c.alertUsd) return sized;
   const m = fmt(c);
   const alt = cheaperFor(o, hint.tier);
   let t: Tip | null = null;
@@ -341,6 +353,7 @@ async function resize($: EngineInterface, turnId: string, text: string): Promise
     };
   }
   if (t) await update($, tip, () => t);
+  return sized;
 }
 
 async function tallyOf($: EngineInterface): Promise<Tally> {
@@ -429,6 +442,7 @@ function taskOf(
     isStopped: false,
     stoppedBy: null,
     isExplicit,
+    isAsked: false,
     model: null,
     size: o.size,
     tier: null,
@@ -438,11 +452,22 @@ function taskOf(
     ctx: 0,
     reread: 0,
     project: null,
+    planStart: null,
+    planLast: null,
+    planShare: null,
+    planAllow: null,
     cacheRead: 0,
     cacheWrite: 0,
     fresh: 0,
     saved: 0,
     premium: 0,
+    steps: 0,
+    subSteps: 0,
+    blindSteps: 0,
+    out: 0,
+    rough: 0,
+    subRough: 0,
+    topRough: 0,
   };
 }
 
@@ -453,6 +478,20 @@ async function projectOf($: EngineInterface): Promise<string | null> {
     .catch(() => $.session.cwd())
     .catch(() => "");
   return root || null;
+}
+
+/**
+ * Where the plan's 5-hour limit stands as a task starts, and how much of it the
+ * task may use. Whether there is a subscription at all is asked at the gate.
+ */
+async function planFields(
+  $: EngineInterface,
+  c: Config,
+): Promise<Pick<Active, "planStart" | "planLast" | "planShare" | "planAllow">> {
+  if (c.windowShare === null)
+    return { planStart: null, planLast: null, planShare: null, planAllow: null };
+  const now = (await fiveHourOf($))?.percent ?? null;
+  return { planStart: now, planLast: now, planShare: c.windowShare, planAllow: c.windowShare };
 }
 
 /** A notice outside the terminal, for someone who has walked away. Only when turned on. */
@@ -471,6 +510,7 @@ async function startTask(
     ...taskOf(o, limit, await listNow($), await $.clock.now(), null, true),
     model,
     project: await projectOf($),
+    ...(await planFields($, await loadConfig($))),
   };
   await update($, active, () => a);
   await update($, panel, (): Panel => ({ view: "home", days: [] }));
@@ -514,6 +554,13 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.fresh ? { fresh: a.fresh } : {}),
     ...(a.saved ? { saved: Math.round(a.saved * 10_000) / 10_000 } : {}),
     ...(a.premium ? { premium: Math.round(a.premium * 10_000) / 10_000 } : {}),
+    ...(a.steps ? { steps: a.steps } : {}),
+    ...(a.subSteps ? { subSteps: a.subSteps } : {}),
+    ...(a.out ? { out: a.out } : {}),
+    // A share is of the whole task, so it is given only when every request reported its tokens.
+    ...(a.rough > 0 && a.blindSteps === 0
+      ? { subShare: round2(a.subRough / a.rough), topShare: round2(a.topRough / a.rough) }
+      : {}),
   };
   await appendLine($, `${await dataDir($)}/ledger.jsonl`, JSON.stringify(row)).catch(
     () => undefined,
@@ -600,7 +647,16 @@ type Verdict =
   | { kind: "stopped" }
   | { kind: "task"; spent: number; limit: number }
   | { kind: "day"; today: number; budget: number }
-  | { kind: "period"; total: number; budget: number };
+  | { kind: "period"; total: number; budget: number }
+  | {
+      kind: "plan";
+      used: number;
+      allow: number;
+      /** The share the task started with: what each further allowance adds. */
+      share: number;
+      percent: number;
+      resetsAt: string | null;
+    };
 
 /** Whether the next model request may go, and if not, which limit is in the way. */
 async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
@@ -611,6 +667,29 @@ async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
     // The next request will cost about what the last one did.
     if (a.limit !== null && spent + Math.max(a.lastStep, 0.005) >= a.limit)
       return { kind: "task", spent, limit: a.limit };
+    // On a subscription the plan's 5-hour limit is what stops work: has this task used its share of it?
+    const w = c.basis === "subscription" && a.planAllow !== null ? await fiveHourOf($) : null;
+    if (w && a.planAllow !== null) {
+      // With no reading when the task started, or a reading lower than the last one
+      // (the window has reset under the task), the count starts here.
+      const start =
+        a.planStart === null || (a.planLast !== null && w.percent < a.planLast)
+          ? w.percent
+          : a.planStart;
+      if (start !== a.planStart || w.percent !== a.planLast)
+        await update($, active, (x) =>
+          x && x.turnId === a.turnId ? { ...x, planStart: start, planLast: w.percent } : x,
+        );
+      if (w.percent - start >= a.planAllow)
+        return {
+          kind: "plan",
+          used: w.percent - start,
+          allow: a.planAllow,
+          share: a.planShare ?? a.planAllow,
+          percent: w.percent,
+          resetsAt: w.resetsAt,
+        };
+    }
   }
   const t = await read($, totals);
   const g = await gateOf($);
@@ -637,10 +716,23 @@ async function ask(
   }
 }
 
+/** The first amount in a text: "$1.50" is 1.5 and ".50" is 0.5. Null when there is none, or it is negative. */
 const dollarsIn = (s: string): number | null => {
-  const m = /(\d+(?:\.\d+)?)/.exec(s);
-  return m ? Number(m[1]) : null;
+  const m = /(-?)\$?(\d+(?:\.\d+)?|\.\d+)/.exec(s);
+  return m && m[1] !== "-" ? Number(m[2]) : null;
 };
+
+/**
+ * Whether the main chat is already on Sonnet or Haiku, so "Finish on Sonnet"
+ * would save nothing or move it up. A hand-off changes the main chat only, so
+ * it is the main chat's model that counts: the model the task was handed to,
+ * else the one its last request asked for. The request that met the limit may
+ * be a subagent's, and its model is used only when nothing else is known.
+ */
+async function isOnCheapModel($: EngineInterface, model: string): Promise<boolean> {
+  const main = (await read($, active))?.model ?? (await read($, last))?.model ?? model;
+  return /sonnet|haiku/i.test(main);
+}
 
 /** Asks the person what to do about the limit in the way. 'stop' ends this step. */
 async function resolveGate(
@@ -650,7 +742,8 @@ async function resolveGate(
   model: string,
 ): Promise<"go" | "stop"> {
   const m = fmt(c);
-  const stoppedBy: StopCause = v.kind === "day" || v.kind === "period" ? v.kind : "task";
+  const stoppedBy: StopCause =
+    v.kind === "day" || v.kind === "period" || v.kind === "plan" ? v.kind : "task";
   const stop = async (why: string) => {
     await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
     $.ui.toast(why);
@@ -660,8 +753,7 @@ async function resolveGate(
     // The person is about to be shown this limit. From here it no longer follows
     // the estimate, so their answer applies to the figure they saw.
     await update($, active, (x) => (x ? { ...x, isAutoLimit: false, limit: v.limit } : x));
-    // A task already handed to Sonnet is on a cheap model, whatever the request asked for.
-    const isCheap = /sonnet|haiku/i.test((await read($, active))?.model ?? model);
+    const isCheap = await isOnCheapModel($, model);
     const bump = Math.max(0.5, round2(v.limit * 0.5));
     const third = isCheap ? "Add $5" : `Finish on Sonnet (+${m(bump)})`;
     void tell($, c, `Cost Guard: a task is waiting at its ${m(v.limit)} limit.`);
@@ -684,6 +776,39 @@ async function resolveGate(
       await noteLowLimit($).catch(() => undefined);
     } else {
       return stop(`Cost Guard paused the task at about ${m(v.spent)}.`);
+    }
+    return "go";
+  }
+  if (v.kind === "plan") {
+    const when = whenOf(v.resetsAt, await $.clock.now());
+    const isCheap = await isOnCheapModel($, model);
+    // Each answer allows the share again, as "Add $1" adds a fixed amount.
+    const step = v.share;
+    const more = `Allow another ${step}%`;
+    void tell(
+      $,
+      c,
+      `Cost Guard: a task is waiting, having used ${v.used}% of the 5-hour plan limit.`,
+    );
+    const ans = await ask(
+      $,
+      `Cost Guard: this task has used about ${v.used}% of your 5-hour plan limit, past the ${v.allow}% allowed for one task. The limit is now ${v.percent}% used${when ? ` and resets ${when}` : ""}. How should it continue? (Under Other, type a percentage to allow.)`,
+      isCheap ? [more, "Stop the task"] : [more, "Finish on Sonnet", "Stop the task"],
+      "Plan limit",
+    );
+    if (ans.startsWith("Finish on Sonnet")) {
+      // A hand-off with no headroom would pause again at once.
+      const room = Math.max(1, Math.round(step / 2));
+      await update($, active, (x) =>
+        x ? { ...x, planAllow: v.allow + room, model: "sonnet" } : x,
+      );
+    } else if (!ans.startsWith("Stop") && dollarsIn(ans) !== null && dollarsIn(ans)! > 0) {
+      const add = dollarsIn(ans)!;
+      await update($, active, (x) => (x ? { ...x, planAllow: v.allow + add } : x));
+    } else {
+      return stop(
+        `Cost Guard paused the task: it has used about ${v.used}% of the 5-hour plan limit.`,
+      );
     }
     return "go";
   }
@@ -718,6 +843,103 @@ async function resolveGate(
     const g = await gateOf($);
     await update($, gate, () => ({ ...g, isPeriodIgnored: true }));
     return "go";
+  }
+  return "go";
+}
+
+// The small model's reading of each turn in progress, for a first request that has to wait on it.
+const sizing = new Map<string, Promise<Reading | null>>();
+
+/**
+ * Before a tracked task's first request, when the person has asked to be asked:
+ * if the task looks expensive, ask before anything is spent. 'stop' means they
+ * chose not to start it.
+ */
+async function askFirst(
+  $: EngineInterface,
+  c: Config,
+  turnId: string,
+  model: string,
+  effort: string | null,
+): Promise<"go" | "stop"> {
+  const before = await read($, active);
+  if (!before || before.turnId !== turnId) return "go";
+  // A /spend task was shown its estimate already. Every task is checked once.
+  if (before.isExplicit || before.isAsked || before.isStopped) return "go";
+  // The one place a request waits for the small model: the person asked for the question, and
+  // a keyword estimate alone would ask about the wrong tasks.
+  // The reading is taken from the call itself, not read back from the task: what the
+  // sizing call wrote to the task a moment ago may not be what a read returns yet.
+  const reading = (await sizing.get(turnId)) ?? null;
+  const task = await read($, active);
+  if (!task || task.turnId !== turnId) return "go";
+  // The estimate so far took the model of the chat's last request. This request says which
+  // model the task is really on, so the figure asked about is for that one.
+  const o = estimate(task.text, await loadHistory($), null, {
+    kind: reading?.kind ?? task.kind,
+    size: reading?.size ?? task.size,
+    tier: tierOf(model) ?? null,
+    effort,
+    bias: await biasOf($),
+  });
+  const sized = {
+    kind: o.kind,
+    size: o.size,
+    p50: o.p50,
+    p80: o.p80,
+    isVague: reading?.isVague ?? task.isVague,
+  };
+  await update($, active, (x) =>
+    x && x.turnId === turnId
+      ? {
+          ...x,
+          ...sized,
+          isAsked: true,
+          limit: x.isAutoLimit ? autoLimitOf(o.p80) : x.limit,
+        }
+      : x,
+  );
+  const a = { ...task, ...sized };
+  if (c.askAbove === null || a.p50 < c.askAbove) return "go";
+
+  const m = fmt(c);
+  const limit = suggestLimit(a.p80);
+  const alt = c.tips && !(await isMuted($, "model")) ? cheaperFor(a, tierOf(model)) : null;
+  // The question makes the Sonnet offer itself: the band must not make it a second time.
+  await update($, tip, (t) => (t && t.turnId === turnId && t.kind === "model" ? null : t));
+  const onSonnet = alt ? `Start on Sonnet, about ${m(alt.p50)} (${m(limit)} limit)` : null;
+  void tell($, c, `Cost Guard: a task estimated at ${m(a.p50)} is waiting to start.`);
+  const ans = await ask(
+    $,
+    `Cost Guard: this looks like a ${a.size ? `${a.size} ` : ""}${a.kind} task, likely about ${m(a.p50)}; 80% of similar tasks cost under ${m(a.p80)}. Start it? (Under Other, type a dollar limit.)`,
+    [
+      `Start with a ${m(limit)} limit`,
+      ...(onSonnet ? [onSonnet] : []),
+      "Start with no limit",
+      "Cancel",
+    ],
+    "Before it starts",
+  );
+  // What the person chose is theirs: the limit no longer follows the estimate.
+  const start = (chosen: number | null, to: string | null = null) =>
+    update($, active, (x) =>
+      x && x.turnId === turnId
+        ? { ...x, limit: chosen, isAutoLimit: false, ...(to ? { model: to } : {}) }
+        : x,
+    );
+  if (ans.startsWith("Start on Sonnet")) {
+    await tipTally($, "model", true);
+    await start(limit, "sonnet");
+  } else if (ans.startsWith("Start with no limit")) await start(null);
+  else if (ans.startsWith("Start with a")) {
+    if (alt) await tipTally($, "model", false);
+    await start(limit);
+  } else if (!/^(stop|cancel)/i.test(ans) && (dollarsIn(ans) ?? 0) > 0) await start(dollarsIn(ans));
+  else {
+    await update($, active, (x) =>
+      x && x.turnId === turnId ? { ...x, isStopped: true, stoppedBy: "cancelled" as const } : x,
+    );
+    return "stop";
   }
   return "go";
 }
@@ -764,8 +986,10 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
   const planKey = plan ? `plan:${plan.kind}:${plan.resetsAt ?? ""}` : "";
   if (plan && plan.percent >= 80 && plan.percent < 100 && !said.includes(planKey)) {
     said.push(planKey);
-    const when = whenOf(plan.resetsAt, await $.clock.now());
-    const text = `Cost Guard: the ${planName(plan.kind)} plan limit is ${plan.percent}% used${when ? `, and resets ${when}` : ""}.`;
+    const now = await $.clock.now();
+    const when = whenOf(plan.resetsAt, now);
+    const pace = paceOf(plan, now);
+    const text = `Cost Guard: the ${planName(plan.kind)} plan limit is ${plan.percent}% used${pace ? `, ${pace}` : ""}${when ? `, and resets ${when}` : ""}.`;
     $.ui.toast(text);
     void tell($, c, text);
   }
@@ -870,13 +1094,56 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
   );
 }
 
+/** Where the last finished task's money went, in a few lines. */
+async function whyLast($: EngineInterface): Promise<string> {
+  const m = fmt(await loadConfig($));
+  const r = (await readJsonLines<LedgerRow>($, `${await dataDir($)}/ledger.jsonl`)).at(-1);
+  if (!r) return "No finished task to explain yet.";
+  const lines = [`Last task: ${short(r.text, 80)}`];
+  if (!r.steps) {
+    lines.push(
+      `${m(r.actual)}, estimated at ${m(r.p50)}. It was logged before 0.6.0, so no breakdown was recorded.`,
+    );
+    return lines.join("\n");
+  }
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+  const subs = r.subSteps
+    ? `, ${r.subSteps} by ${r.subSteps === 1 ? "a subagent" : "subagents"}${r.subShare !== undefined ? `, about ${pct(r.subShare)} of the cost` : ""}`
+    : "";
+  lines.push(
+    `${m(r.actual)} over ${r.steps} request${r.steps === 1 ? "" : "s"}${subs}. Estimate ${m(r.p50)}.`,
+  );
+  if (r.topShare !== undefined && r.steps > 1)
+    lines.push(`The costliest request was about ${pct(r.topShare)} of it.`);
+  const [fromCache, toCache, fresh] = [r.cacheRead ?? 0, r.cacheWrite ?? 0, r.fresh ?? 0];
+  const input = fromCache + toCache + fresh;
+  if (input > 0)
+    lines.push(
+      `Input: ${pct(fromCache / input)} read from the cache, ${pct(toCache / input)} written to it, ${pct(fresh / input)} new${r.out ? `; ${Math.round(r.out / 1000)}k tokens of output` : ""}.`,
+    );
+  if (r.ctx)
+    lines.push(
+      `Largest context in the main chat: ${Math.round(r.ctx / 1000)}k tokens${r.reread ? `, and re-reading it cost about ${m(r.reread)}` : ""}.`,
+    );
+  if (r.subShare !== undefined)
+    lines.push(
+      "Shares are rough, priced from token counts. The total comes from Claude Code's figure, at your cost basis.",
+    );
+  return lines.join("\n");
+}
+
 // ---------------------------------------------------------------- settings
 
 function settingsLine(c: Config): string {
   const m = fmt(c);
   const off = (n: number | null) => (n === null ? "off" : m(n));
   const longer = c.period ? `${m(c.period.usd)} a ${c.period.kind}` : "off";
-  return `Counting at ${basisLabel(c)}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
+  const share =
+    c.basis === "subscription" && c.windowShare !== null
+      ? ` · a task may use ${c.windowShare}% of the 5-hour plan limit`
+      : "";
+  const first = c.askAbove !== null ? ` · asks first from ${m(c.askAbove)}` : "";
+  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
 }
 
 /** "off" → null, "$25" or "25" → 25; undefined when it is neither. */
@@ -927,6 +1194,9 @@ async function relimitTracked($: EngineInterface, c: Config): Promise<void> {
   );
 }
 
+/** A share of the plan limit as whole percentage points, from 1 to 100. */
+const shareOf = (n: number) => Math.min(100, Math.max(1, Math.round(n)));
+
 /** "on" → true, "off" → false; undefined when it is neither. */
 function switchOf(s: string): boolean | undefined {
   const v = s.trim().toLowerCase();
@@ -941,11 +1211,15 @@ async function runSetup($: EngineInterface): Promise<string> {
     $.ui.ask(question, { options, header });
   try {
     const pay = await q(
-      "Cost Guard setup, 1 of 4: how do you pay for Claude Code?",
-      ["API at list prices", "API with a discount", "Subscription plan"],
-      "Cost basis",
+      "Cost Guard setup, 1 of 4: how do you pay for Claude Code? A subscription has 5-hour and weekly usage limits. API and Enterprise use is paid by the token and has none.",
+      [
+        "Subscription plan",
+        "API or Enterprise at list prices",
+        "API or Enterprise with a discount",
+      ],
+      "Plan",
     );
-    if (pay.startsWith("API with")) {
+    if (/discount/i.test(pay)) {
       const pct = dollarsIn(
         await q(
           "What discount do you get off list prices? (Under Other, type a percentage.)",
@@ -955,7 +1229,23 @@ async function runSetup($: EngineInterface): Promise<string> {
       );
       c.basis = "discount";
       c.discountPct = Math.min(95, Math.max(0, pct ?? 0));
-    } else c.basis = pay.startsWith("Subscription") ? "subscription" : "list";
+    } else if (pay.startsWith("Subscription")) c.basis = "subscription";
+    else {
+      // List prices were chosen: a discount on record is given up, not kept for later.
+      c.basis = "list";
+      c.discountPct = 0;
+    }
+
+    if (c.basis === "subscription") {
+      const share = amountOf(
+        await q(
+          "On a subscription the 5-hour usage limit is what stops work. Pause a task once it has used how much of it? (Under Other, type a percentage.)",
+          ["20%", "10%", "30%", "No pause for the plan limit"],
+          "Plan limit",
+        ),
+      );
+      if (share !== undefined) c.windowShare = share === null ? null : shareOf(share);
+    }
 
     const limit = await q(
       'Setup, 2 of 4: what limit should every task get by default? Cost Guard pauses and asks before a task passes it. (Under Other, type an amount, or "auto" for a limit from each task\'s own estimate.)',
@@ -1027,6 +1317,24 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       } else c.period = null;
       break;
     }
+    case "plan": {
+      const plan = value.trim().toLowerCase();
+      if (plan === "subscription") c.basis = "subscription";
+      else if (plan === "api" || plan === "enterprise")
+        c.basis = c.discountPct > 0 ? "discount" : "list";
+      else
+        return 'Give "subscription" or "api", for example /spend set plan subscription. A subscription has usage limits; API and Enterprise use has none.';
+      break;
+    }
+    case "ask":
+      if (amount === undefined) return need;
+      c.askAbove = amount;
+      break;
+    case "window":
+      if (amount === undefined)
+        return 'Give a percentage or "off", for example /spend set window 20.';
+      c.windowShare = amount === null ? null : shareOf(amount);
+      break;
     case "alert":
       if (amount === undefined || amount === null)
         return "Give an amount, for example /spend set alert 1.";
@@ -1052,12 +1360,17 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, daily, weekly, monthly, alert, discount, emoji, sizing, feedback, tips, notify. For how you pay, use /spend setup.";
+      return "Settings: task, ask, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
   }
   await saveConfig($, c);
   if (name === "task") await relimitTracked($, c);
   await refreshTotals($, c).catch(() => undefined);
-  return `Saved. ${settingsLine(c)}`;
+  // A share of the plan limit has nothing to act on without a subscription: say so.
+  const idle =
+    name === "window" && c.windowShare !== null && c.basis !== "subscription"
+      ? " It applies on a subscription: /spend set plan subscription."
+      : "";
+  return `Saved. ${settingsLine(c)}${idle}`;
 }
 
 // ---------------------------------------------------------------- module
@@ -1070,7 +1383,7 @@ export const register: Register = (on, options) => {
       name: "spend",
       description: "Cost Guard: see spend and budgets, estimate a task, or change limits",
       argumentHint:
-        "[$limit] <task> | limit <amount> | setup | set | report | export [json|csv] | learn | forget | stop | help",
+        "[$limit] <task> | limit <amount> | why | setup | set | report | export [json|csv] | learn | forget | stop | help",
     });
     // The person's own prices, if they keep a file of them. A bad file is set aside, never in the way.
     const prices = await loadPrices($, `${await dataDir($)}/prices.json`).catch(() => "none");
@@ -1142,6 +1455,7 @@ export const register: Register = (on, options) => {
     // "/spend limit 10": an amount or "off" and nothing else. Other words after "limit" are a task.
     const lim = /^limit(?:\s+(\$?\d+(?:\.\d+)?\$?|off|none))?$/i.exec(args);
     if (lim) return say(await limitNow($, lim[1]));
+    if (word === "why") return say(await whyLast($));
     if (word === "stop") {
       await update($, active, () => null);
       return say("Cost Guard stopped watching the current task.");
@@ -1188,10 +1502,17 @@ export const register: Register = (on, options) => {
           ...taskOf(o, limit, await listNow($), await $.clock.now(), e.turnId, false),
           isAutoLimit: c.autoLimit,
           project: await projectOf($),
+          ...(await planFields($, c)),
         };
         await update($, active, () => task);
         // The small model's reading arrives a moment later and sharpens the estimate.
-        if (c.sizing && e.text) void resize($, e.turnId, e.text).catch(() => undefined);
+        if (c.sizing && e.text)
+          sizing.set(
+            e.turnId,
+            resize($, e.turnId, e.text)
+              .catch(() => null)
+              .finally(() => sizing.delete(e.turnId)),
+          );
       }
     }
     return next(e);
@@ -1200,7 +1521,12 @@ export const register: Register = (on, options) => {
   // Before every model request, main chat and subagents: is a limit in the way?
   on("turn.step", async function* ($, e, next) {
     const c = await loadConfig($);
-    let isHalted = false;
+    // A main-chat request may be a task's first: ask before it, if the person wants that.
+    let isHalted =
+      e.agentId === undefined &&
+      c.askAbove !== null &&
+      (await askFirst($, c, e.turnId, e.model, typeof e.effort === "string" ? e.effort : null)) ===
+        "stop";
     for (let asks = 0; !isHalted; asks += 1) {
       const v = await verdictOf($, c);
       if (v.kind === "ok") break;
@@ -1216,7 +1542,9 @@ export const register: Register = (on, options) => {
     }
     if (isHalted) {
       const msg =
-        "Cost Guard paused this task at your limit. Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.";
+        (await read($, active))?.stoppedBy === "cancelled"
+          ? "Cost Guard did not start this task. Send it again to start it, or use /spend <task> to see an estimate first."
+          : "Cost Guard paused this task at your limit. Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.";
       yield { kind: "text" as const, index: 0, text: msg };
       yield { kind: "stop" as const, stopReason: "end_turn" as const, usage: null };
       return {
@@ -1280,12 +1608,17 @@ export const register: Register = (on, options) => {
       const saved = known ? read * Math.max(0, known.input - known.cacheRead) * each : 0;
       // A cache write costs a quarter more than plain input at the usual five-minute lifetime.
       const premium = known ? written * known.input * 0.25 * each : 0;
+      // What this request would cost by its tokens. Only ever used as a share of the task.
+      const rough = all ? costOf(all.model, all) : 0;
+      const isSub = e.agentId !== undefined;
       await update($, active, (x) =>
         x && x.turnId === task.turnId
           ? {
               ...x,
               spent: after,
               lastStep: Math.max(0, after - before),
+              // Once the main chat has sent a request, the task has started: there is nothing left to ask first.
+              isAsked: x.isAsked || e.agentId === undefined,
               ctx: Math.max(x.ctx, ctx),
               reread: x.reread + reread,
               cacheRead: x.cacheRead + read,
@@ -1293,6 +1626,13 @@ export const register: Register = (on, options) => {
               fresh: x.fresh + (all?.input_tokens ?? 0),
               saved: x.saved + saved,
               premium: x.premium + premium,
+              steps: x.steps + 1,
+              subSteps: x.subSteps + (isSub ? 1 : 0),
+              blindSteps: x.blindSteps + (all ? 0 : 1),
+              out: x.out + (all?.output_tokens ?? 0),
+              rough: x.rough + rough,
+              subRough: x.subRough + (isSub ? rough : 0),
+              topRough: Math.max(x.topRough, rough),
             }
           : x,
       );
@@ -1405,7 +1745,9 @@ export const register: Register = (on, options) => {
     } else if (t?.plan && t.plan.percent >= 80) {
       // On a subscription, a plan window nearly used up.
       const ratio = t.plan.percent / 100;
-      const when = whenOf(t.plan.resetsAt, await $.clock.now());
+      const now = await $.clock.now();
+      const when = whenOf(t.plan.resetsAt, now);
+      const pace = paceOf(t.plan, now);
       rows.push(
         <Box>
           <Text color={toneOf(ratio)}>
@@ -1414,6 +1756,7 @@ export const register: Register = (on, options) => {
           </Text>
           <Text dimColor>
             {planName(t.plan.kind)} plan limit {t.plan.percent}% used
+            {pace ? ` · ${pace}` : ""}
             {when ? ` · resets ${when}` : ""}
           </Text>
         </Box>,
@@ -1640,7 +1983,9 @@ export const register: Register = (on, options) => {
           ? "Paused at the daily budget."
           : d.stoppedBy === "period"
             ? "Paused at the weekly or monthly budget."
-            : `Paused at the ${m(d.limit ?? 0)} limit.`
+            : d.stoppedBy === "plan"
+              ? "Paused at its share of the plan limit."
+              : `Paused at the ${m(d.limit ?? 0)} limit.`
         : isOver
           ? "Went over the estimate."
           : "Came in under the estimate.";

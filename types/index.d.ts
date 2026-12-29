@@ -4,8 +4,8 @@ export type TaskKind = "research" | "code" | "debug" | "review" | "docs" | "data
 /** How big a task looks: minutes, a solid piece of work, or a long multi-step job. */
 export type Size = "small" | "medium" | "large";
 
-/** Which limit a task was stopped at. */
-export type StopCause = "task" | "day" | "period";
+/** Which limit a task was stopped at, or "cancelled" when the person chose not to start it. */
+export type StopCause = "task" | "day" | "period" | "plan" | "cancelled";
 
 /** The user's settings, kept across sessions. */
 export type Config = {
@@ -16,8 +16,16 @@ export type Config = {
   taskLimit: number | null;
   /** Each task's limit comes from its own estimate, in place of `taskLimit`. */
   autoLimit: boolean;
+  /** A prompt estimated at or above this is asked about before its first request; null for never. */
+  askAbove: number | null;
   dailyBudget: number | null;
   period: { kind: "week" | "month"; usd: number } | null;
+  /**
+   * On a subscription: how much of the plan's 5-hour limit one task may use
+   * before it pauses, in percentage points; null for no pause. API and
+   * Enterprise use has no such limit, so it is ignored off a subscription.
+   */
+  windowShare: number | null;
   /** The band shows for tasks estimated at or above this. */
   alertUsd: number;
   emoji: boolean;
@@ -69,6 +77,8 @@ export type Active = {
   stoppedBy: StopCause | null;
   /** Started with /spend, not tracked silently. */
   isExplicit: boolean;
+  /** The ask-first check has run for this task: it runs once, before the first request. */
+  isAsked: boolean;
   /** A model the rest of the task was handed to, or null. */
   model: string | null;
   size: Size | null;
@@ -84,6 +94,14 @@ export type Active = {
   reread: number;
   /** The project folder the session was started in, or null when unknown. */
   project: string | null;
+  /** How full the plan's 5-hour limit was when the task started, in percent; null off a subscription or with no reading yet. */
+  planStart: number | null;
+  /** The last reading of that limit. A lower one means the window has reset. */
+  planLast: number | null;
+  /** The share of that limit one task was allowed when this one started, in percentage points; null for no pause. */
+  planShare: number | null;
+  /** How many percentage points the task may use before it pauses: the share, plus what was allowed at pauses. */
+  planAllow: number | null;
   /** Input tokens across every request of the task, subagents included: read from the cache, written to it, and neither. */
   cacheRead: number;
   cacheWrite: number;
@@ -92,6 +110,19 @@ export type Active = {
   saved: number;
   /** What writing to the cache cost over uncached input, in dollars. */
   premium: number;
+  /** Model requests made for the task, how many of them were a subagent's, and how many reported no token counts. */
+  steps: number;
+  subSteps: number;
+  blindSteps: number;
+  /** Output tokens across every request. */
+  out: number;
+  /**
+   * Rough dollars priced from token counts, for working out shares only: all
+   * requests, subagents' requests, and the costliest single request.
+   */
+  rough: number;
+  subRough: number;
+  topRough: number;
 };
 
 /** The finished task's summary, shown once. */
@@ -140,6 +171,14 @@ export type LedgerRow = {
   fresh?: number;
   saved?: number;
   premium?: number;
+  /** Model requests made for the task, and how many were a subagent's. */
+  steps?: number;
+  subSteps?: number;
+  /** Output tokens across every request. */
+  out?: number;
+  /** Rough shares of the task's cost, from 0 to 1: subagents' requests, and the costliest single request. */
+  subShare?: number;
+  topShare?: number;
 };
 
 /**

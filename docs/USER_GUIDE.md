@@ -89,6 +89,24 @@ starts the task with it, **Edit it** puts it in your prompt box, **Keep mine**
 dismisses it. Bracketed placeholders such as `[file]` mark details the rewrite
 could not know.
 
+## Being asked before an expensive task
+
+`/spend <task>` prices a task when you think to ask. To be asked without having
+to think of it:
+
+```
+/spend set ask 10
+```
+
+A prompt estimated at $10 or more is then held before its first request, and you
+choose: start with a limit, start on Sonnet if that applies, start with no
+limit, or cancel. Cancelling spends nothing; send the prompt again, or reword
+it, when you are ready.
+
+The first request of every prompt waits for the small model's reading while this
+is on, usually a second or two and at most eight. That is the price of asking
+about the right tasks. `/spend set ask off` turns it off, which is the default.
+
 ## Budgets
 
 | Budget             | Set with                                            | At the limit                                   |
@@ -122,7 +140,8 @@ before relying on them.
 ## How you pay
 
 `/spend setup` asks four questions: how you pay, the default task limit, a daily
-budget, and a longer budget.
+budget, and a longer budget. On a subscription it asks a fifth, about the 5-hour
+limit.
 
 - **API list prices** (default): figures are dollars at published rates.
 - **Discount**: list prices less a percentage. Also `/spend set discount 15`.
@@ -131,8 +150,52 @@ budget, and a longer budget.
   seven-day limits.
 
 On a subscription, Cost Guard also says once when a plan window passes 80% and
-when it resets, and shows it in the band. It never pauses a task for a plan
-limit, because it cannot raise one.
+when it resets, and shows it in the band.
+
+Where a limit will be full before it resets at the pace so far, the pane and the
+notice say when: "5-hour 80% (resets 14:30, full about 13:40 at this pace)". It
+is a rough figure. It takes the pace since the window began and assumes it
+holds, and it says nothing in the first tenth of a window, when there is too
+little to go on.
+
+### Subscription, or API and Enterprise
+
+A subscription has usage limits: one over five hours and one over a week. API
+and Enterprise use is paid by the token and has none. Cost Guard needs to know
+which you are on, because on a subscription the 5-hour limit, not dollars, is
+what stops your work.
+
+Say which in `/spend setup`, or change it at any time:
+
+```
+/spend set plan subscription
+/spend set plan api
+```
+
+`api` covers Enterprise too. Nothing else changes when you switch: budgets,
+totals and history stay as they are.
+
+### A task's share of the 5-hour limit
+
+On a subscription you can hold each task to a share of the 5-hour limit:
+
+```
+/spend set window 20
+```
+
+A task that has used 20% of the limit then pauses and asks.
+
+| Choice            | What happens                                                   |
+| ----------------- | -------------------------------------------------------------- |
+| Allow another 20% | The task may use that much again, and continues                |
+| Finish on Sonnet  | The rest of the task runs on Sonnet, with half the share added |
+| Stop the task     | The turn ends                                                  |
+| Other             | Type a percentage to allow, such as `10`                       |
+
+The share is counted in percentage points of the limit, from where it stood when
+the task started. `/spend set window off` removes it. It is off unless you set
+it, and it does nothing without a subscription. A change applies from the next
+task.
 
 ### Your own prices
 
@@ -191,6 +254,7 @@ A kind of tip you decline three times and never accept stops appearing.
 - `/spend` — today, budgets, a 7-day sparkline, the current task.
 - `/spend report` — 14 days of daily spend, recent tasks with estimate against
   actual, the weekly digest, and the accuracy scorecard.
+- `/spend why` — where the last finished task's money went.
 - `/spend export` — the same as an HTML page, saved to
   `~/.claude/cost-guard/dashboard.html` and opened in your browser.
 
@@ -226,6 +290,24 @@ The **scorecard** shows the share of finished tasks that cost no more than their
 80% figure. About 80% means the estimates are well calibrated. Much lower means
 they run low; much higher means they run high.
 
+**Why a task cost what it did.** `/spend why` explains the last finished task in
+a few lines:
+
+```
+Last task: fix the failing login test
+$3.60 over 3 requests, 1 by a subagent, about 57% of the cost. Estimate $0.90.
+The costliest request was about 57% of it.
+Input: 50% read from the cache, 0% written to it, 50% new; 20k tokens of output.
+Largest context in the main chat: 100k tokens.
+Shares are rough, priced from token counts. The total comes from Claude Code's figure, at your cost basis.
+```
+
+A large share for subagents points at fan-out; one request that is most of the
+cost points at a single very large read or reply; a low share read from the
+cache on a long chat points at pauses that let the cache lapse. The shares are
+left out when any request did not report its token counts, since they would then
+be shares of only part of the task.
+
 ## Commands
 
 | Command                      | What it does                                                   |
@@ -236,6 +318,7 @@ they run low; much higher means they run high.
 | `/spend limit <amount>`      | Change the limit of the task that is running; `off` removes it |
 | `/spend setup`               | How you pay, default task limit, daily and longer budgets      |
 | `/spend set <name> <value>`  | Change one setting                                             |
+| `/spend why`                 | Where the last finished task's money went                      |
 | `/spend report`              | The report in the pane                                         |
 | `/spend export`              | The report as an HTML page                                     |
 | `/spend export json` / `csv` | Tasks and daily totals as files for other tools                |
@@ -245,18 +328,21 @@ they run low; much higher means they run high.
 
 ## Settings
 
-| Name                 | Values                   | Default | Meaning                                                                           |
-| -------------------- | ------------------------ | ------- | --------------------------------------------------------------------------------- |
-| `task`               | dollars, `auto` or `off` | 5       | Limit on every task; `auto` takes it from each task's estimate                    |
-| `daily`              | dollars or `off`         | off     | Daily budget                                                                      |
-| `weekly` / `monthly` | dollars or `off`         | off     | Longer budget                                                                     |
-| `alert`              | dollars                  | 1       | The band shows for tasks estimated at or above this                               |
-| `discount`           | percent                  | 0       | Discount off list prices                                                          |
-| `emoji`              | `on` / `off`             | off     | Emoji marks in the band and pane                                                  |
-| `sizing`             | `on` / `off`             | on      | Small-model reading of each prompt                                                |
-| `feedback`           | `on` / `off`             | on      | The one-tap question                                                              |
-| `tips`               | `on` / `off`             | on      | Cost-saving tips                                                                  |
-| `notify`             | `on` / `off`             | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80% |
+| Name                 | Values                   | Default | Meaning                                                                               |
+| -------------------- | ------------------------ | ------- | ------------------------------------------------------------------------------------- |
+| `task`               | dollars, `auto` or `off` | 5       | Limit on every task; `auto` takes it from each task's estimate                        |
+| `ask`                | dollars or `off`         | off     | A prompt estimated at or above this is asked about before it starts                   |
+| `daily`              | dollars or `off`         | off     | Daily budget                                                                          |
+| `weekly` / `monthly` | dollars or `off`         | off     | Longer budget                                                                         |
+| `plan`               | `subscription` or `api`  | api     | Whether you are on a subscription, with its usage limits, or on API or Enterprise use |
+| `window`             | percent or `off`         | off     | On a subscription: the share of the 5-hour limit one task may use before it pauses    |
+| `alert`              | dollars                  | 1       | The band shows for tasks estimated at or above this                                   |
+| `discount`           | percent                  | 0       | Discount off list prices                                                              |
+| `emoji`              | `on` / `off`             | off     | Emoji marks in the band and pane                                                      |
+| `sizing`             | `on` / `off`             | on      | Small-model reading of each prompt                                                    |
+| `feedback`           | `on` / `off`             | on      | The one-tap question                                                                  |
+| `tips`               | `on` / `off`             | on      | Cost-saving tips                                                                      |
+| `notify`             | `on` / `off`             | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80%     |
 
 "Keep subagents on Sonnet or Haiku" is a plugin setting, changed under
 `/plugin`.
