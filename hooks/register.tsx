@@ -105,7 +105,7 @@ const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
-const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-3" });
+const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-4" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
 const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-4" });
 const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-2" });
@@ -1393,21 +1393,28 @@ async function lapseFirst(
   // Only a task's first request can be the one that finds the cache gone.
   if (!c.tips || !a || a.turnId !== turnId || a.isStopped || a.sent > 0) return "go";
   const l = await read($, last);
-  if (!l || l.at === null || l.ttlMin === null || !l.priced || l.ctx < LAPSE_CTX) return "go";
+  if (!l || l.at === null || l.fiveShare === null || !l.priced || l.ctx < LAPSE_CTX) return "go";
   const idle = (await $.clock.now()) - l.at;
-  if (idle <= l.ttlMin * 60_000 || !isKnown(l.priced)) return "go";
+  if (!isKnown(l.priced)) return "go";
+  // A session can cache part of a chat for five minutes and part for an hour. Each part
+  // lapses in its own time, and is taken to be the share the last writes had of each.
+  const five = idle > 5 * 60_000 ? l.cached * l.fiveShare : 0;
+  const hour = idle > 60 * 60_000 ? l.cached * (1 - l.fiveShare) : 0;
   // Written again where it would have been read: at a quarter over the input price for
   // the five-minute cache, and at twice it for the hour-long one.
   const rate = priceOf(l.priced, l.ctx);
   const extra =
-    (l.ctx * (rate.input * (l.ttlMin === 60 ? 2 : 1.25) - rate.cacheRead) * multOf(c)) / 1_000_000;
+    ((five * (rate.input * 1.25 - rate.cacheRead) + hour * (rate.input * 2 - rate.cacheRead)) *
+      multOf(c)) /
+    1_000_000;
   if (extra < c.alertUsd || (await isMuted($, "cache"))) return "go";
+  const lasts = hour > 0 ? 60 : 5;
   const m = fmt(c);
   void tell($, c, "Cost Guard: a message is waiting, as the chat's prompt cache has lapsed.");
   const ans = await choose(
     $,
     c,
-    `Cost Guard: this chat's prompt cache has lapsed. The last request was ${Math.floor(idle / 60_000)} minutes ago, and the cache lasts ${l.ttlMin}. Sending this writes about ${Math.round(l.ctx / 1000)}k tokens of chat to it again, about ${m(extra)} more than it would have cost in time. Send it, or stop and run /compact first?`,
+    `Cost Guard: this chat's prompt cache has lapsed. The last request was ${Math.floor(idle / 60_000)} minutes ago, and the cache lasts ${lasts}. Sending this writes about ${Math.round((five + hour) / 1000)}k tokens of chat to it again, about ${m(extra)} more than it would have cost in time. Send it, or stop and run /compact first?`,
     [
       { id: "send", label: "Send it" },
       { id: "stop", label: "Stop, and compact first" },
@@ -2497,7 +2504,7 @@ export const register: Register = (on, options) => {
       const l = await read($, last);
       if (!l || l.model !== e.model || l.effort !== effort)
         await update($, last, () => ({
-          ...(l ?? { ctx: 0, at: null, ttlMin: null, priced: null }),
+          ...(l ?? { ctx: 0, cached: 0, at: null, fiveShare: null, priced: null }),
           model: e.model,
           effort,
         }));
@@ -2536,11 +2543,15 @@ export const register: Register = (on, options) => {
         result.usage.ephemeral_5m_input_tokens,
         result.usage.ephemeral_1h_input_tokens,
       ];
-      const named = five === undefined || hour === undefined || five + hour === 0;
+      const fiveShare =
+        five === undefined || hour === undefined || five + hour === 0 ? null : five / (five + hour);
       const at = await $.clock.now();
       const priced = result.usage.model;
+      // What a lapse would lose is what was in the cache: input sent plain is not part of it.
+      const cached =
+        result.usage.cache_read_input_tokens + result.usage.cache_creation_input_tokens;
       await update($, last, (l) =>
-        l ? { ...l, ctx: chat, at, priced, ttlMin: named ? l.ttlMin : hour >= five ? 60 : 5 } : l,
+        l ? { ...l, ctx: chat, cached, at, priced, fiveShare: fiveShare ?? l.fiveShare } : l,
       );
       // A switch that has not been taken yet is priced again for the chat as it now is.
       if (a && !a.model && !a.effortTo) await recheckTip($, c, a, e.model, chat);

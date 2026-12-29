@@ -294,7 +294,9 @@ Added after 0.7.0, for a lapsed cache: the question six minutes after a request
 on the five-minute cache, with its cost worked in a comment, asked once and not
 repeated by the note; stopping to compact; four minutes, inside the lifetime;
 the hour-long cache at six minutes and at sixty-one, at its dearer price; a chat
-too small to cost a dollar; the kind turned off; a lifetime never reported.
+too small to cost a dollar; the kind turned off; a lifetime never reported; a
+chat cached half for five minutes and half for an hour; input that was never
+cached.
 
 ## 4. Known gaps in automated coverage
 

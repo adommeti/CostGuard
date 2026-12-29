@@ -24,9 +24,11 @@ hour.
 
 ### 1. The question comes before the request that would pay
 
-- Before a task's first request, Cost Guard works out whether the chat's cache
-  has lapsed: the time since the main chat's last request came back is longer
-  than the lifetime that request's own cache writes named.
+- Before a task's first request, Cost Guard works out how much of the chat's
+  cache has lapsed since the main chat's last request came back. A session can
+  cache part of a chat for five minutes and part for an hour; each part is taken
+  to be the share that request's own writes had of each, and lapses in its own
+  time.
 - If so, and writing the chat again would cost the band's amount ($1 by default)
   or more over reading it, the person is asked: send it, or stop and compact
   first.
@@ -54,9 +56,11 @@ hour.
 - Someone on the five-minute cache who works in a long chat with breaks will be
   asked often. That is the cost being shown, and compacting or a fresh chat ends
   it. The kind can be turned off.
-- The extra is worked out from the chat's length at the last request and the
-  price of the model that answered it. A model changed since then, or a chat
-  compacted since then, makes the figure wrong; the question says "about".
+- What was in the cache is counted from the last request: what it read from the
+  cache and what it wrote to it. Input it sent plain is not part of it.
+- The extra is worked out from that count at the last request and the price of
+  the model that answered it. A model changed since then, or a chat compacted
+  since then, makes the figure wrong; the question says "about".
 - The time is from the main chat's last request. A subagent's requests in
   between do not keep the main chat's cache warm, and are not counted as doing
   so.

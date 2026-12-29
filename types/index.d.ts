@@ -305,8 +305,14 @@ export type Last = {
   ctx: number;
   /** When that request came back; null before one has. */
   at: number | null;
-  /** How long the session's prompt cache lasts, in minutes, as its writes last said; null where none has named a lifetime. */
-  ttlMin: 5 | 60 | null;
+  /** How many of the chat's tokens were in the prompt cache at that request: read from it or written to it. */
+  cached: number;
+  /**
+   * The share of what the session writes to the cache that lasts five minutes,
+   * the rest lasting an hour: as its writes last said, from 0 to 1. Null where
+   * none has named a lifetime.
+   */
+  fiveShare: number | null;
   /** The model as the provider named it in that request's usage, which is what prices are kept by; null before one has come back. */
   priced: string | null;
 };

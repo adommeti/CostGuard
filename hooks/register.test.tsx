@@ -4842,7 +4842,8 @@ const lapseAsked = (w: any) => w.asked.filter((q: string) => q.includes("prompt 
 test("coming back to a long chat after its cache has lapsed, the cost is asked about before it is paid", async ($, on) => {
   const w = world(on, ["Send it"]);
   await backAfter($, w, 6);
-  expect(await step($, 0)).toBe("");
+  // Deep in the chat, and writing all of it again: the request the note after the fact is for.
+  await lapsedStep($);
   expect(lapseAsked(w).length).toBe(1);
   expect(lapseAsked(w)[0]).toContain("6 minutes ago");
   expect(lapseAsked(w)[0]).toContain("lasts 5");
@@ -4909,6 +4910,30 @@ test("the question is not asked where the cache's lifetime was never reported", 
   // A request that names no lifetime for what it wrote: nothing is known of when it lapses.
   const { ephemeral_5m_input_tokens: _a, ephemeral_1h_input_tokens: _b, ...unnamed } = wrote("5m");
   await backAfter($, w, 6, unnamed);
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("where part of the chat is cached for five minutes and part for an hour, each lapses in its own time", async ($, on) => {
+  const w = world(on, ["Send it"]);
+  // Half of what was written lasts five minutes and half an hour.
+  const mixed = {
+    ...wrote("5m"),
+    ephemeral_5m_input_tokens: 300_000,
+    ephemeral_1h_input_tokens: 300_000,
+  };
+  await backAfter($, w, 6, mixed);
+  expect(await step($, 0)).toBe("");
+  // Only the five-minute half has lapsed: 0.3 x 4.80.
+  expect(lapseAsked(w).length).toBe(1);
+  expect(lapseAsked(w)[0]).toContain("about $1.44 more");
+  expect(lapseAsked(w)[0]).toContain("lasts 5");
+});
+
+test("input that was never cached is not counted as lost with the cache", async ($, on) => {
+  const w = world(on);
+  // 200k tokens sent plain and 100k written to the cache: only the 100k can lapse, 0.1 x 4.80.
+  await backAfter($, w, 6, { ...wrote("5m", 100_000), input_tokens: 200_000 });
   expect(await step($, 0)).toBe("");
   expect(lapseAsked(w).length).toBe(0);
 });
