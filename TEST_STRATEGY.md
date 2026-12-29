@@ -92,7 +92,8 @@ Added in 0.6.0, for a running task's limit: `/spend limit` raises it, lowers it
 and removes it, and refuses zero; with no task, and with other words after it; a
 limit set by hand stands when the task is sized later; raising by hand counts
 toward the low-limit suggestion; `/spend set task` applies to a tracked task
-that is running and leaves a `/spend` task's own limit.
+that is running and leaves a `/spend` task's own limit; a default changed in
+`/spend setup` reaches a running task too.
 
 ## 4. Known gaps in automated coverage
 
