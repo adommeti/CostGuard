@@ -49,6 +49,8 @@ function world(on: any, answers: string[] = []) {
     notes: [] as string[],
     rateLimits: [] as unknown[],
     root: "/Users/me/work/billing",
+    /** The repository the session's folder belongs to, where it is in one: its main folder. */
+    repo: null as null | string,
     /** The time, which a test can move. */
     now: 1_764_000_000_000,
     /** The pane cannot be opened. */
@@ -104,6 +106,9 @@ function world(on: any, answers: string[] = []) {
     return { value: { isShown: true } as never };
   });
   on("session.root", () => ({ value: w.root }));
+  on("session.repo", () => ({
+    value: w.repo ? { root: w.repo, remote: null, internal: false, name: null } : null,
+  }));
   on("ui.toast", (_: unknown, e: any) => {
     w.toasts.push(String(e.text ?? ""));
     return { value: undefined };
@@ -5238,4 +5243,100 @@ test("a model in the settings that is neither haiku nor sonnet is not used", asy
   await spawn($, "Plan");
   // The cap on Opus still holds for the first, and the second is left alone.
   expect(s.models).toEqual(["sonnet", undefined]);
+});
+
+// ---------------------------------------------------------------- 0.8.0: a budget for a project
+
+test("a budget set for a project pauses in that project and in no other", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  const out = (await $.command.run(spend("set weekly 3 here"))).text;
+  expect(out).toContain("in billing: $3.00 a week");
+  expect((w.store.config as any).projects).toEqual({
+    "/Users/me/work/billing": { weekly: 3, monthly: null },
+  });
+  w.store.config = { ...(w.store.config as object), taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe(""); // $3.60 in billing
+  expect(await step($, 3)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain(
+    "spend this week in billing is about $3.60, at the $3.00 weekly budget for billing",
+  );
+  await finish($);
+  // A session in another project spends past that amount without a word.
+  w.root = "/Users/me/work/site";
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) expect(await step($, i, "t2")).toBe("");
+  expect(w.asked.length).toBe(1);
+  await finish($, "t2");
+  // And what was spent there is not counted against billing: back in it, the total is as it was left.
+  w.root = "/Users/me/work/billing";
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({ type: "Text", text: /This week in billing \$3\.60 of \$3\.00/ }),
+  ).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a project's budget and the overall one are each held to, and shown, by themselves", async ($, on) => {
+  const w = world(on, ["Carry on today"]);
+  w.store.config = {
+    taskLimit: null,
+    weekly: 100,
+    projects: { "/Users/me/work/billing": { weekly: 3, monthly: null } },
+  };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) await step($, i);
+  // Carrying on past the project's budget for today leaves the overall one in force.
+  expect(await step($, 3)).toBe("");
+  expect(w.asked.length).toBe(1);
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /This week \$4\.80 of \$100\.00/ })).toBeTruthy();
+  expect(
+    await ui.find({ type: "Text", text: /This week in billing \$4\.80 of \$3\.00/ }),
+  ).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a worktree or a subfolder of a repository counts as the repository's project", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  // The session is in a worktree. Its repository's main folder is the project.
+  w.root = "/Users/me/work/billing-wt";
+  w.repo = "/Users/me/work/billing";
+  const f = folder(on, {
+    "/Users/me/work/billing-wt/.git": "gitdir: /Users/me/work/billing/.git/worktrees/wt\n",
+    "/Users/me/work/billing/.git/worktrees/wt/HEAD": "ref: refs/heads/fix/totals\n",
+  });
+  await $.command.run(spend("set weekly 3 here"));
+  expect(Object.keys((w.store.config as any).projects)).toEqual(["/Users/me/work/billing"]);
+  w.store.config = { ...(w.store.config as object), taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  for (let i = 0; i < 3; i += 1) await step($, i);
+  expect(await step($, 3)).toContain("Cost Guard paused");
+  await finish($);
+  // Logged under the repository, with the branch the worktree itself is on.
+  expect(f[MONTH]).toContain('"project":"/Users/me/work/billing"');
+  expect(f[MONTH]).toContain('"branch":"fix/totals"');
+});
+
+test("a project's budget is taken away by itself, and no folder is recorded where none has a budget", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await finish($);
+  // Nothing has a budget, so spend is counted by day alone.
+  expect((w.store.spend as any).projects).toBe(undefined);
+  await $.command.run(spend("set weekly 100"));
+  await $.command.run(spend("set monthly 40 here"));
+  await $.command.run(spend("set weekly 9 here"));
+  await $.command.run(spend("set weekly off here"));
+  const c = w.store.config as any;
+  expect(c.weekly).toBe(100);
+  expect(c.projects["/Users/me/work/billing"]).toEqual({ weekly: null, monthly: 40 });
+  // With its last budget gone, the project is no longer in the settings.
+  const out = (await $.command.run(spend("set monthly off here"))).text;
+  expect((w.store.config as any).projects).toEqual({});
+  expect(out).not.toContain("in billing");
 });

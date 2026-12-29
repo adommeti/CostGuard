@@ -111,8 +111,10 @@ are not told apart. Both are shown only for models the price table knows.
 
 ### Projects are folders
 
-A project is the folder the session was started in. Two worktrees of one
-repository count as two projects. Tasks logged before 0.5.0 have no project.
+A project is the repository a session is in, or the folder it was started in
+outside one. Tasks logged before worktrees and subfolders were counted with
+their repository keep the folder they were logged under, and tasks logged before
+0.5.0 have no project.
 
 ### Plan limits are read after a request
 
@@ -190,6 +192,15 @@ Merged since 0.7.0 and not yet in a tagged version.
   are off until set, and the existing cap on Opus and Fable is unchanged.
   Covered by hook tests; what the model does when a subagent is refused has not
   been seen in a session.
+- `/spend set weekly 50 here` and `/spend set monthly 200 here` set a budget for
+  the project the session is in. It is checked beside the budget over
+  everything, pauses work in that project only, and shows in the pane as "This
+  week in billing". Spend from before it was set is not counted toward it.
+- A project is now the repository: a worktree or a subfolder is logged under the
+  repository's main folder, where before each folder was its own project.
+- Fixed: a request was counted toward a task's limit on requests a moment after
+  its room was checked, so subagents asking together could each pass. It is now
+  checked and counted in one step.
 
 ### 0.7.0
 

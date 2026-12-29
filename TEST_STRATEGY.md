@@ -317,6 +317,12 @@ moment with room for one; a number that is not whole; a fork never refused; one
 still starting, counted once; a model in the settings that is neither of the two
 the setting takes.
 
+Added after 0.7.0, for a project's budget: a pause at it in its project and none
+in another, with the other's spend not counted toward it; the project's budget
+and the one over everything, each asked about and shown by itself; a worktree
+counted as its repository's project, with its own branch on the task's line; a
+budget taken away by itself, and no folder recorded where none has a budget.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

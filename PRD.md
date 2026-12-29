@@ -160,8 +160,15 @@ Team reporting is out of scope (section 8).
 
 ### 4.9 Reporting and reach (0.5.0)
 
-- FR-26: Each task is logged with the project folder the session was started in.
+- FR-26: Each task is logged with its project: the main folder of the repository
+  the session is in, so that a worktree or a subfolder counts as the
+  repository's project, or the session's own folder outside a repository.
   Reports show the last seven days by project.
+- FR-49: `/spend set weekly <amount> here` and
+  `/spend set monthly <amount> here` set a budget for the project the session is
+  in. It is checked beside the budget over everything, pauses in that project
+  only, and is shown with it in the pane. Spend is kept by project only for
+  projects that have a budget.
 - FR-45: Tasks are logged to one ledger file a month. `/spend prune <days>`
   removes tasks older than that from the ledger, after asking, and removes
   nothing else. Ledgers written by earlier releases are still read (ADR-010).

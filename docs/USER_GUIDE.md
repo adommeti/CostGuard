@@ -141,6 +141,14 @@ task pauses at whichever is reached, and "Carry on today" lets it past that one
 and not the other. The pane shows pace for each: projected spend, and the day
 the budget runs out at the current rate.
 
+**A budget for one project.** Add `here` to give the project you are in a budget
+of its own: `/spend set weekly 50 here`, or `/spend set monthly 200 here`. It is
+checked beside the budget over everything: a task in that project pauses at
+whichever is reached, and work in other projects is not counted toward it. The
+pane shows it as "This week in billing". A project is the repository, so a
+worktree or a subfolder of it counts toward the same budget. `off here` removes
+it. Spend from before the budget was set is not counted toward it.
+
 Daily and longer budgets give one notice at 80%. To be told earlier, or more
 than once, choose the shares: `/spend set warn 50,80` gives a notice at half and
 again at 80%. A budget that passes two shares in one go gives one notice.

@@ -30,6 +30,7 @@ import {
   flushSpend,
   fmt,
   listNow,
+  budgetKey,
   budgetsOf,
   correctionOn,
   loadConfig,
@@ -109,8 +110,8 @@ const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-4" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
-const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-4" });
-const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-2" });
+const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-5" });
+const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-3" });
 
 const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -178,13 +179,14 @@ const isShown = ($: EngineInterface, p: Panel): Promise<boolean> =>
 
 /** Counts the session's new spend into today and refreshes the running totals. */
 async function refreshTotals($: EngineInterface, c: Config): Promise<Totals> {
-  const s = await flushSpend($, c);
+  const project = await projectOf($);
+  const s = await flushSpend($, c, project);
   // On a subscription the plan's windows are what stops work: keep the fullest one to hand.
   const plan =
     c.basis === "subscription"
       ? ((await planOf($)).sort((a, b) => b.percent - a.percent)[0] ?? null)
       : null;
-  const t = totalsOf(s, c, await $.clock.now(), plan);
+  const t = totalsOf(s, c, await $.clock.now(), plan, project);
   await update($, totals, () => t);
   return t;
 }
@@ -693,13 +695,23 @@ function taskOf(
   };
 }
 
-/** The project folder the session was started in, or null when the engine cannot say. */
-async function projectOf($: EngineInterface): Promise<string | null> {
+/** The folder the session was started in, or null when the engine cannot say. */
+async function rootOf($: EngineInterface): Promise<string | null> {
   const root = await $.session
     .root()
     .catch(() => $.session.cwd())
     .catch(() => "");
   return root || null;
+}
+
+/**
+ * The project the session belongs to: the main folder of the repository it is
+ * in, so that a worktree or a subfolder counts as the repository's project, and
+ * the session's own folder where it is in no repository.
+ */
+async function projectOf($: EngineInterface): Promise<string | null> {
+  const repo = await $.session.repo().catch(() => null);
+  return repo?.root || (await rootOf($));
 }
 
 /**
@@ -733,8 +745,10 @@ async function branchOf($: EngineInterface, root: string | null): Promise<string
 async function placeOf($: EngineInterface): Promise<Pick<Active, "project" | "branch">> {
   const project = await projectOf($);
   // A branch can name a client or a ticket, as a prompt can. Where the setting cannot
-  // be read, the branch is not.
-  return { project, branch: (await keepsPrompts($)) ? await branchOf($, project) : null };
+  // be read, the branch is not. It is read from the session's own folder: a worktree
+  // has a branch of its own, whatever its repository's main folder is on.
+  const branch = (await keepsPrompts($)) ? await branchOf($, await rootOf($)) : null;
+  return { project, branch };
 }
 
 /**
@@ -993,7 +1007,14 @@ type Verdict =
   | { kind: "stopped" }
   | { kind: "task"; spent: number; limit: number }
   | { kind: "day"; today: number; budget: number }
-  | { kind: "period"; which: "week" | "month"; total: number; budget: number }
+  | {
+      kind: "period";
+      which: "week" | "month";
+      /** The folder of the project the budget is for; null for the budget over everything. */
+      project: string | null;
+      total: number;
+      budget: number;
+    }
   | {
       kind: "plan";
       used: number;
@@ -1066,10 +1087,11 @@ async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promis
     // Each longer budget is its own limit: carrying on past the week's leaves the month's.
     // The amount is the setting as it stands now, which another session may have changed
     // since the totals were last worked out; the spend is from those totals.
-    for (const b of budgetsOf(c)) {
-      const spent = t.periods.find((p) => p.kind === b.kind)?.spent;
-      if (spent !== undefined && !g.carriedOn.includes(b.kind) && spent >= b.usd)
-        return { kind: "period", which: b.kind, total: spent, budget: b.usd };
+    // A project's budget stands beside the one over everything, and is asked about by itself.
+    for (const b of budgetsOf(c, await projectOf($))) {
+      const spent = t.periods.find((p) => budgetKey(p) === budgetKey(b))?.spent;
+      if (spent !== undefined && !g.carriedOn.includes(budgetKey(b)) && spent >= b.usd)
+        return { kind: "period", which: b.kind, project: b.project, total: spent, budget: b.usd };
     }
   }
   return { kind: "ok" };
@@ -1362,7 +1384,7 @@ async function resolveGate(
     const ans = await choose(
       $,
       c,
-      `Cost Guard: spend this ${v.which} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget. Carry on today? (Change the budget with /spend set ${name} <amount>.)`,
+      `Cost Guard: spend this ${v.which}${v.project ? ` in ${projectName(v.project)}` : ""} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget${v.project ? ` for ${projectName(v.project)}` : ""}. Carry on today? (Change the budget with /spend set ${name} <amount>${v.project ? " here" : ""}.)`,
       [
         { id: "carry", label: "Carry on today" },
         { id: "stop", label: "Stop" },
@@ -1372,7 +1394,10 @@ async function resolveGate(
     if (ans?.id !== "carry")
       return stop(`Cost Guard paused: the ${name} budget of ${m(v.budget)} is reached.`);
     const g = await gateOf($);
-    await update($, gate, () => ({ ...g, carriedOn: [...g.carriedOn, v.which] }));
+    await update($, gate, () => ({
+      ...g,
+      carriedOn: [...g.carriedOn, budgetKey({ kind: v.which, project: v.project })],
+    }));
     return "go";
   }
   return "go";
@@ -1565,8 +1590,8 @@ const UNUSUAL_DAY = 2;
 type Noticed = {
   /** How a longer budget's one notice was marked before shares could be chosen: "week:2025-11-24". */
   period?: string;
-  /** For each longer budget, the period a notice was last given in and the highest share it was given at. */
-  periods?: Partial<Record<"week" | "month", { start: string; pct: number }>>;
+  /** For each longer budget, by its key, the period a notice was last given in and the highest share it was given at. */
+  periods?: Record<string, { start: string; pct: number }>;
   plans?: Record<string, string>;
   /** The day the daily budget's notice was last given, and the highest share it was given at: 80 where none is recorded. */
   day?: string;
@@ -1663,16 +1688,17 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
     if (pct === 0) continue;
     const start = periodDays(p.kind, now).days[0] ?? "";
     // Before shares could be chosen, the one notice was marked as "week:<its first day>".
+    const key = budgetKey(p);
     const given = (n: Noticed): number => {
-      const was = n.periods?.[p.kind];
+      const was = n.periods?.[key];
       if (was?.start === start) return was.pct;
-      return n.period === `${p.kind}:${start}` ? 80 : 0;
+      return p.project === null && n.period === `${p.kind}:${start}` ? 80 : 0;
     };
     if (
       await claimNotice(
         $,
         (n) => given(n) < pct,
-        (n) => ({ ...n, periods: { ...n.periods, [p.kind]: { start, pct } } }),
+        (n) => ({ ...n, periods: { ...n.periods, [key]: { start, pct } } }),
       )
     )
       say(`Cost Guard: ${paceLine(p, c)}.`);
@@ -1994,6 +2020,15 @@ function settingsLine(c: Config): string {
   const off = (n: number | null) => (n === null ? "off" : m(n));
   const set = budgetsOf(c).map((b) => `${m(b.usd)} a ${b.kind}`);
   const longer = set.length > 1 ? `s ${set.join(" and ")}` : ` ${set[0] ?? "off"}`;
+  const projects = Object.entries(c.projects)
+    .map(
+      ([path, b]) =>
+        ` · in ${projectName(path)}: ${[
+          ...(b.weekly !== null ? [`${m(b.weekly)} a week`] : []),
+          ...(b.monthly !== null ? [`${m(b.monthly)} a month`] : []),
+        ].join(" and ")}`,
+    )
+    .join("");
   // Said only where it is not the one notice at 80% that everyone starts with.
   const shares =
     c.warnAt.length === 0
@@ -2017,7 +2052,7 @@ function settingsLine(c: Config): string {
       .join("") +
     (c.agentsAtOnce !== null ? ` · at most ${c.agentsAtOnce} subagents at once` : "") +
     (c.prompts ? "" : " · no prompt text is kept");
-  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget${longer}${shares} · band from ${m(c.alertUsd)}.`;
+  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget${longer}${projects}${shares} · band from ${m(c.alertUsd)}.`;
 }
 
 /**
@@ -2225,6 +2260,23 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     case "weekly":
     case "monthly": {
+      // "/spend set weekly 50 here": a budget for the project this session is in.
+      const here = /^(.*\S)\s+here$/i.exec(value.trim());
+      if (here) {
+        const sum = amountOf(here[1]!);
+        if (sum === undefined) return `${need} Add "here" for this project alone.`;
+        const project = await projectOf($);
+        if (!project) return "Cost Guard cannot tell which project this session is in.";
+        const mine = { weekly: null, monthly: null, ...c.projects[project] };
+        if (sum === null && mine[name] === null)
+          return `No ${name} budget is set for ${projectName(project)}.`;
+        const next = { ...mine, [name]: sum };
+        const { [project]: _was, ...others } = c.projects;
+        // A project with no budget left is not kept in the settings, nor its folder's path.
+        c.projects =
+          next.weekly === null && next.monthly === null ? others : { ...others, [project]: next };
+        break;
+      }
       if (amount === undefined) return need;
       const other = name === "weekly" ? "monthly" : "weekly";
       // Nothing to turn off: say so, and say what the other one is, in case it was the one meant.
@@ -2384,7 +2436,7 @@ export const register: Register = (on, options) => {
   });
 
   on("session.end", async ($, e, next) => {
-    await flushSpend($, await loadConfig($)).catch(() => undefined);
+    await flushSpend($, await loadConfig($), await projectOf($)).catch(() => undefined);
     return next(e);
   });
 
@@ -2573,6 +2625,43 @@ export const register: Register = (on, options) => {
         isHalted = true;
       }
     }
+    // This request is about to go out. It is counted now, before it is answered, and in
+    // the same step it is seen that the task still has a request to give it: looked at
+    // and then counted in two steps, subagents asking together would each find room. An
+    // update is given the task as it stands at that moment, which a read is not.
+    const isMain = e.agentId === undefined;
+    for (let tries = 0; !isHalted; tries += 1) {
+      let full = null as null | { used: number; more: number };
+      let isOver = false;
+      await update($, active, (x) => {
+        full = null;
+        isOver = false;
+        if (!x) return x;
+        const isWrapping = x.wrapUp > 0 && isMain;
+        // Stopped while this request was being looked at, by an answer to another's question.
+        if (x.isStopped && !isWrapping) {
+          isOver = true;
+          return x;
+        }
+        if (!isWrapping && x.stepAllow !== null && x.sent >= x.stepAllow) {
+          full = { used: x.sent, more: c.stepLimit ?? x.stepAllow };
+          return x;
+        }
+        return { ...x, sent: x.sent + 1, wrapUp: isMain ? Math.max(0, x.wrapUp - 1) : x.wrapUp };
+      });
+      if (isOver) isHalted = true;
+      else if (full === null) break;
+      // Another request took the last one allowed. Asked as at any limit, and looked at again.
+      else if (tries >= 4) {
+        await update($, active, (x) =>
+          x ? { ...x, isStopped: true, stoppedBy: "steps" as const } : x,
+        );
+        isHalted = true;
+      } else {
+        const v = { kind: "steps" as const, ...(full as { used: number; more: number }) };
+        isHalted = (await askOnce(() => resolveGate($, c, v, e.model))) === "stop";
+      }
+    }
     if (isHalted) {
       const halted = await read($, active);
       // A question cannot be taken off the screen, so one may still be showing.
@@ -2596,11 +2685,6 @@ export const register: Register = (on, options) => {
       };
     }
 
-    // This request is going out: count it now, before it is answered.
-    const isMain = e.agentId === undefined;
-    await update($, active, (x) =>
-      x ? { ...x, sent: x.sent + 1, wrapUp: isMain ? Math.max(0, x.wrapUp - 1) : x.wrapUp } : x,
-    );
     let a = await read($, active);
     if (e.agentId === undefined) {
       // What the main chat runs on, for matching this task to past ones.

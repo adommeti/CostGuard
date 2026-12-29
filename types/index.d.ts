@@ -34,6 +34,12 @@ export type Config = {
   /** The weekly budget and the monthly one; either, both or neither. */
   weekly: number | null;
   monthly: number | null;
+  /**
+   * Budgets for one project alone, by the path of its folder: a repository's
+   * main folder for anything inside the repository. A project is here only
+   * while it has a budget.
+   */
+  projects: Record<string, { weekly: number | null; monthly: number | null }>;
   /** The shares of a daily or longer budget, in percent and rising, at which a notice is given. None for no notices. */
   warnAt: number[];
   /**
@@ -249,6 +255,8 @@ export type Spend = {
   days: Record<string, number>;
   sess: Record<string, number>;
   unit?: "list";
+  /** Spend by day for each project that has a budget, by its folder's path. None is kept for a project with no budget. */
+  projects?: Record<string, Record<string, number>>;
 };
 
 /** One of a subscription plan's rate-limit windows. */
@@ -257,6 +265,8 @@ export type PlanLimit = { kind: string; percent: number; resetsAt: string | null
 /** Where one longer budget stands. */
 export type PeriodTotal = {
   kind: "week" | "month";
+  /** The folder of the project the budget is for; null for the budget over everything. */
+  project: string | null;
   budget: number;
   /** Spend in the current week or month. */
   spent: number;
@@ -309,8 +319,8 @@ export type Gate = {
   day: string;
   dayExtra: number;
   isDayIgnored: boolean;
-  /** The longer budgets the person chose to carry on past today. */
-  carriedOn: ("week" | "month")[];
+  /** The longer budgets the person chose to carry on past today, each by its key: "week", or "week@<folder>" for a project's. */
+  carriedOn: string[];
   warned: string[];
 };
 

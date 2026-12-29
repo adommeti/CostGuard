@@ -17,7 +17,13 @@ its own.
 
 - Cost Guard reads only `~/.claude/projects` (with consent) and its own folder,
   `~/.claude/cost-guard`, which may hold a `prices.json` the person wrote.
-- It asks the engine for the session's project folder, to log it with each task.
+- It asks the engine for the session's project folder, and for the repository
+  that folder belongs to, to log the project with each task. It reads nothing in
+  the repository for this.
+- A project that is given a budget of its own has its folder's path kept in the
+  settings, and its spend by day in the plugin store, for as long as it has one.
+  `prompts off` does not change that: the path is what the budget is attached
+  to. A project with no budget has neither.
 - From 0.7.0 it reads one file in that folder, `.git/HEAD`, as each task starts,
   for the name of the branch checked out. In a worktree it first reads the
   `.git` file that says where the git folder is. It reads nothing else of the
