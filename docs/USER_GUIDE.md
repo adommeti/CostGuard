@@ -259,6 +259,10 @@ comes from Claude Code. The report names any model that was priced as a guess.
 | Tighter prompt         | A `/spend` request is vague                                                                               | Use, edit or keep yours                   |
 
 A kind of tip you decline three times and never accept stops appearing.
+`/spend tips` lists the kinds (`model`, `effort`, `rewrite`, and the two notes
+`compact` and `cache`) with how often you took or declined each.
+`/spend tips reset model` brings one back and clears its counts;
+`/spend tips off cache` stops one kind and leaves the rest.
 `/spend set tips off` turns all tips off.
 
 ## Reports
@@ -322,21 +326,22 @@ be shares of only part of the task.
 
 ## Commands
 
-| Command                      | What it does                                                   |
-| ---------------------------- | -------------------------------------------------------------- |
-| `/spend`                     | Open the pane                                                  |
-| `/spend <task>`              | Estimate the task, then choose how to start it                 |
-| `/spend $5 <task>`           | Same, with a $5 limit                                          |
-| `/spend limit <amount>`      | Change the limit of the task that is running; `off` removes it |
-| `/spend setup`               | How you pay, default task limit, daily and longer budgets      |
-| `/spend set <name> <value>`  | Change one setting                                             |
-| `/spend why`                 | Where the last finished task's money went                      |
-| `/spend report`              | The report in the pane; `/spend dashboard` does the same       |
-| `/spend export`              | The report as an HTML page                                     |
-| `/spend export json` / `csv` | Tasks and daily totals as files for other tools                |
-| `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates              |
-| `/spend stop`                | Stop watching the current task                                 |
-| `/spend help`                | List the commands, and say how old the prices and tips are     |
+| Command                      | What it does                                                            |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| `/spend`                     | Open the pane                                                           |
+| `/spend <task>`              | Estimate the task, then choose how to start it                          |
+| `/spend $5 <task>`           | Same, with a $5 limit                                                   |
+| `/spend limit <amount>`      | Change the limit of the task that is running; `off` removes it          |
+| `/spend setup`               | How you pay, default task limit, daily and longer budgets               |
+| `/spend set <name> <value>`  | Change one setting                                                      |
+| `/spend why`                 | Where the last finished task's money went                               |
+| `/spend tips`                | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back |
+| `/spend report`              | The report in the pane; `/spend dashboard` does the same                |
+| `/spend export`              | The report as an HTML page                                              |
+| `/spend export json` / `csv` | Tasks and daily totals as files for other tools                         |
+| `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates                       |
+| `/spend stop`                | Stop watching the current task                                          |
+| `/spend help`                | List the commands, and say how old the prices and tips are              |
 
 ## Settings
 

@@ -3300,3 +3300,130 @@ test("/spend help says how old the price table is", async ($, on) => {
   const out = (await $.command.run(spend("help"))).text;
   expect(out).toMatch(/Prices are from \d{4}-\d\d-\d\d\./);
 });
+
+// ---------------------------------------------------------------- 0.6.0: tip controls
+
+/** A chat on Opus, and a small model that calls every request a small, vague piece of writing. */
+async function routineOnOpus($: any, on: any): Promise<void> {
+  on("model.complete", (_: unknown, e: any) => ({
+    value: String(e.system ?? "").includes("tighten")
+      ? { isAnswered: true, text: "Write a half-page note in docs/notes.md.", usage: USAGE }
+      : { isAnswered: true, text: "docs small vague", usage: USAGE },
+  }));
+  const first = { turnId: "t0", index: 0, model: "opus", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+}
+
+/** What the offer for a routine, vague task holds: the Sonnet offer, and the rewrite. */
+async function offered($: any): Promise<{ sonnet: boolean; rewrite: boolean }> {
+  await $.command.run(spend("write something about the thing"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const sonnet = Boolean(await ui.find({ type: "Text", text: /Sonnet would cost about/ }));
+  const rewrite = Boolean(await ui.find({ type: "Button", key: "rw-use" }));
+  await ui.unmount();
+  return { sonnet, rewrite };
+}
+
+test("/spend tips lists each kind with what was done with it", async ($, on) => {
+  const w = world(on);
+  w.store.tips = { model: { yes: 2, no: 1 }, effort: { yes: 0, no: 3 } };
+  const out = (await $.command.run(spend("tips"))).text;
+  expect(out).toMatch(/model .*taken 2, declined 1 · shown/);
+  expect(out).toMatch(/effort .*taken 0, declined 3 · muted/);
+  expect(out).toMatch(/rewrite .*taken 0, declined 0 · shown/);
+  // The two notes are not offers: there is nothing to take or decline.
+  expect(out).toMatch(/compact .*· shown/);
+  expect(out).toMatch(/cache .*· shown/);
+});
+
+test("/spend tips reset brings back a tip that muted itself", async ($, on) => {
+  const w = world(on);
+  await routineOnOpus($, on);
+  w.store.tips = { model: { yes: 0, no: 3 } };
+  expect((await offered($)).sonnet).toBe(false);
+  const out = (await $.command.run(spend("tips reset model"))).text;
+  expect(out).toContain("model");
+  expect((await offered($)).sonnet).toBe(true);
+  expect((await $.command.run(spend("tips"))).text).toMatch(/model .*taken 0, declined 0 · shown/);
+});
+
+test("/spend tips off stops one kind of tip and leaves the others", async ($, on) => {
+  world(on);
+  await routineOnOpus($, on);
+  expect(await offered($)).toEqual({ sonnet: true, rewrite: true });
+  await $.command.run(spend("tips off model"));
+  expect(await offered($)).toEqual({ sonnet: false, rewrite: true });
+  expect((await $.command.run(spend("tips"))).text).toMatch(/model .*· off/);
+  // And on again.
+  await $.command.run(spend("tips on model"));
+  expect(await offered($)).toEqual({ sonnet: true, rewrite: true });
+});
+
+test("/spend tips off compact stops the note about a long chat", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { taskLimit: null, alertUsd: 0.05 };
+  w.stepUsd = 0.05;
+  // 200k tokens read from the cache at Opus 5.6's $0.20 a million: $0.04 of a $0.05 request.
+  w.usage = rereading(200_000);
+  await $.command.run(spend("tips off compact"));
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  await finish($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /re-reading/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test("/spend tips names the kinds when given one it does not know", async ($, on) => {
+  world(on);
+  const out = (await $.command.run(spend("tips reset sonnet"))).text;
+  expect(out).toContain("model, effort, rewrite, compact or cache");
+  expect((await $.command.run(spend("tips off"))).text).toContain("model, effort, rewrite");
+});
+
+test('a task that begins with the word "tips" is still a task', async ($, on) => {
+  world(on);
+  const out = (await $.command.run(spend("tips for speaking at a conference"))).text;
+  expect(out).toContain("Estimate for this");
+});
+
+/** A request deep in a chat that wrote the whole chat to the cache again: the cache had lapsed. */
+async function lapsedStep($: any): Promise<void> {
+  const e = { turnId: "t1", index: 0, model: "opus", messageCount: 8 };
+  for await (const c of $.turn.step(e as never)) void c;
+}
+// 100k tokens, all of them written to the cache afresh, on Opus 5.6.
+const LAPSED = {
+  input_tokens: 0,
+  output_tokens: 100,
+  cache_read_input_tokens: 0,
+  cache_creation_input_tokens: 100_000,
+  model: "claude-opus-5-6",
+};
+
+test("a lapsed prompt cache is noted, with what it cost", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.usage = LAPSED;
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await lapsedStep($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  // Written at $5.00 a million where reading would have been $0.20: 0.1 x 4.80 = $0.48 extra.
+  expect(
+    await band.find({ type: "Text", text: /cache had lapsed.*about \$0\.48 extra/ }),
+  ).toBeTruthy();
+  await band.unmount();
+});
+
+test("/spend tips off cache stops the note about a lapsed cache", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.usage = LAPSED;
+  await $.command.run(spend("tips off cache"));
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await lapsedStep($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /cache had lapsed/ })).toBeFalsy();
+  await band.unmount();
+});

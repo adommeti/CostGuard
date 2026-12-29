@@ -258,6 +258,9 @@ because the question it may raise is about the task's size (ADR-008).
   a chat of 60K tokens or more wrote at least 60% of its context to the cache.
 - **Muting:** three straight dismissals turn the feedback question off; a kind
   of tip declined three times and never accepted stops appearing (ADR-004).
+  `/spend tips` turns one kind off by name, notes included, or clears a kind's
+  counts so it is shown again. Both are kept with the counts, in the plugin
+  store's `tips`.
 
 ## 12. State and storage
 

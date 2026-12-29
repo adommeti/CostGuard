@@ -190,6 +190,12 @@ Added in 0.6.0, for what is shown: on a subscription, every dollar figure in the
 exported dashboard carries its mark, the week's habits included, and the page is
 named for Cost Guard; `/spend help` gives the price table's date.
 
+Added in 0.6.0, for tip controls: the list of kinds with their counts; a tip
+that muted itself brought back; one kind turned off and on again while another
+is still offered; the note about a long chat, and the note about a lapsed cache,
+each turned off; a kind that is not one; a task that begins with the word
+"tips". The lapsed-cache note itself is covered here for the first time.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -202,7 +208,6 @@ next change that touches its area.
 - The transcript scanner and `pricing.ts` cost formula.
 - The estimator's match levels beyond starter figures (no test seeds five or
   more matching samples).
-- The effort tip and the lapsed-cache note.
 - Muting: three dismissals of the feedback question; three declines of a tip.
 - Failure paths: a small-model timeout or error, a failed store or file write, a
   throwing `agent.spawn` hook.

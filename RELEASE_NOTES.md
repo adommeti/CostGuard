@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 166 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 174 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -282,6 +282,11 @@ Listed in `TEST_STRATEGY.md` section 4.
   pause question's header names the limit in the way, the pane's plain-text view
   is used by `/spend learn` alone, `/spend dashboard` is another name for
   `/spend report`, and one manual check has been recorded as passed.
+- `/spend tips` lists each kind of tip with how often it was taken and declined,
+  and whether it is shown. `/spend tips off <kind>` stops one kind, the two
+  notes included; `/spend tips reset <kind>` brings one back, which is the way
+  to get back a tip that muted itself after three declines. Before, the only
+  switch was all tips or none.
 
 ### 0.5.2
 

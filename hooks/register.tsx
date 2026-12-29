@@ -122,6 +122,7 @@ const HELP = [
   "                            emoji, sizing, feedback, tips, notify (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
   "  /spend why                where the last task's money went",
+  "  /spend tips               each kind of tip, and: off <kind>, reset <kind>",
   "  /spend report             14-day dashboard in the pane",
   "  /spend export             save the dashboard as an HTML page and open it",
   "  /spend export json | csv  save tasks and daily totals as files for other tools",
@@ -274,7 +275,17 @@ async function rewriteOf($: EngineInterface, text: string): Promise<string | nul
 // ---------------------------------------------------------------- tips
 
 type TipKind = "model" | "effort" | "compact" | "cache" | "rewrite";
-type TipTally = Record<string, { yes: number; no: number }>;
+/** `isOff`: the person turned this kind off by name. */
+type TipTally = Record<string, { yes: number; no: number; isOff?: boolean }>;
+
+/** Each kind of tip, as /spend tips lists and names them. The last two are notes: nothing is taken or declined. */
+const TIP_KINDS: { kind: TipKind; what: string; isNote: boolean }[] = [
+  { kind: "model", what: "Sonnet for a routine task", isNote: false },
+  { kind: "effort", what: "less effort where more buys little", isNote: false },
+  { kind: "rewrite", what: "a tighter wording of a vague request", isNote: false },
+  { kind: "compact", what: "a long chat is costing a lot to re-read", isNote: true },
+  { kind: "cache", what: "the prompt cache had lapsed", isNote: true },
+];
 
 async function tipTally($: EngineInterface, kind: TipKind, isAccepted: boolean): Promise<void> {
   const all = ((await $.store.get("tips").catch(() => undefined)) as TipTally | undefined) ?? {};
@@ -287,10 +298,53 @@ async function tipTally($: EngineInterface, kind: TipKind, isAccepted: boolean):
     .catch(() => undefined);
 }
 
-/** A kind of tip the person has turned down three times and never taken is no longer shown. */
+const isSelfMuted = (one: TipTally[string] | undefined): boolean =>
+  (one?.no ?? 0) >= 3 && (one?.yes ?? 0) === 0;
+
+/**
+ * A kind of tip the person has turned down three times and never taken is no
+ * longer shown. Nor is one they turned off by name.
+ */
 async function isMuted($: EngineInterface, kind: TipKind): Promise<boolean> {
   const all = ((await $.store.get("tips").catch(() => undefined)) as TipTally | undefined) ?? {};
-  return (all[kind]?.no ?? 0) >= 3 && (all[kind]?.yes ?? 0) === 0;
+  return all[kind]?.isOff === true || isSelfMuted(all[kind]);
+}
+
+/** /spend tips: what each kind of tip is and what has been done with it, or one kind turned off or brought back. */
+async function tipsCommand($: EngineInterface, verb?: string, name?: string): Promise<string> {
+  const all = ((await $.store.get("tips").catch(() => undefined)) as TipTally | undefined) ?? {};
+  const how =
+    "/spend tips off <kind> stops one kind. /spend tips reset <kind> shows it again and clears its counts.";
+  if (!verb) {
+    const lines = TIP_KINDS.map(({ kind, what, isNote }) => {
+      const one = all[kind];
+      const state = one?.isOff
+        ? "off: you turned it off"
+        : isSelfMuted(one)
+          ? "muted: declined three times and never taken"
+          : "shown";
+      const counts = isNote ? "" : `taken ${one?.yes ?? 0}, declined ${one?.no ?? 0} `;
+      return `  ${kind.padEnd(8)} ${what.padEnd(40)} ${counts}· ${state}`;
+    });
+    const isAllOff = !(await loadConfig($)).tips;
+    return [
+      "Tips, by kind:",
+      ...lines,
+      ...(isAllOff ? ["All tips are off at present: /spend set tips on."] : []),
+      how,
+    ].join("\n");
+  }
+  const found = TIP_KINDS.find((k) => k.kind === (name ?? "").toLowerCase());
+  if (!found) return `Name a kind of tip: model, effort, rewrite, compact or cache. ${how}`;
+  const isOff = verb === "off";
+  // Turning a kind off keeps its counts. Bringing it back starts them again, or it
+  // would mute itself at once.
+  const next = isOff ? { ...(all[found.kind] ?? { yes: 0, no: 0 }), isOff: true } : undefined;
+  const { [found.kind]: _gone, ...rest } = all;
+  if (!(await keep($, "tips", next ? { ...rest, [found.kind]: next } : rest))) return UNSAVED;
+  return isOff
+    ? `Tips of the kind "${found.kind}" (${found.what}) are off. /spend tips reset ${found.kind} brings them back.`
+    : `Tips of the kind "${found.kind}" (${found.what}) will be shown again, with their counts cleared.`;
 }
 
 /** Sonnet's likely cost for a routine task that would run on Opus or Fable; null when there is no case for it. */
@@ -691,6 +745,7 @@ async function compactNote(
 ): Promise<void> {
   if (!c.tips || ctx < COMPACT_CTX || spent < c.alertUsd / 2 || reread < spent * COMPACT_SHARE)
     return;
+  if (await isMuted($, "compact")) return;
   const m = fmt(c);
   const share = Math.round((reread / spent) * 100);
   const chat = `${Math.round(ctx / 1000)}k tokens of chat history`;
@@ -1753,6 +1808,9 @@ export const register: Register = (on, options) => {
     const lim = /^limit(?:\s+(\$?\d+(?:\.\d+)?\$?|off|none))?$/i.exec(args);
     if (lim) return say(await limitNow($, lim[1]));
     if (word === "why") return say(await whyLast($));
+    // "/spend tips", or one kind turned off or brought back. Other words after "tips" are a task.
+    const tips = /^tips(?:\s+(reset|on|off)(?:\s+(\S+))?)?$/i.exec(args);
+    if (tips) return say(await tipsCommand($, tips[1]?.toLowerCase(), tips[2]));
     if (word === "stop") {
       await update($, active, () => null);
       return say("Cost Guard stopped watching the current task.");
@@ -1995,7 +2053,7 @@ export const register: Register = (on, options) => {
         u.cache_creation_input_tokens >= ctx * 0.6
       ) {
         const g = await gateOf($);
-        if (!g.warned.includes("cache")) {
+        if (!g.warned.includes("cache") && !(await isMuted($, "cache"))) {
           const extra =
             (u.cache_creation_input_tokens * (rate.input * 1.25 - rate.cacheRead) * multOf(c)) /
             1_000_000;

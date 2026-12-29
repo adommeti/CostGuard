@@ -101,6 +101,8 @@ Team reporting is out of scope (section 8).
 - FR-21: A weekly digest shows spend by kind, the costliest tasks, and up to
   three habits with rough savings.
 - FR-22: A kind of tip declined three times and never accepted stops appearing.
+  `/spend tips` lists each kind with what was done with it, turns one kind off,
+  and brings one back.
 
 ### 4.7 Subagents
 
