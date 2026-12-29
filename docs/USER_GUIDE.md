@@ -454,6 +454,8 @@ be shares of only part of the task.
 | `steps`              | a whole number or `off`                  | off     | The most model requests one task may make before it pauses and asks                                                                                             |
 | `minutes`            | a whole number or `off`                  | off     | The most minutes one task may run before it pauses and asks                                                                                                     |
 | `unattended`         | a whole number or `off`                  | 60      | Minutes a pause question waits for an answer before the task is stopped; `off` waits without limit                                                              |
+| `agent <kind>`       | `haiku`, `sonnet` or `off`               | off     | A cheaper model for one kind of subagent, such as `Explore`. Never moves one to a dearer model                                                                  |
+| `agents`             | a whole number or `off`                  | off     | The most subagents that may run at once                                                                                                                         |
 | `daily`              | dollars or `off`                         | off     | Daily budget                                                                                                                                                    |
 | `weekly` / `monthly` | dollars or `off`                         | off     | Longer budgets; both can be set                                                                                                                                 |
 | `warn`               | whole percents such as `50,80`, or `off` | 80      | The shares of a daily or longer budget at which a notice is given                                                                                               |
@@ -470,6 +472,15 @@ be shares of only part of the task.
 
 "Keep subagents on Sonnet or Haiku" is a plugin setting, changed under
 `/plugin`.
+
+**Subagents.** Each subagent starts with nothing in the cache, so a task that
+fans out into many of them can cost more than the chat that started them. Two
+settings help. `/spend set agent Explore haiku` runs every subagent of that kind
+on Haiku; use the kind's name as Claude Code shows it. It only ever moves a
+subagent to a cheaper model than it would have run on, so it cannot undo a
+choice of Haiku. `/spend set agents 4` allows four subagents at once: a fifth is
+refused with a message saying so, and the model can start it when one has
+finished. `off` in place of the model or the number removes either.
 
 ## What changes what a task costs
 

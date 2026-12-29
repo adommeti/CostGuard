@@ -5091,3 +5091,117 @@ test('"/spend reconcile off" with more after it is a task, and removes nothing',
   );
   expect((w.store.config as any).correction).toBe(1.08);
 });
+
+// ---------------------------------------------------------------- 0.8.0: subagent controls
+
+/** Stands in for the engine starting a subagent: what it was started on, and how many were. */
+function spawns(on: any, running: object[] = []) {
+  const s = {
+    models: [] as (string | undefined)[],
+    running,
+    /** While set, a subagent does not finish starting until this settles. */
+    hold: null as null | Promise<void>,
+  };
+  on("agent.spawn", async (_: unknown, e: any) => {
+    s.models.push(e.model);
+    if (s.hold) await s.hold;
+    return { model: e.model ?? "x", agentId: `a${s.models.length}` };
+  });
+  on("agent.list", () => ({ value: s.running }));
+  return s;
+}
+const agent = (status: string, id = "r1") => ({
+  id,
+  description: "look",
+  type: "general-purpose",
+  status,
+  kind: "local_agent",
+});
+/** Starts a subagent of a kind, asking for a model or none, under a chat on Sonnet unless said. */
+const spawn = ($: any, subagentType: string, model?: string, parentModel = "claude-sonnet-5-6") =>
+  $.agent.spawn({
+    prompt: "look around",
+    description: "look",
+    subagentType,
+    model,
+    parentModel,
+  } as never);
+
+test("a kind of subagent can be given a cheaper model, and others are left alone", async ($, on) => {
+  const w = world(on);
+  const s = spawns(on);
+  const out = (await $.command.run(spend("set agent Explore haiku"))).text;
+  expect(out).toContain("Explore subagents on haiku");
+  expect((w.store.config as any).agentModels).toEqual({ Explore: "haiku" });
+  await spawn($, "Explore");
+  await spawn($, "general-purpose");
+  expect(s.models).toEqual(["haiku", undefined]);
+  // And taken away again.
+  await $.command.run(spend("set agent Explore off"));
+  await spawn($, "Explore");
+  expect(s.models.at(-1)).toBe(undefined);
+});
+
+test("a model set for a kind of subagent never raises one", async ($, on) => {
+  world(on);
+  const s = spawns(on);
+  await $.command.run(spend("set agent general-purpose sonnet"));
+  // It asked for Haiku, which is cheaper than what the setting names.
+  await spawn($, "general-purpose", "haiku");
+  // Under a chat on Haiku, asking for nothing is asking for Haiku.
+  await spawn($, "general-purpose", undefined, "claude-haiku-5-5");
+  // Under a chat on Opus it would have run on Opus: Sonnet by the cap, and by the setting.
+  await spawn($, "general-purpose", undefined, "claude-opus-5-6");
+  expect(s.models).toEqual(["haiku", undefined, "sonnet"]);
+});
+
+test("/spend set agent takes a kind and haiku, sonnet or off", async ($, on) => {
+  const w = world(on);
+  for (const typed of ["agent", "agent Explore", "agent Explore opus", "agent Explore haiku fast"])
+    expect((await $.command.run(spend(`set ${typed}`))).text).toContain("haiku or sonnet");
+  expect(w.store.config).toBe(undefined);
+});
+
+test("no more subagents are started at once than the number allowed", async ($, on) => {
+  const w = world(on);
+  const s = spawns(on, [agent("running", "r1"), agent("completed", "r2")]);
+  expect((await $.command.run(spend("set agents 2"))).text).toContain("2 subagents at once");
+  // One is running, and one that has finished does not count: a second may start.
+  const second = await spawn($, "general-purpose");
+  expect(second.deny).toBe(undefined);
+  // Two running: the third is refused, and told why.
+  s.running = [agent("running", "r1"), agent("running", "r3")];
+  const third = await spawn($, "general-purpose");
+  expect(third.deny).toContain("2 subagents are already running");
+  expect(s.models.length).toBe(1);
+  await $.command.run(spend("set agents off"));
+  expect((await spawn($, "general-purpose")).deny).toBe(undefined);
+  expect((w.store.config as any).agentsAtOnce).toBe(null);
+});
+
+test("subagents started in the same moment are counted against the number allowed together", async ($, on) => {
+  world(on);
+  const s = spawns(on, [agent("running")]);
+  await $.command.run(spend("set agents 2"));
+  let release = () => {};
+  s.hold = new Promise<void>((done) => (release = done));
+  // Two ask at once, with one running and room for one more.
+  const first = spawn($, "general-purpose");
+  await settle();
+  const second = spawn($, "general-purpose");
+  await settle();
+  release();
+  const got = await Promise.all([first, second]);
+  expect(got.filter((r: any) => r.deny !== undefined).length).toBe(1);
+  expect(s.models.length).toBe(1);
+});
+
+test("the number of subagents at once is a whole number, and a fork is never refused", async ($, on) => {
+  const w = world(on);
+  spawns(on, [agent("running"), agent("running", "r2")]);
+  expect((await $.command.run(spend("set agents 2.5"))).text).toContain("whole number");
+  expect(w.store.config).toBe(undefined);
+  await $.command.run(spend("set agents 1"));
+  // A fork carries on the chat's own work; it is not one more helper.
+  expect((await spawn($, "fork")).deny).toBe(undefined);
+});

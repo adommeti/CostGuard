@@ -128,6 +128,7 @@ const HELP = [
   "                            ask (dollars or off),",
   "                            steps, minutes (a count for one task, or off),",
   "                            unattended (minutes a question waits, or off),",
+  "                            agent <kind> (haiku, sonnet or off), agents (how many at once, or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify, prompts (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
@@ -2011,6 +2012,10 @@ function settingsLine(c: Config): string {
     (c.unattendedMin !== null
       ? ` · an unanswered question stops a task after ${c.unattendedMin} minutes`
       : "") +
+    Object.entries(c.agentModels)
+      .map(([kind, model]) => ` · ${kind} subagents on ${model}`)
+      .join("") +
+    (c.agentsAtOnce !== null ? ` · at most ${c.agentsAtOnce} subagents at once` : "") +
     (c.prompts ? "" : " · no prompt text is kept");
   return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget${longer}${shares} · band from ${m(c.alertUsd)}.`;
 }
@@ -2256,17 +2261,31 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
         return 'Give a percentage or "off", for example /spend set window 20.';
       c.windowShare = amount === null ? null : shareOf(amount);
       break;
+    case "agent": {
+      // "/spend set agent Explore haiku": a kind of subagent, and haiku, sonnet or off.
+      const [kind, to, more] = value.trim().split(/\s+/);
+      const model = (to ?? "").toLowerCase();
+      if (!kind || more !== undefined || !/^(haiku|sonnet|off)$/.test(model))
+        return 'Give a kind of subagent and haiku or sonnet, for example /spend set agent Explore haiku. "off" in place of the model takes the setting away. It only ever moves a subagent to a cheaper model.';
+      const others = Object.fromEntries(
+        Object.entries(c.agentModels).filter(([k]) => k.toLowerCase() !== kind.toLowerCase()),
+      );
+      c.agentModels = model === "off" ? others : { ...others, [kind]: model as "haiku" | "sonnet" };
+      break;
+    }
     case "steps":
     case "minutes":
+    case "agents":
     case "unattended": {
       // A count: the whole of what was typed is a whole number above zero, or it is "off".
       // "1,000" and "1e2" are not read for the 1 they begin with.
       const typed = value.trim();
       const count = /^\d+$/.test(typed) ? Number(typed) : /^(off|none)$/i.test(typed) ? null : 0;
       if (count === 0 || (count !== null && !Number.isSafeInteger(count)))
-        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "minutes" ? 30 : 60}.`;
+        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "minutes" ? 30 : name === "agents" ? 4 : 60}.`;
       if (name === "steps") c.stepLimit = count;
       else if (name === "minutes") c.minuteLimit = count;
+      else if (name === "agents") c.agentsAtOnce = count;
       else c.unattendedMin = count;
       break;
     }
@@ -2296,7 +2315,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, steps, minutes, unattended, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, unattended, agent, agents, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
@@ -2319,6 +2338,13 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       : "";
   return `Saved. ${settingsLine(c)}${idle}${kept}`;
 }
+
+/** Model families, cheapest first. A setting moves a subagent down this list and never up. */
+const FAMILIES = ["haiku", "sonnet", "opus", "fable"];
+/** A subagent in one of these states is still running, or about to. */
+const ALIVE = ["pending", "running", "waiting"];
+/** Subagents let through and not yet started. */
+let starting = 0;
 
 // ---------------------------------------------------------------- module
 
@@ -2749,13 +2775,43 @@ export const register: Register = (on, options) => {
     return r;
   });
 
-  // Keep subagents off Opus and Fable.
+  // Subagents: how many may run at once, and which model each kind runs on.
   on("agent.spawn", async ($, e, next) => {
-    if (!capSubagents || e.subagentType === "fork") return next(e);
+    // A fork carries on the chat's own work on the chat's own model.
+    if (e.subagentType === "fork") return next(e);
+    const c = await loadConfig($);
+    // The number at once is for helpers the model starts as it goes. A workflow's agents,
+    // a teammate and an agent being resumed are someone's deliberate arrangement.
+    const isCounted = !e.workflow && !e.resume && !e.isTeammate;
+    if (isCounted && c.agentsAtOnce !== null) {
+      const running = (await $.agent.list().catch(() => [])).filter(
+        (x) => x.kind === "local_agent" && ALIVE.includes(x.status),
+      ).length;
+      // Those this hook has let through and that have not finished starting are counted
+      // too, or several asking in the same moment would each see room.
+      if (running + starting >= c.agentsAtOnce)
+        return {
+          deny: `Cost Guard: ${c.agentsAtOnce} subagents are already running, the most allowed at once. Start this one when another has finished. The number is set with /spend set agents.`,
+        };
+    }
     const asked = (e.model ?? "").toLowerCase();
     // Asking for no model, or to inherit, is asking for the parent's.
     const runsOn = !asked || asked === "inherit" ? e.parentModel.toLowerCase() : asked;
-    return next(/opus|fable|mythos/.test(runsOn) ? { ...e, model: "sonnet" } : e);
+    // Keep subagents off Opus and Fable, where that is on.
+    const capped = capSubagents && /opus|fable|mythos/.test(runsOn) ? "sonnet" : null;
+    // Then the model set for this kind, where it is cheaper than what that leaves.
+    const kind = Object.keys(c.agentModels).find(
+      (k) => k.toLowerCase() === e.subagentType.toLowerCase(),
+    );
+    const set = kind ? c.agentModels[kind] : undefined;
+    const now = FAMILIES.indexOf(capped ?? tierOf(runsOn) ?? "");
+    const to = set && now > FAMILIES.indexOf(set) ? set : capped;
+    if (isCounted) starting += 1;
+    try {
+      return await next(to ? { ...e, model: to } : e);
+    } finally {
+      if (isCounted) starting -= 1;
+    }
   }).catch(($, e, next) => next(e));
 
   // ---------------------------------------------------------------- the band

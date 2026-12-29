@@ -309,6 +309,12 @@ twice; a later month on top of the correction it was counted under; a month
 counted partly before a change and partly after; a month partly dropped from the
 daily totals; `off` with more words after it.
 
+Added after 0.7.0, for subagent controls: a kind given Haiku and another kind
+left alone, and the setting taken away; a setting that would raise a model, not
+applied; the setting's wrong forms; a subagent refused with two running, one
+that has finished not counted, and the limit turned off; two asking in the same
+moment with room for one; a number that is not whole; a fork never refused.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

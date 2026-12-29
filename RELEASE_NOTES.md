@@ -184,6 +184,12 @@ Merged since 0.7.0 and not yet in a tagged version.
   correction it was counted under. `/spend reconcile off` removes it. This is a
   correction to estimates and not billing; `PRD.md` section 8 now says so. Not
   on a subscription.
+- `/spend set agent Explore haiku` runs one kind of subagent on a cheaper model.
+  It never moves a subagent to a dearer one. `/spend set agents 4` allows that
+  many subagents at once and refuses the next, with a message saying why. Both
+  are off until set, and the existing cap on Opus and Fable is unchanged.
+  Covered by hook tests; what the model does when a subagent is refused has not
+  been seen in a session.
 
 ### 0.7.0
 

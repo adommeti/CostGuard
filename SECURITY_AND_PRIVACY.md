@@ -127,12 +127,15 @@ request.
 
 ## 8. Changing the model or effort
 
-Cost Guard rewrites the model of a request in three cases only: the subagent
-cap, "Finish on Sonnet" at a pause, and an accepted Sonnet tip. It rewrites
-effort only on an accepted effort tip. Each is either a setting the person can
-turn off or a button the person pressed. A hand-off changes the main chat's
-requests only; a subagent keeps the model and effort it asked for. It never
-raises a model or an effort level.
+Cost Guard rewrites the model of a request in four cases only: the subagent cap,
+a model the person set for a kind of subagent, "Finish on Sonnet" at a pause,
+and an accepted Sonnet tip. A model set for a kind of subagent can be Haiku,
+below what the cap alone would give; it is applied only where it is cheaper than
+what the subagent would have run on. It rewrites effort only on an accepted
+effort tip. Each is either a setting the person can turn off or a button the
+person pressed. A hand-off changes the main chat's requests only; a subagent
+keeps the model and effort it asked for. It never raises a model or an effort
+level.
 
 ## 9. Fail open
 

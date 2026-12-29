@@ -144,6 +144,10 @@ Team reporting is out of scope (section 8).
 - FR-23: Subagents that would run on Opus, Fable or Mythos run on Sonnet,
   whether they ask for one by name, ask for none, or ask to inherit the chat's.
   A plugin setting turns this off.
+- FR-48: `/spend set agent <kind> haiku` gives one kind of subagent a cheaper
+  model. It only ever moves a subagent to a cheaper model than it would have run
+  on. `/spend set agents <number>` refuses a subagent while that many are
+  already running. Both are off until set.
 
 ### 4.8 Reporting
 

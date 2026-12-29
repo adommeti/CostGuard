@@ -18,6 +18,8 @@ export const DEFAULTS: Config = {
   monthly: null,
   warnAt: [80],
   windowShare: null,
+  agentModels: {},
+  agentsAtOnce: null,
   stepLimit: null,
   minuteLimit: null,
   unattendedMin: 60,
@@ -47,6 +49,7 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   if (!Array.isArray(c.warnAt)) c.warnAt = DEFAULTS.warnAt;
   if (typeof c.correction !== "number" || !(c.correction > 0)) c.correction = 1;
   if (!Array.isArray(c.correctionLog)) c.correctionLog = [];
+  if (!c.agentModels || typeof c.agentModels !== "object") c.agentModels = {};
   return c;
 }
 

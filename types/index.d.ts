@@ -42,6 +42,14 @@ export type Config = {
    * Enterprise use has no such limit, so it is ignored off a subscription.
    */
   windowShare: number | null;
+  /**
+   * A cheaper model for a kind of subagent, by the kind's name as it was typed:
+   * `{ Explore: "haiku" }`. It only ever moves a subagent to a cheaper model
+   * than it would have run on.
+   */
+  agentModels: Record<string, "haiku" | "sonnet">;
+  /** The most subagents that may run at once; null for no limit of Cost Guard's own. */
+  agentsAtOnce: number | null;
   /** The most model requests one task may make before it pauses and asks, subagents' included; null for no limit. */
   stepLimit: number | null;
   /** The most minutes one task may run before it pauses and asks; null for no limit. */
