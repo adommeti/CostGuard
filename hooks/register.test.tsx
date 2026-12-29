@@ -437,8 +437,10 @@ async function until(isDone: () => boolean): Promise<void> {
 /** A ledger kept in memory, and a home folder. */
 function disk(on: any) {
   const d = { ledger: "" };
-  on("fs.exists", () => ({ value: d.ledger !== "" }));
-  on("fs.read", () => ({ value: d.ledger }));
+  // The one file kept is the ledger. Nothing else is there to be read.
+  const isLedger = (e: any) => String(e.path).endsWith("/ledger.jsonl");
+  on("fs.exists", (_: unknown, e: any) => ({ value: isLedger(e) && d.ledger !== "" }));
+  on("fs.read", (_: unknown, e: any) => ({ value: isLedger(e) ? d.ledger : "" }));
   on("fs.stat", () => ({
     value: { kind: "file" as const, size: d.ledger.length, mtimeMs: 0, isLink: false },
   }));
@@ -3048,4 +3050,143 @@ test("what past chats taught is kept oldest first, so a cap drops the oldest", a
   await $.command.run(spend("learn"));
   await until(() => w.store.history !== undefined);
   expect((w.store.history as any).samples.map((s: any) => s.usd)).toEqual([0.4, 0.8]);
+});
+
+// ---------------------------------------------------------------- 0.6.0: the ledger kept whole
+
+/**
+ * Files that carry a version, as the engine's do, so a write can be made on the
+ * condition that nobody else has written meanwhile.
+ */
+function versioned(on: any, start: Record<string, string> = {}) {
+  let tick = 0;
+  const d = {
+    f: {} as Record<string, string>,
+    v: {} as Record<string, number>,
+    /** A path that cannot be read. */
+    failRead: null as null | string,
+    /** What another session does, once, just after this one has read a file. */
+    afterRead: null as null | (() => void),
+    put(path: string, text: string) {
+      d.f[path] = text;
+      d.v[path] = tick += 1;
+    },
+  };
+  for (const [path, text] of Object.entries(start)) d.put(path, text);
+  const entry = (path: string) => ({
+    kind: "file" as const,
+    name: path.slice(path.lastIndexOf("/") + 1),
+    size: d.f[path]!.length,
+    mtimeMs: 0,
+    isLink: false,
+  });
+  on("fs.exists", (_: unknown, e: any) => ({ value: d.f[e.path] !== undefined }));
+  on("fs.read", (_: unknown, e: any) => {
+    if (e.path === d.failRead) throw new Error("the file cannot be read");
+    const text = d.f[e.path] ?? "";
+    const then = d.afterRead;
+    d.afterRead = null;
+    then?.();
+    return { value: text };
+  });
+  on("fs.stat", (_: unknown, e: any) => ({ value: { ...entry(e.path), version: d.v[e.path] } }));
+  on("fs.write", (_: unknown, e: any) => {
+    const at = d.v[e.path] ?? 0;
+    if (e.ifVersion === undefined) {
+      d.put(e.path, String(e.text ?? ""));
+      return { value: undefined };
+    }
+    if (e.ifVersion !== at) return { value: { isSet: false, version: at } };
+    d.put(e.path, String(e.text ?? ""));
+    return { value: { isSet: true, version: d.v[e.path] } };
+  });
+  on("fs.rename", (_: unknown, e: any) => {
+    d.put(e.to, d.f[e.from]!);
+    delete d.f[e.from];
+    delete d.v[e.from];
+    return { value: undefined };
+  });
+  on("fs.list", (_: unknown, e: any) => ({
+    value: Object.keys(d.f)
+      .filter((p) => p.slice(0, p.lastIndexOf("/")) === e.path)
+      .map(entry),
+  }));
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("process.run", () => ({ value: { code: 0, stdout: "", stderr: "" } as never }));
+  return d;
+}
+const LEDGER = `${DATA}/ledger.jsonl`;
+
+/** One task from start to finish: a single request at $1.20. */
+async function oneTask($: any): Promise<void> {
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  await finish($);
+}
+
+test("a ledger that cannot be read is left as it is", async ($, on) => {
+  const w = world(on);
+  const before = `${logged({ actual: 2.4 })}\n`;
+  const d = versioned(on, { [LEDGER]: before });
+  w.store.config = { taskLimit: null };
+  d.failRead = LEDGER;
+  await oneTask($);
+  // The new task's line is lost. Every line before it is not.
+  expect(d.f[LEDGER]).toBe(before);
+});
+
+test("two sessions finishing tasks together both keep their lines", async ($, on) => {
+  const w = world(on);
+  const first = `${logged({ actual: 2.4 })}\n`;
+  const d = versioned(on, { [LEDGER]: first });
+  w.store.config = { taskLimit: null };
+  // Another session adds its line between this one's read and its write.
+  const theirs = `${logged({ actual: 7.7, text: "the other session's task" })}\n`;
+  d.afterRead = () => d.put(LEDGER, first + theirs);
+  await oneTask($);
+  const lines = d.f[LEDGER]!.trim().split("\n");
+  expect(lines.length).toBe(3);
+  expect(d.f[LEDGER]).toContain("the other session's task");
+  expect(lines[2]).toContain('"text":"fix the bug"');
+});
+
+test("a ledger past 3 MB is set aside under a name of its own, and an earlier one is kept", async ($, on) => {
+  const w = world(on);
+  const earliest = `${logged({ actual: 1, text: "from long ago" })}\n`;
+  const big = `${logged({ actual: 2, text: "x".repeat(3_000_001) })}\n`;
+  const d = versioned(on, { [`${LEDGER}.old`]: earliest, [LEDGER]: big });
+  w.store.config = { taskLimit: null };
+  await oneTask($);
+  expect(d.f[`${LEDGER}.old`]).toBe(earliest);
+  // Named for when it was set aside: 2025-11-24 at 16:00 UTC.
+  expect(d.f[`${DATA}/ledger-2025-11-24T16-00-00Z.jsonl`]).toBe(big);
+  expect(d.f[LEDGER]!.trim().split("\n").length).toBe(1);
+  expect(d.f[LEDGER]).toContain('"text":"fix the bug"');
+});
+
+test("the report and the export count tasks from ledgers that were set aside", async ($, on) => {
+  world(on);
+  const d = versioned(on, {
+    [`${LEDGER}.old`]: `${logged({ actual: 1, tier: "opus" })}\n`,
+    [`${DATA}/ledger-2025-11-20T10-00-00Z.jsonl`]: `${logged({ actual: 2, tier: "opus" })}\n`,
+    [LEDGER]: `${logged({ actual: 2.4, tier: "opus" })}\n`,
+  });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // $1.00 + $2.00 + $2.40.
+  expect(await ui.find({ type: "Text", text: /\$5\.40 over 3 tasks/ })).toBeTruthy();
+  await ui.unmount();
+  await $.command.run(spend("export json"));
+  const tasks = JSON.parse(d.f[`${DATA}/export.json`]!).tasks;
+  // Oldest first: the earliest file, then the one set aside, then the ledger.
+  expect(tasks.map((t: any) => t.actual)).toEqual([1, 2, 2.4]);
+});
+
+test("/spend why finds the last task when the ledger has just been set aside", async ($, on) => {
+  world(on);
+  versioned(on, {
+    [`${DATA}/ledger-2025-11-20T10-00-00Z.jsonl`]: `${logged({ actual: 2, text: "the task before the move" })}\n`,
+  });
+  const out = (await $.command.run(spend("why"))).text;
+  expect(out).toContain("the task before the move");
 });

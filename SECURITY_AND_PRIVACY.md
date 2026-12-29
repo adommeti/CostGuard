@@ -50,11 +50,12 @@ Guard adds a second, smaller request; it adds no new recipient.
 
 ## 5. Data stored locally
 
-| Data                                | Location                              | Contains prompt text                         |
-| ----------------------------------- | ------------------------------------- | -------------------------------------------- |
-| Settings, totals, history, counters | Claude Code's plugin store            | No                                           |
-| Ledger                              | `~/.claude/cost-guard/ledger.jsonl`   | Yes: the first 160 characters of each prompt |
-| Dashboard                           | `~/.claude/cost-guard/dashboard.html` | Yes: the same openings, for recent tasks     |
+| Data                                | Location                                                      | Contains prompt text                         |
+| ----------------------------------- | ------------------------------------------------------------- | -------------------------------------------- |
+| Settings, totals, history, counters | Claude Code's plugin store                                    | No                                           |
+| Ledger                              | `~/.claude/cost-guard/ledger.jsonl`                           | Yes: the first 160 characters of each prompt |
+| Earlier parts of the ledger         | `ledger-<time>.jsonl`, `ledger.jsonl.old`, in the same folder | Yes: the same                                |
+| Dashboard                           | `~/.claude/cost-guard/dashboard.html`                         | Yes: the same openings, for recent tasks     |
 
 The exports (`export.json`, `tasks.csv`) hold the same rows as the ledger. From
 0.5.0 each row also holds the full path of the project folder, which can name a
@@ -64,9 +65,10 @@ session the task ran in, for other tools to group tasks by. It is shown nowhere,
 and `tasks.csv` does not carry it.
 
 The ledger, the dashboard and the exports are the only places prompt text is
-kept. Treat them like the transcripts they summarise. Deleting the files clears
-them. Do not attach the dashboard to a ticket or message without reading it
-first.
+kept. Past 3 MB the ledger is set aside under a name that says when, and a fresh
+one started; nothing removes the files set aside. Treat them all like the
+transcripts they summarise. Deleting the files clears them. Do not attach the
+dashboard to a ticket or message without reading it first.
 
 ## 6. The exported dashboard
 

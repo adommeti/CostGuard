@@ -28,24 +28,61 @@ export async function dataDir($: EngineInterface): Promise<string> {
   return `${await homeOf($)}/.claude/cost-guard`;
 }
 
-/** Appends one line to a text file, starting a fresh file past 3 MB. */
+/** Past this size a file that is added to is set aside and a fresh one started. */
+const ROTATE_BYTES = 3_000_000;
+
+/**
+ * Adds one line to a text file. The engine has no write that appends, so the
+ * file is read and written back whole, on the condition that nobody has written
+ * it meanwhile: two sessions finishing tasks together both keep their lines.
+ * Past 3 MB the file is set aside under a name of its own, which says when, and
+ * a fresh one is started. A file that cannot be read is left as it is, and the
+ * line is lost: this rejects.
+ */
 export async function appendLine($: EngineInterface, path: string, line: string): Promise<void> {
-  let old = "";
-  if (await $.fs.exists(path).catch(() => false)) {
-    const st = await $.fs.stat(path).catch(() => undefined);
-    if (st && st.size > 3_000_000) {
-      old = String(await $.fs.read(path).catch(() => ""));
-      await $.fs.write(`${path}.old`, old);
-      old = "";
-    } else {
-      old = String(await $.fs.read(path).catch(() => ""));
+  let canSetAside = true;
+  for (let tries = 0; ; tries += 1) {
+    const has = await $.fs.exists(path).catch(() => false);
+    const st = has ? await $.fs.stat(path).catch(() => undefined) : undefined;
+    if (st && st.size > ROTATE_BYTES && canSetAside) {
+      // Tried once. If the file cannot be moved, it is added to where it is.
+      canSetAside = false;
+      const at = new Date(await $.clock.now()).toISOString().slice(0, 19).replace(/:/g, "-");
+      await $.fs.rename(path, path.replace(/(\.[a-z]+)?$/, `-${at}Z$1`)).catch(() => undefined);
+      continue;
     }
+    const old = has ? String(await $.fs.read(path)) : "";
+    const sep = old && !old.endsWith("\n") ? "\n" : "";
+    const text = `${old}${sep}${line}\n`;
+    const version = has ? st?.version : 0;
+    // With nothing to make the write conditional on, or after losing to other writers
+    // five times running, it is written plainly.
+    if (version === undefined || tries >= 5) {
+      await $.fs.write(path, text);
+      return;
+    }
+    if ((await $.fs.write(path, text, { ifVersion: version })).isSet) return;
   }
-  const sep = old && !old.endsWith("\n") ? "\n" : "";
-  await $.fs.write(path, `${old}${sep}${line}\n`);
 }
 
-export async function readJsonLines<T>($: EngineInterface, path: string): Promise<T[]> {
+/**
+ * Every task on record, oldest first: the ledger, and before it the files it
+ * was set aside as when it grew large. `ledger.jsonl.old` is where releases
+ * before 0.6.0 put the one earlier file they kept.
+ */
+export async function readLedger<T>($: EngineInterface): Promise<T[]> {
+  const dir = await dataDir($);
+  const aside = (await $.fs.list(dir).catch(() => []))
+    .filter((f) => f.kind === "file" && /^ledger-.+\.jsonl$/.test(f.name))
+    .map((f) => f.name)
+    .sort();
+  const rows: T[] = [];
+  for (const name of ["ledger.jsonl.old", ...aside, "ledger.jsonl"])
+    rows.push(...(await readJsonLines<T>($, `${dir}/${name}`)));
+  return rows;
+}
+
+async function readJsonLines<T>($: EngineInterface, path: string): Promise<T[]> {
   if (!(await $.fs.exists(path).catch(() => false))) return [];
   const text = String(await $.fs.read(path).catch(() => ""));
   const rows: T[] = [];

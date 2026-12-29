@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 154 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 159 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -252,6 +252,23 @@ Listed in `TEST_STRATEGY.md` section 4.
     whichever 600 the folder listed first. It now reads the chats used most
     recently, each with its subagents' files, and keeps what it finds oldest
     first.
+- Fixed: the ledger could lose tasks in three ways.
+  - Two sessions finishing tasks at the same moment could each write the ledger
+    back without the other's line. A line is now written only if nobody else has
+    written the file meanwhile, and tried again if somebody has.
+  - A ledger that could not be read at the moment a task finished was written
+    back holding only that task. It is now left as it is, and that one task is
+    not logged.
+  - Past 3 MB the ledger was copied over `ledger.jsonl.old`, replacing what was
+    there, so the oldest tasks were lost for good. It is now set aside as
+    `ledger-<date and time>.jsonl` and nothing is replaced. The report, the
+    exports, the weekly notice and `/spend why` read the ledger and every file
+    set aside, where before they read the ledger alone and said too little just
+    after it had been set aside.
+
+  The ledger is still read and written whole for each finished task: Claude Code
+  offers a mod no way to add to the end of a file. Covered by hook tests; two
+  live sessions writing together has not been tried.
 
 ### 0.5.2
 

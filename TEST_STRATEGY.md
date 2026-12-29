@@ -178,6 +178,12 @@ prompt that only contains a waiting task's words; two tasks waiting at once;
 `/spend stop` while a task waits; the order in which what past chats taught is
 kept.
 
+Added in 0.6.0, for the ledger: a ledger that cannot be read; another session
+writing between this one's read and its write; a ledger past 3 MB with an
+earlier `.old` beside it; the report, the JSON export and `/spend why` reading
+files that were set aside. These use files that carry a version, as the engine's
+do.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

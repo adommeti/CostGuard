@@ -70,7 +70,7 @@ import {
   lastDays,
   loadHistory,
   loadTracked,
-  readJsonLines,
+  readLedger,
   recentSince,
   saveHistory,
   scanTranscripts,
@@ -1269,7 +1269,7 @@ async function buildReport($: EngineInterface): Promise<Report> {
   const c = await loadConfig($);
   await refreshTotals($, c).catch(() => undefined);
   const days = await mergedDays($);
-  const rows = await readJsonLines<LedgerRow>($, `${await dataDir($)}/ledger.jsonl`);
+  const rows = await readLedger<LedgerRow>($);
   const tasks = rows.slice(-50);
   const judged = tasks.filter((t) => !t.isStopped);
   const within = judged.filter((t) => t.actual <= t.p80).length;
@@ -1297,7 +1297,7 @@ async function buildReport($: EngineInterface): Promise<Report> {
 /** Saves tasks and daily totals as JSON or CSV, and says where. */
 async function exportData($: EngineInterface, kind: "json" | "csv"): Promise<string> {
   const dir = await dataDir($);
-  const rows = await readJsonLines<LedgerRow>($, `${dir}/ledger.jsonl`);
+  const rows = await readLedger<LedgerRow>($);
   const days = Object.entries(await mergedDays($))
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([day, usd]) => ({ day, usd: round2(usd) }));
@@ -1345,7 +1345,7 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
     () => false,
   );
   if (!isMarked) return;
-  const rows = await readJsonLines<LedgerRow>($, `${await dataDir($)}/ledger.jsonl`);
+  const rows = await readLedger<LedgerRow>($);
   // The seven days that ended on Sunday.
   const d = digestOf(rows, week.startMs - 86_400_000);
   if (d.tasks === 0) return;
@@ -1363,7 +1363,7 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
 /** Where the last finished task's money went, in a few lines. */
 async function whyLast($: EngineInterface): Promise<string> {
   const m = fmt(await loadConfig($));
-  const r = (await readJsonLines<LedgerRow>($, `${await dataDir($)}/ledger.jsonl`)).at(-1);
+  const r = (await readLedger<LedgerRow>($)).at(-1);
   if (!r) return "No finished task to explain yet.";
   const lines = [`Last task: ${short(r.text, 80)}`];
   if (!r.steps) {
