@@ -70,6 +70,7 @@ import {
   loadHistory,
   loadTracked,
   readJsonLines,
+  recentSince,
   saveHistory,
   scanTranscripts,
   scoreOf,
@@ -87,7 +88,7 @@ const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shap
 const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-13" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-2" });
-const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
+const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
 const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-2" });
 const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-1" });
 
@@ -347,14 +348,21 @@ async function biasOf($: EngineInterface): Promise<number> {
   return r.length >= 5 ? r[Math.floor(r.length / 2)]! : 1;
 }
 
+/** What one request on this model pays to read a chat of this many tokens from the cache, in the person's dollars. */
+const rereadOf = (model: string, tokens: number, c: Config): number =>
+  (Math.max(0, tokens) * priceOf(model, tokens).cacheRead * multOf(c)) / 1_000_000;
+
 async function hintOf($: EngineInterface): Promise<Hint> {
   const l = await read($, last);
+  const c = await loadConfig($);
   return {
     tier: tierOf(l?.model) ?? null,
     effort: l?.effort ?? null,
     bias: await biasOf($),
     ctx: l?.ctx ?? 0,
-    mult: multOf(await loadConfig($)),
+    mult: multOf(c),
+    reread: l ? rereadOf(l.model, l.ctx, c) : 0,
+    since: recentSince(await $.clock.now()),
   };
 }
 
@@ -671,10 +679,15 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   // part-way cost what neither would have, so it is learned under neither.
   const isOneModel = a.model === null || tierOf(a.model) === a.tier;
   const isOneEffort = a.effortTo === null || a.effortTo === a.effort;
+  const mainSteps = a.steps - a.subSteps;
   const learned = {
     ...(a.size ? { size: a.size } : {}),
     ...(a.tier && isOneModel ? { tier: a.tier } : {}),
     ...(a.effort && isOneEffort ? { effort: a.effort } : {}),
+    // What it spent reading its own chat again, so that it can be set aside when
+    // this task is used to estimate one in another chat.
+    ...(a.reread > 0 ? { reread: Math.round(a.reread * 10_000) / 10_000 } : {}),
+    ...(mainSteps > 0 ? { steps: mainSteps } : {}),
   };
   // A task that was stopped or cut short did not cost what it would have: it teaches nothing.
   if (!a.isStopped && !isAborted) {
@@ -963,6 +976,7 @@ async function askFirst(
   const reading = (await sizing.get(turnId)) ?? null;
   const task = await read($, active);
   if (!task || task.turnId !== turnId) return "go";
+  const chat = (await read($, last))?.ctx ?? 0;
   // The estimate so far took the model of the chat's last request. This request says which
   // model the task is really on, so the figure asked about is for that one.
   const o = estimate(task.text, await loadHistory($), null, {
@@ -972,6 +986,8 @@ async function askFirst(
     effort,
     bias: await biasOf($),
     mult: multOf(c),
+    reread: rereadOf(model, chat, c),
+    since: recentSince(await $.clock.now()),
   });
   const sized = {
     kind: o.kind,
@@ -995,7 +1011,6 @@ async function askFirst(
 
   const m = fmt(c);
   const limit = suggestLimit(a.p80);
-  const chat = (await read($, last))?.ctx ?? 0;
   const alt =
     c.tips && !(await isMuted($, "model")) ? cheaperFor(a, tierOf(model), chat, multOf(c)) : null;
   // The question makes the Sonnet offer itself: the band must not make it a second time.

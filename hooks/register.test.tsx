@@ -954,6 +954,7 @@ test('"Estimate was off" repeats the task as it was learned: size, model and eff
     size: "small",
     tier: "opus",
     effort: "high",
+    steps: 5, // the main chat's five requests, kept from 0.6.0
   };
   expect(w.store.samples).toEqual([one, one, one]);
 });
@@ -2125,8 +2126,9 @@ test("the Sonnet tip counts what re-reading the chat on Sonnet would cost", asyn
   await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
   await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
   const tip = await tipSoon($);
-  // A medium docs task is likely $0.40 on Opus and half that on Sonnet: $0.20 + $0.05.
-  expect(tip?.text).toContain("Sonnet would cost about $0.25 instead of $0.40");
+  // A medium docs task is likely $0.40 on Opus, and twelve requests reading 20k tokens at
+  // $0.20 a million add $0.05: $0.45. Sonnet is half that, $0.23, and the $0.05 to switch.
+  expect(tip?.text).toContain("Sonnet would cost about $0.28 instead of $0.45");
   expect(tip?.text).toContain("$0.05 to re-read this chat");
 });
 
@@ -2248,9 +2250,10 @@ test("with a discount, the Sonnet tip is still judged in what the person pays", 
   const w = world(on);
   sizedAs(on, "docs medium clear");
   w.store.config = { alertUsd: 0.1, basis: "discount", discountPct: 50 };
-  // 100k tokens of chat on Opus 5.6. At half price the task is likely $0.20 on Opus. On Sonnet
-  // it is $0.10, and reading the chat again is 100k x $2.30 a million x 0.5 = $0.12: no saving.
-  await chatSoFar($, w, "claude-opus-5-6", undefined, 100_000);
+  // 400k tokens of chat on Opus 5.6, at half price. The task is likely $0.20 and twelve
+  // requests re-reading the chat at $0.04 each: $0.68. On Sonnet that halves to $0.34, and
+  // reading the chat again once is 400k x $2.30 a million x 0.5 = $0.46: $0.80, no saving.
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
   await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
   await settle();
   expect(await tipSoon($)).toBe(null);
@@ -2411,4 +2414,74 @@ test("a /compact note left unanswered is reworded when its task ends", async ($,
   expect(await band.find({ type: "Text", text: /\$0\.16 of that task \(80%\)/ })).toBeTruthy();
   expect(await band.find({ type: "Text", text: /so far/ })).toBeFalsy();
   await band.unmount();
+});
+
+// ---------------------------------------------------------------- 0.6.0: estimates that know the chat's length
+
+test("an estimate in a long chat counts what reading the chat again will cost", async ($, on) => {
+  const w = world(on);
+  // The same task, priced in a fresh chat: the debug starter figure.
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $0.90");
+  // Then in a chat of 400k tokens on Opus 5.6. Each request reads it from the cache at $0.20 a
+  // million: $0.08. With no size to go on, a task is taken to make twelve requests: $0.96 more.
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
+  const out = (await $.command.run(spend("fix the failing login test"))).text;
+  expect(out).toContain("about $1.86");
+  expect(out).toContain("this chat's length counted");
+});
+
+test("past tasks are learned net of re-reading, so a long chat then does not inflate a short one now", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "debug small clear");
+  // Five small debug tasks on Opus that cost $2.00 each in a long chat: $1.20 of each was
+  // re-reading, over ten requests. The work itself was $0.80.
+  w.store.samples = Array.from({ length: 5 }, () => ({
+    kind: "debug",
+    usd: 2,
+    day: "2025-11-20",
+    size: "small",
+    tier: "opus",
+    reread: 1.2,
+    steps: 10,
+  }));
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 0);
+  // In a fresh chat there is nothing to read again.
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $0.80");
+  // In a chat of 400k tokens, ten requests at $0.08 each: $0.80 more.
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $1.60");
+});
+
+test("a finished task is learned with what it spent re-reading and how many requests it made", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { taskLimit: null };
+  w.stepUsd = 0.1;
+  w.usage = rereading(400_000); // $0.08 of re-reading a request
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  await step($, 1);
+  await subStep($, "sonnet"); // a subagent's request reads nothing of the main chat
+  await finish($);
+  const learned = (w.store.samples as any).at(-1);
+  expect(learned.steps).toBe(2);
+  expect(learned.reread).toBe(0.16);
+});
+
+test("estimates go by the last ninety days when those hold enough tasks", async ($, on) => {
+  const w = world(on);
+  const task = (usd: number, day: string) => ({ kind: "debug", usd, day });
+  // Ten debug tasks this month at $1.00, and fifteen from the spring at $10.00. Taken
+  // together their median would be $10.00.
+  w.store.samples = [
+    ...Array.from({ length: 15 }, () => task(10, "2025-05-01")),
+    ...Array.from({ length: 10 }, () => task(1, "2025-11-10")),
+  ];
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $1.00");
+  // With only four recent tasks there is too little to go on, and every task counts.
+  w.store.samples = [
+    ...Array.from({ length: 15 }, () => task(10, "2025-05-01")),
+    ...Array.from({ length: 4 }, () => task(1, "2025-11-10")),
+  ];
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $10.00");
 });

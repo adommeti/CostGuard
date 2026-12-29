@@ -110,6 +110,9 @@ export type Sample = {
   size?: Size;
   tier?: string;
   effort?: string;
+  /** What the task spent reading the chat again, in dollars, and how many requests the main chat made. */
+  reread?: number;
+  steps?: number;
 };
 
 /** The model family of a model id: haiku, sonnet, opus or fable. */
@@ -393,7 +396,23 @@ export type Hint = {
   ctx?: number;
   /** What a list-price dollar is worth to this person. Starter figures are at list prices. */
   mult?: number;
+  /** What one request pays to read the chat again as it now stands, in dollars. */
+  reread?: number;
+  /** The first day of the stretch estimates prefer to draw on. */
+  since?: string;
 };
+
+// A person's work and prices change. Estimates draw on this many days of tasks
+// when those days hold enough tasks to go on, and on every task otherwise.
+const RECENT_DAYS = 90;
+const RECENT_ENOUGH = 10;
+
+/** The day estimates prefer to draw from, as things stand at `nowMs`. */
+export const recentSince = (nowMs: number): string => dayOf(nowMs - RECENT_DAYS * 86_400_000);
+
+// How many requests the main chat makes for a task of each size, until this
+// person's own tasks say. Judgement, as the starter figures are.
+const STARTER_STEPS: Record<Size, number> = { small: 4, medium: 12, large: 30 };
 
 const SIZE_FACTOR: Record<Size, number> = { small: 0.45, medium: 1, large: 2.4 };
 // Starter figures assume an Opus-class model.
@@ -409,38 +428,38 @@ export function estimate(
   const size = hint.size ?? null;
   const tier = hint.tier ?? null;
   const effort = hint.effort ?? null;
-  const samples = h?.samples ?? [];
+  const every = h?.samples ?? [];
+  const since = hint.since;
+  const recent = since ? every.filter((s) => s.day >= since) : every;
+  const samples = recent.length >= RECENT_ENOUGH ? recent : every;
+  // A past task's cost is taken without what it spent reading its own chat again:
+  // that belonged to the chat it ran in, and this chat's is added below.
   const costs = (keep: (s: Sample) => boolean) =>
     samples
       .filter(keep)
-      .map((s) => s.usd)
+      .map((s) => Math.max(0, s.usd - (s.reread ?? 0)))
       .sort((a, b) => a - b);
   const all = costs(() => true);
 
   // The closest match with at least five past tasks wins.
-  const levels: { costs: number[]; label: string; hasSize: boolean }[] = [];
-  if (size && tier && effort) {
-    levels.push({
-      costs: costs(
-        (s) => s.kind === kind && s.size === size && s.tier === tier && s.effort === effort,
-      ),
-      label: `${size} ${kind} tasks on ${tier} at ${effort} effort`,
-      hasSize: true,
-    });
-  }
+  type Match = (s: Sample) => boolean;
+  const levels: { keep: Match; costs: number[]; label: string; hasSize: boolean }[] = [];
+  const level = (keep: Match, label: string, hasSize: boolean) =>
+    levels.push({ keep, costs: costs(keep), label, hasSize });
+  if (size && tier && effort)
+    level(
+      (s) => s.kind === kind && s.size === size && s.tier === tier && s.effort === effort,
+      `${size} ${kind} tasks on ${tier} at ${effort} effort`,
+      true,
+    );
   if (size && tier)
-    levels.push({
-      costs: costs((s) => s.kind === kind && s.size === size && s.tier === tier),
-      label: `${size} ${kind} tasks on ${tier}`,
-      hasSize: true,
-    });
-  if (size)
-    levels.push({
-      costs: costs((s) => s.kind === kind && s.size === size),
-      label: `${size} ${kind} tasks`,
-      hasSize: true,
-    });
-  levels.push({ costs: costs((s) => s.kind === kind), label: `${kind} tasks`, hasSize: false });
+    level(
+      (s) => s.kind === kind && s.size === size && s.tier === tier,
+      `${size} ${kind} tasks on ${tier}`,
+      true,
+    );
+  if (size) level((s) => s.kind === kind && s.size === size, `${size} ${kind} tasks`, true);
+  level((s) => s.kind === kind, `${kind} tasks`, false);
   const hit = levels.find((l) => l.costs.length >= 5);
 
   // Without a size, a longer request usually means a bigger task.
@@ -471,6 +490,22 @@ export function estimate(
     p50 = STARTER[kind].p50 * sizeFactor * t * bias;
     p80 = STARTER[kind].p80 * sizeFactor * t * bias;
     basis = "starter figures (little local history yet)";
+  }
+  // Every request the main chat makes reads the whole chat again. Add that for the
+  // chat as it now stands: once for each request this task is likely to make.
+  const perStep = Math.max(0, hint.reread ?? 0);
+  if (perStep > 0) {
+    const known = hit
+      ? samples
+          .filter(hit.keep)
+          .map((s) => s.steps ?? 0)
+          .filter((n) => n > 0)
+          .sort((a, b) => a - b)
+      : [];
+    const guess = STARTER_STEPS[size ?? "medium"];
+    p50 += (known.length >= 5 ? quantile(known, 0.5) : guess) * perStep;
+    p80 += (known.length >= 5 ? quantile(known, 0.8) : guess * 1.5) * perStep;
+    basis += ", with this chat's length counted";
   }
   p50 = round2(Math.max(0.01, p50));
   p80 = round2(Math.max(p50, p80));
