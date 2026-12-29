@@ -298,6 +298,13 @@ too small to cost a dollar; the kind turned off; a lifetime never reported; a
 chat cached half for five minutes and half for an hour; input that was never
 cached.
 
+Added after 0.7.0, for a correction from an invoice: a month counted at $100
+beside an invoice of $108, the question and its warning, and a task counted 8%
+higher after it; declining, no answer, and `off`; an invoice three times what
+was counted; no arguments, a month with nothing counted, a month not over, an
+amount with a comma, an invoice that already matches, and a subscription; a
+correction on top of a discount; a task that begins with the word.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

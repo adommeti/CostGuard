@@ -89,6 +89,12 @@ Team reporting is out of scope (section 8).
 - FR-10: Default basis is API list prices.
 - FR-11: `/spend setup` switches to a percentage discount or a subscription
   plan. On a plan, plan-limit use is shown and dollars are marked ≈.
+- FR-47: `/spend reconcile <month> <amount>` sets what was counted for a month
+  that is over beside what its invoice came to, and offers to count every cost
+  higher or lower by the difference from then on. It asks first, warns that
+  spend on another computer makes it wrong, refuses a difference of more than
+  double or less than half, and is removed with `/spend reconcile off`. Not on a
+  subscription.
 
 ### 4.5 Learning
 
@@ -254,6 +260,9 @@ These are aims. None has been measured yet.
 ## 8. Out of scope
 
 - Team or organization roll-ups, shared budgets, and central reporting.
-- Billing, chargeback, or invoice reconciliation.
+- Billing or chargeback. The correction of FR-47 is the one thing Cost Guard
+  does with an invoice: a factor the person sets from a figure they give, to
+  bring estimates closer to what they pay. It keeps no invoices and bills
+  nobody.
 - Support for tools other than Claude Code.
 - Enforcing a cap that cannot be overshot (see `ARCHITECTURE.md`, section 7).

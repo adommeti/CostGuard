@@ -19,6 +19,12 @@ export type Config = {
   /** A prompt estimated at or above this is asked about before its first request; null for never. */
   askAbove: number | null;
   dailyBudget: number | null;
+  /**
+   * What every cost is multiplied by to bring it closer to an invoice, after
+   * any discount: 1.08 counts everything 8% higher. 1 for no correction. Set by
+   * /spend reconcile. It is the person's own adjustment, not a bill.
+   */
+  correction: number;
   /** The weekly budget and the monthly one; either, both or neither. */
   weekly: number | null;
   monthly: number | null;

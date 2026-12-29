@@ -157,13 +157,13 @@ are accepted (ADR-001):
 
 ## 8. Cost sources
 
-| Figure                    | Source                                                                                                                                                                                                                  |
-| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Live and actual task cost | Claude Code's session cost (`$.session.usage().cost.usd`), the figure `/cost` shows. It already prices uncached input, output, cache reads and cache writes, including subagents and Cost Guard's own small-model calls |
-| Cost basis                | The session figure multiplied by one minus the discount, if set. On a subscription basis the same figure is shown, marked ≈                                                                                             |
-| Daily and period totals   | After every request, each session's new spend is added to today, so several sessions on one machine add up                                                                                                              |
-| Cache re-read cost        | Per main-chat request: cache-read tokens times the model's cache-read rate from `pricing.ts`                                                                                                                            |
-| Past transcripts          | Priced by `pricing.ts`: input and output at each model's rate, cache reads at its cache-read rate, 5-minute cache writes at 1.25 times input, 1-hour writes at 2 times input                                            |
+| Figure                    | Source                                                                                                                                                                                                                                            |
+| ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Live and actual task cost | Claude Code's session cost (`$.session.usage().cost.usd`), the figure `/cost` shows. It already prices uncached input, output, cache reads and cache writes, including subagents and Cost Guard's own small-model calls                           |
+| Cost basis                | The session figure multiplied by one minus the discount, if set. On a subscription basis the same figure is shown, marked ≈ A correction set by `/spend reconcile` multiplies the result: it is one number in the settings, and may be above one. |
+| Daily and period totals   | After every request, each session's new spend is added to today, so several sessions on one machine add up                                                                                                                                        |
+| Cache re-read cost        | Per main-chat request: cache-read tokens times the model's cache-read rate from `pricing.ts`                                                                                                                                                      |
+| Past transcripts          | Priced by `pricing.ts`: input and output at each model's rate, cache reads at its cache-read rate, 5-minute cache writes at 1.25 times input, 1-hour writes at 2 times input                                                                      |
 
 `pricing.ts` has one more narrow job: the receipt (`/spend why`). Each request
 is priced from its token counts so that the subagents' requests, and the

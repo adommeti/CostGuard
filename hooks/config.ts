@@ -12,6 +12,7 @@ export const DEFAULTS: Config = {
   autoLimit: false,
   askAbove: null,
   dailyBudget: null,
+  correction: 1,
   weekly: null,
   monthly: null,
   warnAt: [80],
@@ -43,6 +44,7 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
     else c.weekly = usd;
   }
   if (!Array.isArray(c.warnAt)) c.warnAt = DEFAULTS.warnAt;
+  if (typeof c.correction !== "number" || !(c.correction > 0)) c.correction = 1;
   return c;
 }
 
@@ -60,9 +62,13 @@ export function saveConfig($: EngineInterface, c: Config): Promise<boolean> {
   );
 }
 
-/** What a list-price dollar is worth to this user. */
+/** What a list-price dollar is worth to this user: less any discount, then corrected to match an invoice where one was given. */
 export const multOf = (c: Config) =>
-  c.basis === "discount" ? Math.max(0, 1 - c.discountPct / 100) : 1;
+  (c.basis === "discount" ? Math.max(0, 1 - c.discountPct / 100) : 1) * c.correction;
+
+/** "+8%" or "-10%": how far a correction moves every cost. */
+export const correctionLabel = (c: Config): string =>
+  `${c.correction >= 1 ? "+" : "-"}${Math.round(Math.abs(c.correction - 1) * 100)}%`;
 
 /** The session's cost so far at list prices, as Claude Code counts it. An estimate. */
 export async function listNow($: EngineInterface): Promise<number> {
@@ -80,11 +86,12 @@ export const fmt = (c: Config) => (n: number) =>
   `${c.basis === "subscription" ? "≈" : ""}$${n.toFixed(2)}`;
 
 export const basisLabel = (c: Config) =>
-  c.basis === "list"
+  (c.basis === "list"
     ? "API list prices"
     : c.basis === "discount"
       ? `list prices less ${c.discountPct}%`
-      : "subscription (API-equivalent dollars)";
+      : "subscription (API-equivalent dollars)") +
+  (c.correction === 1 ? "" : `, corrected by ${correctionLabel(c)} to match an invoice`);
 
 const PLAN_NAMES: Record<string, string> = {
   five_hour: "5-hour",

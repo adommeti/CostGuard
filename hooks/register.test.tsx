@@ -4937,3 +4937,92 @@ test("input that was never cached is not counted as lost with the cache", async 
   expect(await step($, 0)).toBe("");
   expect(lapseAsked(w).length).toBe(0);
 });
+
+// ---------------------------------------------------------------- 0.8.0: a correction from an invoice
+
+/** October 2025 on record: $60 on the 5th and $40 on the 20th. */
+const october = (w: any) => {
+  w.store.spend = { days: { "2025-10-05": 60, "2025-10-20": 40 }, sess: { s1: 0 } };
+};
+
+test("/spend reconcile sets what was counted beside an invoice, and offers the correction", async ($, on) => {
+  const w = world(on, ["Count 8% more from now on"]);
+  const d = disk(on);
+  october(w);
+  w.store.config = { taskLimit: null };
+  const out = (await $.command.run(spend("reconcile 2025-10 108"))).text;
+  expect(w.asked[0]).toContain("counted $100.00 for 2025-10");
+  expect(w.asked[0]).toContain("invoice of $108.00 is 8% more");
+  // Spend on another computer would make the correction wrong, and is said before it is taken.
+  expect(w.asked[0]).toContain("another computer");
+  expect(w.options[0]).toEqual(["Count 8% more from now on", "Leave it as it is"]);
+  expect((w.store.config as any).correction).toBe(1.08);
+  expect(out).toContain("corrected by +8% to match an invoice");
+  // A $1.20 request now counts as $1.296.
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).toContain('"actual":1.296');
+});
+
+test("a correction is not made when it is declined, and /spend reconcile off removes one", async ($, on) => {
+  const w = world(on, ["Leave it as it is"]);
+  october(w);
+  expect((await $.command.run(spend("reconcile 2025-10 108"))).text).toContain(
+    "Nothing was changed",
+  );
+  // Nobody answers the second time.
+  expect((await $.command.run(spend("reconcile 2025-10 108"))).text).toContain(
+    "Nothing was changed",
+  );
+  expect(w.store.config).toBe(undefined);
+  w.store.config = { correction: 0.9 };
+  const out = (await $.command.run(spend("reconcile off"))).text;
+  expect(out).toContain("correction is removed");
+  expect((w.store.config as any).correction).toBe(1);
+  expect(out).not.toContain("corrected by");
+});
+
+test("an invoice far from what was counted is not taken for a correction", async ($, on) => {
+  const w = world(on, ["Count 200% more from now on"]);
+  october(w);
+  const out = (await $.command.run(spend("reconcile 2025-10 300"))).text;
+  expect(out).toContain("3.0 times what was counted");
+  expect(w.asked.length).toBe(0);
+  expect(w.store.config).toBe(undefined);
+});
+
+test("/spend reconcile says why when there is nothing to set an invoice beside", async ($, on) => {
+  const w = world(on, ["Count 8% more from now on"]);
+  october(w);
+  expect((await $.command.run(spend("reconcile"))).text).toContain(
+    "/spend reconcile 2026-11 412.50",
+  );
+  // Nothing was counted in September, this month is not over, and an amount is read whole.
+  expect((await $.command.run(spend("reconcile 2025-09 50"))).text).toContain("counted nothing");
+  expect((await $.command.run(spend("reconcile 2025-11 50"))).text).toContain("not over");
+  expect((await $.command.run(spend("reconcile 2025-10 1,080"))).text).toContain("plain number");
+  // An invoice that already matches leaves nothing to correct.
+  expect((await $.command.run(spend("reconcile 2025-10 100.40"))).text).toContain("already");
+  w.store.config = { basis: "subscription" };
+  expect((await $.command.run(spend("reconcile 2025-10 108"))).text).toContain("subscription");
+  expect(w.asked.length).toBe(0);
+});
+
+test("a correction is taken with a discount, not in place of it", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  // Half price, then a tenth more: $1.20 at list is $0.60, and $0.66 corrected.
+  w.store.config = { taskLimit: null, basis: "discount", discountPct: 50, correction: 1.1 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).toContain('"actual":0.66');
+});
+
+test("a task that begins with the word reconcile is still a task", async ($, on) => {
+  world(on);
+  expect((await $.command.run(spend("reconcile the two ledgers by hand"))).text).toContain(
+    "Estimate for this",
+  );
+});

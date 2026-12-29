@@ -137,6 +137,7 @@ const HELP = [
   "  /spend export json | csv  save tasks and daily totals as files for other tools",
   "  /spend learn | forget     use, or stop using, your past chats for estimates",
   "  /spend prune <days>       remove tasks older than that from the ledger, after asking",
+  "  /spend reconcile <month> <amount>  set a month beside its invoice, and correct by the difference",
   "  /spend stop               stop watching the current task",
   "All figures are estimates; your bill is the authority.",
   `Prices are from ${TABLE_DATE}. Tips were last gone over on ${REVIEWED.date}, for ${reviewedFor()}.`,
@@ -1872,6 +1873,64 @@ async function pruneCommand($: EngineInterface, typed: string | undefined): Prom
   return `Removed ${tasks(done.removed)} older than ${days} days.${failed} A dashboard or export saved earlier still holds what it held until it is saved again.`;
 }
 
+const RECONCILE_HELP =
+  'Give a month that is over and what its invoice came to, for example /spend reconcile 2026-11 412.50. Cost Guard then offers to count everything higher or lower by the difference. "/spend reconcile off" removes a correction.';
+
+/**
+ * /spend reconcile <month> <amount>: sets what was counted for a month beside
+ * what its invoice came to, and offers to count everything from now on higher
+ * or lower by the difference. It is a correction to estimates that the person
+ * chooses, from one figure they give. Nothing is fetched and nothing is billed.
+ */
+async function reconcileCommand(
+  $: EngineInterface,
+  month: string | undefined,
+  amount: string | undefined,
+): Promise<string> {
+  const c = { ...(await loadConfig($)) };
+  const m = fmt(c);
+  if (month?.toLowerCase() === "off") {
+    c.correction = 1;
+    if (!(await saveConfig($, c))) return UNSAVED;
+    await refreshTotals($, c).catch(() => undefined);
+    return `The correction is removed. ${settingsLine(c)}`;
+  }
+  if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return RECONCILE_HELP;
+  if (c.basis === "subscription")
+    return "On a subscription the bill is not by the token, so there is no invoice to set these figures beside. They are what the same work would cost at API prices.";
+  const invoice = wholeNumber(amount ?? "");
+  if (invoice === null || invoice <= 0)
+    return `Give what the invoice came to as a plain number, for example /spend reconcile ${month} 412.50.`;
+  if (month >= dayOf(await $.clock.now()).slice(0, 7))
+    return `${month} is not over yet, so its invoice cannot be set beside the whole of it.`;
+  const days = (await loadSpend($)).days;
+  const counted = Object.entries(days).reduce(
+    (sum, [day, usd]) => (day.startsWith(`${month}-`) ? sum + usd : sum),
+    0,
+  );
+  if (counted <= 0)
+    return `Cost Guard counted nothing for ${month} on this computer. It keeps daily totals for about four months.`;
+  const ratio = invoice / counted;
+  if (Math.abs(ratio - 1) < 0.01)
+    return `The invoice of ${m(invoice)} already matches the ${m(counted)} counted for ${month}, to within 1%. Nothing was changed.`;
+  // Further off than a correction can explain: more likely another computer's spend, or another month.
+  if (ratio > 2 || ratio < 0.5)
+    return `The invoice of ${m(invoice)} is ${ratio > 2 ? `${ratio.toFixed(1)} times` : "less than half of"} what was counted for ${month} on this computer (${m(counted)}). That is too far apart to be a correction: some of that month was probably spent elsewhere. Nothing was changed.`;
+  const by = `${Math.round(Math.abs(ratio - 1) * 100)}% ${ratio > 1 ? "more" : "less"}`;
+  const yes = `Count ${by} from now on`;
+  const ans = await $.ui
+    .ask(
+      `Cost Guard counted ${m(counted)} for ${month} on this computer, and the invoice of ${m(invoice)} is ${by}. Count every cost ${by} from now on, so the figures come closer to what you pay? Days already counted are not restated. If any of that month was spent on another computer, or under a different discount, this would be wrong.`,
+      { options: [yes, "Leave it as it is"], header: "Reconcile" },
+    )
+    .catch(() => null);
+  if (ans !== yes) return "Nothing was changed.";
+  c.correction = Math.round(c.correction * ratio * 10_000) / 10_000;
+  if (!(await saveConfig($, c))) return UNSAVED;
+  await refreshTotals($, c).catch(() => undefined);
+  return `Saved. ${settingsLine(c)}`;
+}
+
 /** Where the last finished task's money went, in a few lines. */
 async function whyLast($: EngineInterface): Promise<string> {
   const m = fmt(await loadConfig($));
@@ -2352,6 +2411,10 @@ export const register: Register = (on, options) => {
     const lim = /^limit(?:\s+(\$?\d+(?:\.\d+)?\$?|off|none))?$/i.exec(args);
     if (lim) return say(await limitNow($, lim[1]));
     if (word === "why") return say(await whyLast($));
+    // "/spend reconcile 2026-11 412.50", or "off", or nothing. Other words after it are a task.
+    const rec = /^reconcile(?:\s+(\S+)(?:\s+(\S+))?)?$/i.exec(args);
+    if (rec && (!rec[1] || /^(off|\d{4}-\d\d)$/i.test(rec[1])))
+      return say(await reconcileCommand($, rec[1], rec[2]));
     // "/spend prune 90". More words after "prune" are a task.
     const prune = /^prune(?:\s+(\S+))?$/i.exec(args);
     if (prune) return say(await pruneCommand($, prune[1]));

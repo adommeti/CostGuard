@@ -194,6 +194,26 @@ is a rough figure. It takes the pace since the window began and assumes it
 holds, and it says nothing in the first tenth of a window, when there is too
 little to go on.
 
+### Matching an invoice
+
+Cost Guard's figures are estimates and seldom match the bill exactly. If they
+are off by much the same share each month, you can correct for it. Give a month
+that is over and what its invoice came to:
+
+```
+/spend reconcile 2026-11 412.50
+```
+
+Cost Guard says what it counted for that month and how far the invoice is from
+it, and asks whether to count every cost higher or lower by that share from now
+on. Days already counted stay as they were. `/spend reconcile off` removes the
+correction, and the settings line shows one while it is set.
+
+It is only as good as the comparison. If some of that month was spent on another
+computer, or under a different discount, the correction is wrong; an invoice
+more than double or less than half of what was counted is refused for that
+reason. It does not apply on a subscription, where the bill is not by the token.
+
 ### Subscription, or API and Enterprise
 
 A subscription has usage limits: one over five hours and one over a week. API
@@ -398,24 +418,25 @@ be shares of only part of the task.
 
 ## Commands
 
-| Command                      | What it does                                                            |
-| ---------------------------- | ----------------------------------------------------------------------- |
-| `/spend`                     | Open the pane                                                           |
-| `/spend <task>`              | Estimate the task, then choose how to start it                          |
-| `/spend $5 <task>`           | Same, with a $5 limit                                                   |
-| `/spend limit <amount>`      | Change the limit of the task that is running; `off` removes it          |
-| `/spend setup`               | How you pay, default task limit, daily and longer budgets               |
-| `/spend set <name> <value>`  | Change one setting                                                      |
-| `/spend why`                 | Where the last finished task's money went                               |
-| `/spend tips`                | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back |
-| `/spend report`              | The report in the pane; `/spend dashboard` does the same                |
-| `/spend report text`         | The report as text, for a script or a log                               |
-| `/spend export`              | The report as an HTML page                                              |
-| `/spend export json` / `csv` | Tasks and daily totals as files for other tools                         |
-| `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates                       |
-| `/spend prune <days>`        | Remove tasks older than that from the ledger, after asking              |
-| `/spend stop`                | Stop watching the current task                                          |
-| `/spend help`                | List the commands, and say how old the prices and tips are              |
+| Command                             | What it does                                                                   |
+| ----------------------------------- | ------------------------------------------------------------------------------ |
+| `/spend`                            | Open the pane                                                                  |
+| `/spend <task>`                     | Estimate the task, then choose how to start it                                 |
+| `/spend $5 <task>`                  | Same, with a $5 limit                                                          |
+| `/spend limit <amount>`             | Change the limit of the task that is running; `off` removes it                 |
+| `/spend setup`                      | How you pay, default task limit, daily and longer budgets                      |
+| `/spend set <name> <value>`         | Change one setting                                                             |
+| `/spend why`                        | Where the last finished task's money went                                      |
+| `/spend tips`                       | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back        |
+| `/spend report`                     | The report in the pane; `/spend dashboard` does the same                       |
+| `/spend report text`                | The report as text, for a script or a log                                      |
+| `/spend export`                     | The report as an HTML page                                                     |
+| `/spend export json` / `csv`        | Tasks and daily totals as files for other tools                                |
+| `/spend learn` / `forget`           | Use, or stop using, your past chats for estimates                              |
+| `/spend prune <days>`               | Remove tasks older than that from the ledger, after asking                     |
+| `/spend reconcile <month> <amount>` | Set a month beside its invoice and correct by the difference; `off` removes it |
+| `/spend stop`                       | Stop watching the current task                                                 |
+| `/spend help`                       | List the commands, and say how old the prices and tips are                     |
 
 ## Settings
 
