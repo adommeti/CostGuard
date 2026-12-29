@@ -4,12 +4,12 @@
 
 Cost Guard draws in four places. Each has one job.
 
-| Surface                 | Job                                      | When it shows                                                 |
-| ----------------------- | ---------------------------------------- | ------------------------------------------------------------- |
-| Band (above the prompt) | Live status, the feedback question, tips | Only when there is something to say                           |
-| Pane (side panel)       | Estimates, reports, settings summary     | On `/spend` commands                                          |
-| Question dialog         | Pause-and-ask at a limit; setup          | When a limit is reached; on `/spend setup`                    |
-| Toast                   | One-line notices                         | Welcome, 80% of a budget or plan window, finished costly task |
+| Surface                 | Job                                      | When it shows                                                                    |
+| ----------------------- | ---------------------------------------- | -------------------------------------------------------------------------------- |
+| Band (above the prompt) | Live status, the feedback question, tips | Only when there is something to say                                              |
+| Pane (side panel)       | Estimates, reports, settings summary     | On `/spend` commands                                                             |
+| Question dialog         | Pause-and-ask at a limit; setup          | When a limit is reached; on `/spend setup`                                       |
+| Toast                   | One-line notices                         | Welcome, 80% of a budget or plan window, finished costly task, last week's total |
 
 ## 2. The band
 
@@ -149,6 +149,8 @@ limit." It holds amounts and the limit's name, never prompt text.
    says how to turn it back on.
 4. A kind of tip declined three times and never accepted stops appearing.
 5. The welcome toast appears once per installation.
+6. The notice of last week's total appears once a week, on its first session,
+   and not at all for a week with nothing spent.
 
 ## 7. Theme
 
