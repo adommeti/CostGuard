@@ -57,8 +57,9 @@ Guard adds a second, smaller request; it adds no new recipient.
 The exports (`export.json`, `tasks.csv`) hold the same rows as the ledger. From
 0.5.0 each row also holds the full path of the project folder, which can name a
 client or an employer. Reports show only the folder's own name. From 0.6.0 each
-row also holds the id Claude Code gives the session the task ran in. It is shown
-nowhere and is there for other tools to group tasks by.
+row of the ledger and of `export.json` also holds the id Claude Code gives the
+session the task ran in, for other tools to group tasks by. It is shown nowhere,
+and `tasks.csv` does not carry it.
 
 The ledger, the dashboard and the exports are the only places prompt text is
 kept. Treat them like the transcripts they summarise. Deleting the files clears

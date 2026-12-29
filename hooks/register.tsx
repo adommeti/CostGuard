@@ -69,7 +69,7 @@ import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
-const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-4" });
+const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-5" });
 const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-7" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
@@ -505,6 +505,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.ctx ? { ctx: a.ctx } : {}),
     ...(a.reread ? { reread: Math.round(a.reread * 10_000) / 10_000 } : {}),
     ...(a.model ? { handed: a.model } : {}),
+    ...(a.effortTo ? { effortTo: a.effortTo } : {}),
     ...(a.project ? { project: a.project } : {}),
     ...(session ? { session } : {}),
     ...(a.cacheRead ? { cacheRead: a.cacheRead } : {}),

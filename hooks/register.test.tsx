@@ -996,7 +996,7 @@ test("a task that changed model part-way is learned under neither model", async 
 
 test("a task that changed effort part-way is learned under neither effort", async ($, on) => {
   const w = world(on);
-  disk(on);
+  const d = disk(on);
   on("model.complete", () => ({
     value: { isAnswered: true, text: "code small clear", usage: USAGE },
   }));
@@ -1026,6 +1026,9 @@ test("a task that changed effort part-way is learned under neither effort", asyn
   await finish($);
   expect(w.efforts).toEqual(["max", "max", "medium"]);
   expect((w.store.samples as any).at(-1).effort).toBe(undefined);
+  // The log says where it started and where it went, as it does for a change of model.
+  expect(d.ledger).toContain('"effort":"max"');
+  expect(d.ledger).toContain('"effortTo":"medium"');
 });
 
 test("turning off the longer budget that is not set leaves the other alone", async ($, on) => {
@@ -1373,6 +1376,22 @@ test("the exported dashboard shows the week by model and by effort", async ($, o
   const html = f[`${DATA}/dashboard.html`] ?? "";
   expect(html).toContain("By model: mixed $3.60, opus $2.40, sonnet $1.20, unknown $0.60.");
   expect(html).toContain("By effort: high $6.00, medium $1.20, unknown $0.60.");
+});
+
+test("a task that changed effort part-way is counted as mixed in the week by effort", async ($, on) => {
+  world(on);
+  const rows = [
+    logged({ actual: 2.4, tier: "sonnet", effort: "max" }),
+    // Started at max and moved to medium: its cost belongs to neither.
+    logged({ actual: 0.3, tier: "sonnet", effort: "max", effortTo: "medium" }),
+  ].join("\n");
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${rows}\n` });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({ type: "Text", text: /By effort: max \$2\.40, mixed \$0\.30/ }),
+  ).toBeTruthy();
+  await ui.unmount();
 });
 
 test("a week of tasks logged without a model shows no split by model", async ($, on) => {

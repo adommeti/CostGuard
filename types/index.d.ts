@@ -129,6 +129,8 @@ export type LedgerRow = {
   reread?: number;
   /** The model the task was handed to part-way, if any. */
   handed?: string;
+  /** The effort level the task was moved to part-way, if any. */
+  effortTo?: string;
   /** The project folder the session was started in. */
   project?: string;
   /** The id of the session the task ran in. */

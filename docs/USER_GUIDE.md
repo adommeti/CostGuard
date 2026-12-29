@@ -203,8 +203,8 @@ have no project.
 
 **By model and effort.** The week is also shown by model family and by effort
 level, so you can see what each costs you in practice. A task that changed model
-part-way is counted as "mixed", and a task logged before these were recorded as
-"unknown".
+or effort part-way is counted as "mixed", and a task logged before these were
+recorded as "unknown".
 
 **Prompt cache.** The report shows what share of your input was read from the
 prompt cache over the last seven days, roughly what that saved against uncached

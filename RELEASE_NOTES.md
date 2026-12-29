@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 62 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 63 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -244,8 +244,8 @@ older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
 
 From 0.5.2 to 0.6.0: nothing to do. Limits stay as they were unless `task` is
-set to `auto`. Ledger rows gain an optional `session`; older rows are read as
-before.
+set to `auto`. Ledger rows gain optional `session` and `effortTo`; older rows
+are read as before.
 
 From 0.5.1 to 0.5.2: nothing to do. Tasks already learned under the wrong model
 stay as they are. A feedback question on screen during the upgrade is dropped.

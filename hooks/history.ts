@@ -547,6 +547,12 @@ export function modelOf(r: LedgerRow): string {
   return r.handed && tierOf(r.handed) !== r.tier ? "mixed" : r.tier;
 }
 
+/** The effort a logged task ran at: "mixed" where it changed part-way, "unknown" where none was logged. */
+export function effortOf(r: LedgerRow): string {
+  if (!r.effort) return "unknown";
+  return r.effortTo && r.effortTo !== r.effort ? "mixed" : r.effort;
+}
+
 /** Where the last seven days' money went, and the habits that would save the most. Savings are rough. */
 export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
   const from = dayOf(nowMs - 6 * 86_400_000);
@@ -624,7 +630,7 @@ export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
       ? split(modelOf).map(({ name, usd: cost }) => ({ model: name, usd: cost }))
       : [],
     byEffort: week.some((r) => r.effort)
-      ? split((r) => r.effort ?? "unknown").map(({ name, usd: cost }) => ({
+      ? split(effortOf).map(({ name, usd: cost }) => ({
           effort: name,
           usd: cost,
         }))
