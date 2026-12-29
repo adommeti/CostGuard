@@ -96,6 +96,22 @@ alternatives; setting one replaces the other. The pane shows pace for the longer
 budget: projected spend, and the day the budget runs out at the current rate.
 Daily and longer budgets give one notice at 80%.
 
+### A limit that follows the estimate
+
+`/spend set task auto` gives each task a limit from its own estimate, in place
+of one amount for every task: twice the 80% figure, rounded up to the next
+$0.50. A small task then pauses long before $5, and a large one is not
+interrupted at $5.
+
+The limit can move a moment after a task starts, when the small model's reading
+arrives. Once a task has paused and asked you, its limit no longer moves on its
+own: your answer applies to the figure you were shown. `/spend set task 5` goes
+back to one limit for every task.
+
+These limits are only as good as the estimates. With little history the
+estimates are starter figures, so look at the scorecard in `/spend report`
+before relying on them.
+
 ## How you pay
 
 `/spend setup` asks four questions: how you pay, the default task limit, a daily
@@ -210,18 +226,18 @@ they run low; much higher means they run high.
 
 ## Settings
 
-| Name                 | Values           | Default | Meaning                                                                           |
-| -------------------- | ---------------- | ------- | --------------------------------------------------------------------------------- |
-| `task`               | dollars or `off` | 5       | Limit on every task                                                               |
-| `daily`              | dollars or `off` | off     | Daily budget                                                                      |
-| `weekly` / `monthly` | dollars or `off` | off     | Longer budget                                                                     |
-| `alert`              | dollars          | 1       | The band shows for tasks estimated at or above this                               |
-| `discount`           | percent          | 0       | Discount off list prices                                                          |
-| `emoji`              | `on` / `off`     | off     | Emoji marks in the band and pane                                                  |
-| `sizing`             | `on` / `off`     | on      | Small-model reading of each prompt                                                |
-| `feedback`           | `on` / `off`     | on      | The one-tap question                                                              |
-| `tips`               | `on` / `off`     | on      | Cost-saving tips                                                                  |
-| `notify`             | `on` / `off`     | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80% |
+| Name                 | Values                   | Default | Meaning                                                                           |
+| -------------------- | ------------------------ | ------- | --------------------------------------------------------------------------------- |
+| `task`               | dollars, `auto` or `off` | 5       | Limit on every task; `auto` takes it from each task's estimate                    |
+| `daily`              | dollars or `off`         | off     | Daily budget                                                                      |
+| `weekly` / `monthly` | dollars or `off`         | off     | Longer budget                                                                     |
+| `alert`              | dollars                  | 1       | The band shows for tasks estimated at or above this                               |
+| `discount`           | percent                  | 0       | Discount off list prices                                                          |
+| `emoji`              | `on` / `off`             | off     | Emoji marks in the band and pane                                                  |
+| `sizing`             | `on` / `off`             | on      | Small-model reading of each prompt                                                |
+| `feedback`           | `on` / `off`             | on      | The one-tap question                                                              |
+| `tips`               | `on` / `off`             | on      | Cost-saving tips                                                                  |
+| `notify`             | `on` / `off`             | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80% |
 
 "Keep subagents on Sonnet or Haiku" is a plugin setting, changed under
 `/plugin`.

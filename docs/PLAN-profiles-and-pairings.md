@@ -4,8 +4,9 @@
 - Date: 2026-11-25
 - Covers: releases 0.5.0, 0.6.0 and 0.7.0 as written. Release 0.5.0 and ADR-005
   have since been used for reporting work (`docs/ENHANCEMENT-PLAN.md`), and
-  ADR-006 for a fix to estimates, so read this plan's releases as 0.6.0 to 0.8.0
-  and its ADRs as 007 to 009.
+  ADR-006 for a fix to estimates, and release 0.6.0 for limits that follow
+  estimates, so read this plan's releases as 0.7.0 to 0.9.0 and its ADRs as 007
+  to 009.
 
 ## Goal
 

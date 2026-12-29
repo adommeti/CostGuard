@@ -14,6 +14,8 @@ export type Config = {
   discountPct: number;
   /** The limit every task gets unless one is given; null for none. */
   taskLimit: number | null;
+  /** Each task's limit comes from its own estimate, in place of `taskLimit`. */
+  autoLimit: boolean;
   dailyBudget: number | null;
   period: { kind: "week" | "month"; usd: number } | null;
   /** The band shows for tasks estimated at or above this. */
@@ -54,6 +56,8 @@ export type Active = {
   p50: number;
   p80: number;
   limit: number | null;
+  /** The limit came from the estimate and still follows it. False once a pause has shown it to the person. */
+  isAutoLimit: boolean;
   /** The session's cost at list prices when the task started. */
   startUsd: number;
   startedAt: number;

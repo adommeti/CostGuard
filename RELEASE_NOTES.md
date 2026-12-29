@@ -1,9 +1,9 @@
 # Release Notes
 
-## 0.5.2 — Pre-release
+## 0.6.0 — Pre-release
 
-Cost Guard 0.5.2 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 41 hook tests, validation and formatting checks. It has
+Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
+`PRD.md` and passes its 48 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -93,6 +93,12 @@ repository count as two projects. Tasks logged before 0.5.0 have no project.
 A plan window that fills from another device shows up at the next request here,
 not before. Nothing forecasts when a window will run out.
 
+### Automatic limits are as good as the estimates
+
+With `task auto`, a task's limit is twice its 80% figure. Where estimates run
+low, as starter figures can, tasks pause more often than one flat limit would
+make them. Look at the scorecard before turning it on.
+
 ### Personal and per machine
 
 Totals do not include spend on another computer. There is no team view.
@@ -104,6 +110,13 @@ Listed in `TEST_STRATEGY.md` section 4.
 ---
 
 ## What changed in this release
+
+### 0.6.0
+
+- `/spend set task auto`: each task's limit comes from its own estimate, twice
+  the 80% figure rounded up to the next $0.50, in place of one limit for every
+  task. A small task is caught early and a large one is not interrupted at $5.
+  Off by default. Covered by hook tests; not checked in an interactive session.
 
 ### 0.5.2
 
@@ -222,6 +235,9 @@ test; none has been checked in an interactive session.
 Settings, totals and history carry over between versions. Session state from an
 older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
+
+From 0.5.2 to 0.6.0: nothing to do. Limits stay as they were unless `task` is
+set to `auto`.
 
 From 0.5.1 to 0.5.2: nothing to do. Tasks already learned under the wrong model
 stay as they are. A feedback question on screen during the upgrade is dropped.

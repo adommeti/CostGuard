@@ -81,6 +81,13 @@ learned under the model and effort it ran on, and under neither where one
 changed part-way; turning off the longer budget that is not set; on/off settings
 that are neither; the welcome note's cost basis and task limit.
 
+Added in 0.6.0, for `task auto`: a small task pauses before $5 and a large one
+is given room past it; a limit raised at a pause stands when the task is sized
+later; an answer applies to the limit the question showed when the task is sized
+while it is open; a fixed limit is not replaced when the setting is turned on
+during sizing; the setting turns on and off; raising limits does not suggest a
+higher fixed limit.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
