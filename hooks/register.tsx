@@ -46,7 +46,16 @@ import {
   whenOf,
 } from "./config";
 import { dashboardHtml } from "./dashboard";
-import { EFFORT_SWITCH_SHARE, lowerEffortFor, REVIEWED, reviewedFor } from "./guidance";
+import {
+  COMPACT_CTX,
+  COMPACT_SHARE,
+  EFFORT_SWITCH_SHARE,
+  lowerEffortFor,
+  REREAD_NOTE_SHARE,
+  REREAD_NOTE_USD,
+  REVIEWED,
+  reviewedFor,
+} from "./guidance";
 import { daysCsv, exportJson, tasksCsv } from "./export";
 import {
   addSample,
@@ -75,7 +84,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-6" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-12" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-13" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-2" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
@@ -507,6 +516,7 @@ function taskOf(
     isVague: o.isVague ?? false,
     ctx: 0,
     reread: 0,
+    stepReread: 0,
     project: null,
     planStart: null,
     planLast: null,
@@ -571,6 +581,34 @@ async function startTask(
   await update($, active, () => a);
   await update($, panel, (): Panel => ({ view: "home", days: [] }));
   await $.prompt.submit({ text: o.text, asUser: true });
+}
+
+/**
+ * Most of what a task has cost is re-reading a long chat: say so, once a day.
+ * It is said while the task runs, when there is still something to be done
+ * about it, and `isDone` words it for a task that has ended.
+ */
+async function compactNote(
+  $: EngineInterface,
+  c: Config,
+  turnId: string | null,
+  reread: number,
+  spent: number,
+  ctx: number,
+  isDone: boolean,
+): Promise<void> {
+  if (!c.tips || ctx < COMPACT_CTX || spent < c.alertUsd / 2 || reread < spent * COMPACT_SHARE)
+    return;
+  const g = await gateOf($);
+  if (g.warned.includes("compact")) return;
+  await update($, gate, () => ({ ...g, warned: [...g.warned, "compact"] }));
+  const m = fmt(c);
+  const share = Math.round((reread / spent) * 100);
+  const chat = `${Math.round(ctx / 1000)}k tokens of chat history`;
+  const text = isDone
+    ? `About ${m(reread)} of that task (${share}%) went on re-reading ${chat}. /compact, or a fresh chat for a new topic, would cut that.`
+    : `About ${m(reread)} of this task so far (${share}%) has gone on re-reading ${chat}. /compact when it ends, or sooner if much is left to do, would cut that.`;
+  await update($, tip, (): Tip => ({ kind: "compact", text, turnId, isInfo: true }));
 }
 
 async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Promise<void> {
@@ -666,19 +704,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   const old = await read($, tip);
   if (old && (old.isInfo ? old.turnId !== a.turnId : old.turnId === a.turnId))
     await update($, tip, () => null);
-  // Most of the cost was re-reading a long chat: suggest /compact, once a day.
-  if (c.tips && a.ctx >= 150_000 && actual >= c.alertUsd / 2 && a.reread >= actual * 0.4) {
-    const g = await gateOf($);
-    if (!g.warned.includes("compact")) {
-      await update($, gate, () => ({ ...g, warned: [...g.warned, "compact"] }));
-      await update($, tip, (): Tip => ({
-        kind: "compact",
-        text: `About ${m(a.reread)} of that task (${Math.round((a.reread / actual) * 100)}%) went on re-reading ${Math.round(a.ctx / 1000)}k tokens of chat history. /compact, or a fresh chat for a new topic, would cut that.`,
-        turnId: a.turnId,
-        isInfo: true,
-      }));
-    }
-  }
+  await compactNote($, c, a.turnId, a.reread, actual, a.ctx, true);
   if (a.isExplicit) {
     await showPane($, {
       view: "done",
@@ -1696,6 +1722,12 @@ export const register: Register = (on, options) => {
               isAsked: x.isAsked || e.agentId === undefined,
               ctx: Math.max(x.ctx, ctx),
               reread: x.reread + reread,
+              // Kept only where re-reading was a large part of the main chat's request.
+              stepReread: u
+                ? reread >= Math.max(0, after - before) * REREAD_NOTE_SHARE
+                  ? reread
+                  : 0
+                : x.stepReread,
               cacheRead: x.cacheRead + read,
               cacheWrite: x.cacheWrite + written,
               fresh: x.fresh + (all?.input_tokens ?? 0),
@@ -1711,6 +1743,16 @@ export const register: Register = (on, options) => {
             }
           : x,
       );
+      if (u)
+        await compactNote(
+          $,
+          c,
+          task.turnId,
+          task.reread + reread,
+          after,
+          Math.max(task.ctx, ctx),
+          false,
+        );
       // A big chat whose cache had lapsed pays to write it all again: say so once a day.
       if (
         u &&
@@ -1796,6 +1838,9 @@ export const register: Register = (on, options) => {
             {todayText ? ` · ${todayText}` : ""}
             {a.model ? ` · on ${a.model}` : ""}
             {a.effortTo ? ` · ${a.effortTo} effort` : ""}
+            {a.stepReread >= REREAD_NOTE_USD
+              ? ` · re-reading the chat costs about ${m(a.stepReread)} a step`
+              : ""}
             {a.isStopped ? " · paused" : ""}
           </Text>
         </Box>,

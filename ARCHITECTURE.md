@@ -240,10 +240,10 @@ because the question it may raise is about the task's size (ADR-008).
   `pricing.ts` works out from the length of the main chat's last request. The
   Sonnet figure includes it and no offer is made where it outweighs the saving;
   an effort offer is made only where it would be a small part of the task. The
-  levels and shares are in `guidance.ts`. Also a context note when a task spent
-  40% or more of its cost re-reading a chat of 150K tokens or more; a cache note
-  when a request on a chat of 60K tokens or more wrote at least 60% of its
-  context to the cache.
+  levels and shares are in `guidance.ts`. Also a context note when a task has
+  spent 40% or more of its cost re-reading a chat of 150K tokens or more, raised
+  while the task runs and not again when it ends; a cache note when a request on
+  a chat of 60K tokens or more wrote at least 60% of its context to the cache.
 - **Muting:** three straight dismissals turn the feedback question off; a kind
   of tip declined three times and never accepted stops appearing (ADR-004).
 

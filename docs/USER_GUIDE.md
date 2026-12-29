@@ -44,6 +44,10 @@ has grown to $1.
 - `est` is the likely cost.
 - `today` is everything spent today on this computer, and your daily budget if
   you set one.
+- On a long chat the line can end with
+  `re-reading the chat costs about $0.36 a step`. Every request reads the whole
+  chat again, and this is what that reading costs each time. It shows when it is
+  a large part of a step, and it is the figure `/compact` would cut.
 
 When no large task is running, the band appears only if a daily, weekly or
 monthly budget is 80% spent.

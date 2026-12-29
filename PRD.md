@@ -87,7 +87,9 @@ Team reporting is out of scope (section 8).
   No offer is made where the change could cost more in re-writing the chat to
   the prompt cache than a small part of the task.
 - FR-19: A note appears when most of a task's cost was re-reading a long chat,
-  or when the prompt cache had lapsed. Each at most once a day.
+  or when the prompt cache had lapsed. Each at most once a day. The first is
+  raised while the task is still running. The band's task row also says what
+  re-reading the chat costs at each step, when that is a large part of a step.
 - FR-20: A vague `/spend` request gets a rewritten prompt to use, edit or
   ignore.
 - FR-21: A weekly digest shows spend by kind, the costliest tasks, and up to

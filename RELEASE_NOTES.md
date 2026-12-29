@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 115 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 118 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -196,6 +196,10 @@ Listed in `TEST_STRATEGY.md` section 4.
   which models the tips and prices were written for.
 - Fixed: with a discount set, an estimate made from starter figures was at list
   prices, so it ran high by the size of the discount until history took over.
+- On a long chat the band says what re-reading the chat costs at each step, and
+  the note suggesting `/compact` comes while the task is still running, when
+  something can still be done about it. Covered by hook tests; not checked in an
+  interactive session.
 
 ### 0.5.2
 

@@ -95,6 +95,8 @@ export type Active = {
   ctx: number;
   /** What the task spent re-reading cached chat history, in dollars. */
   reread: number;
+  /** What the main chat's last request spent re-reading it, where that was a large part of the request; else 0. */
+  stepReread: number;
   /** The project folder the session was started in, or null when unknown. */
   project: string | null;
   /** How full the plan's 5-hour limit was when the task started, in percent; null off a subscription or with no reading yet. */

@@ -2298,3 +2298,66 @@ test("a switch tip is withdrawn when the chat grows past the point where it pays
   expect(await band.find({ type: "Button", key: "tip-yes" })).toBeFalsy();
   await band.unmount();
 });
+
+// ---------------------------------------------------------------- 0.6.0: what a long chat costs, as it happens
+
+/** A main-chat request on Opus 5.6 that reads this much of the chat from the cache. */
+const rereading = (tokens: number) => ({
+  input_tokens: 1000,
+  output_tokens: 100,
+  cache_read_input_tokens: tokens,
+  cache_creation_input_tokens: 0,
+  model: "claude-opus-5-6",
+});
+
+test("the band says what re-reading the chat costs at each step, when that is most of a step", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, alertUsd: 0.05, tips: false };
+  w.stepUsd = 0.1;
+  // 400k tokens read from the cache at $0.20 a million: $0.08 of a $0.10 request.
+  w.usage = rereading(400_000);
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(
+    await band.find({ type: "Text", text: /re-reading the chat costs about \$0\.08 a step/ }),
+  ).toBeTruthy();
+  await band.unmount();
+});
+
+test("the band says nothing of re-reading when it is a small part of a step", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, alertUsd: 0.05, tips: false };
+  w.stepUsd = 0.5;
+  // $0.08 of a $0.50 request: under a third of it.
+  w.usage = rereading(400_000);
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /\$0\.50/ })).toBeTruthy(); // the task is showing
+  expect(await band.find({ type: "Text", text: /re-reading the chat costs/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test("the /compact note comes while the task is still running, and once", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { taskLimit: null, alertUsd: 0.05 };
+  w.stepUsd = 0.1;
+  w.usage = rereading(400_000);
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  // Not finished yet, and the note is already there: $0.08 of the $0.10 so far.
+  let band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(
+    await band.find({ type: "Text", text: /\$0\.08 of this task so far \(80%\).*401k tokens/ }),
+  ).toBeTruthy();
+  await band.press({ key: "tip-no" });
+  await band.unmount();
+  await step($, 1);
+  await finish($);
+  // Acknowledged once today: it is not raised again when the task ends.
+  band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /re-reading \d+k tokens/ })).toBeFalsy();
+  await band.unmount();
+});

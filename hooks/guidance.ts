@@ -54,5 +54,19 @@ export function lowerEffortFor(
  */
 export const EFFORT_SWITCH_SHARE = 0.1;
 
+/**
+ * A chat this long, in tokens, re-read at every step, is worth a note once
+ * re-reading it is this share of what a task has cost.
+ */
+export const COMPACT_CTX = 150_000;
+export const COMPACT_SHARE = 0.4;
+
+/**
+ * The band says what re-reading the chat costs at each step once that is this
+ * many dollars and this share of the step.
+ */
+export const REREAD_NOTE_USD = 0.05;
+export const REREAD_NOTE_SHARE = 0.3;
+
 /** Subagents are worth a word in the week's digest once they are this share of what tasks cost. */
 export const SUBAGENT_SHARE = 0.4;

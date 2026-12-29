@@ -144,6 +144,10 @@ tip on a long chat; the week's habits for effort and for subagents; the date in
 priced at a long prompt's higher rate; a tip withdrawn when the chat outgrows
 it.
 
+Added in 0.6.0, for a long chat: the band's figure for re-reading at each step,
+and its absence when that is a small part of a step; the `/compact` note raised
+during a task, and not again when the task ends.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
