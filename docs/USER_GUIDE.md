@@ -134,6 +134,12 @@ limit.
 On a subscription, Cost Guard also says once when a plan window passes 80% and
 when it resets, and shows it in the band.
 
+Where a limit will be full before it resets at the pace so far, the pane and the
+notice say when: "5-hour 80% (resets 14:30, full about 13:40 at this pace)". It
+is a rough figure. It takes the pace since the window began and assumes it
+holds, and it says nothing in the first tenth of a window, when there is too
+little to go on.
+
 ### Subscription, or API and Enterprise
 
 A subscription has usage limits: one over five hours and one over a week. API

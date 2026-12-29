@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 81 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 85 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -91,7 +91,14 @@ repository count as two projects. Tasks logged before 0.5.0 have no project.
 ### Plan limits are read after a request
 
 A plan window that fills from another device shows up at the next request here,
-not before. Nothing forecasts when a window will run out.
+not before.
+
+### The plan forecast is a straight line
+
+"Full about 13:40 at this pace" divides what has been used by the time since the
+window began. It takes the window to have begun five hours, or seven days,
+before its reset time, which has not been checked against a live subscription. A
+burst early in a window makes the figure pessimistic.
 
 A task's share of the 5-hour limit is counted from the session's own readings,
 in whole percentage points. Use on another device during the task is counted as
@@ -147,6 +154,9 @@ Listed in `TEST_STRATEGY.md` section 4.
   a subagent on Opus could be moved up to Sonnet. The main chat's model now
   decides.
 - Fixed: choosing list prices in setup left an earlier discount on record.
+- On a subscription, the pane, the band's plan row and the 80% notice say when a
+  plan limit will be full at the pace so far, where that is before it resets.
+  Covered by hook tests; not checked on a live subscription.
 
 ### 0.5.2
 

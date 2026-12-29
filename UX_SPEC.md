@@ -34,7 +34,7 @@ shows that budget instead. Failing that, on a subscription basis, it shows a
 plan window that is 80% or more used:
 
 ```
-▰▰▰▰▰▰▰▱ 5-hour plan limit 85% used · resets 14:30
+▰▰▰▰▰▰▰▱ 5-hour plan limit 85% used · full about 13:40 at this pace · resets 14:30
 ```
 
 ### 2.2 Feedback question

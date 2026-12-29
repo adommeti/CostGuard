@@ -142,6 +142,9 @@ Team reporting is out of scope (section 8).
   pauses and asks: allow the share again, finish on Sonnet, or stop. The share
   is set in setup or with `/spend set window <percent>`. Off by default. Without
   a subscription no plan limit pauses a task.
+- FR-38: On a subscription, where a plan window will be full before it resets at
+  the pace so far, the pane, the band's plan row and the 80% notice say when. A
+  rough figure, and nothing in the first tenth of a window.
 
 ## 5. Non-functional requirements
 

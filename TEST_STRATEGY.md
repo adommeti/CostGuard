@@ -114,6 +114,10 @@ that opens above where the task started; the share a task started with after the
 setting changes; a discount dropped in setup; and, at both the task and the plan
 question, that a subagent on Opus does not get a Haiku chat offered Sonnet.
 
+Added in 0.6.0, for the plan forecast: the time a 5-hour limit will be full, in
+the pane; nothing when it will last until it resets, and nothing in the first
+tenth of a window; the weekly limit, and the forecast in the 80% notice.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
