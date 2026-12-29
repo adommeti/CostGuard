@@ -96,7 +96,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-6" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-13" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-14" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
@@ -119,6 +119,7 @@ const HELP = [
   "                            daily, weekly, monthly (dollars or off),",
   "                            plan (subscription or api), window (percent or off),",
   "                            ask (dollars or off),",
+  "                            steps, minutes (a count for one task, or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
@@ -659,6 +660,9 @@ function taskOf(
     planLast: null,
     planShare: null,
     planAllow: null,
+    stepAllow: null,
+    minuteAllow: null,
+    sent: 0,
     cacheRead: 0,
     cacheWrite: 0,
     fresh: 0,
@@ -696,6 +700,16 @@ async function planFields(
   const now = (await fiveHourOf($))?.percent ?? null;
   return { planStart: now, planLast: now, planShare: c.windowShare, planAllow: c.windowShare };
 }
+
+/** How many requests and minutes a task starting now may take before it pauses, from the settings. */
+const runFields = (c: Config): Pick<Active, "stepAllow" | "minuteAllow"> => ({
+  stepAllow: c.stepLimit,
+  minuteAllow: c.minuteLimit,
+});
+
+/** Whole minutes since the task started, counting a part of one as one. */
+const minutesOf = (a: Active, nowMs: number): number =>
+  Math.max(0, Math.ceil((nowMs - a.startedAt) / 60_000));
 
 /** A notice outside the terminal, for someone who has walked away. Only when turned on. */
 async function tell($: EngineInterface, c: Config, text: string): Promise<void> {
@@ -922,7 +936,10 @@ type Verdict =
       share: number;
       percent: number;
       resetsAt: string | null;
-    };
+    }
+  // `more` is what one further allowance adds: the setting as it now stands.
+  | { kind: "steps"; used: number; more: number }
+  | { kind: "minutes"; used: number; allow: number; more: number };
 
 /** Whether the next model request may go, and if not, which limit is in the way. */
 async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
@@ -954,6 +971,21 @@ async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
           share: a.planShare ?? a.planAllow,
           percent: w.percent,
           resetsAt: w.resetsAt,
+        };
+    }
+    // A loop is caught by how long a task runs, where dollars say little: on a subscription, say.
+    // Counted as they are sent: subagents asking together must not each pass on the
+    // strength of requests that have not come back yet.
+    if (a.stepAllow !== null && a.sent >= a.stepAllow)
+      return { kind: "steps", used: a.sent, more: c.stepLimit ?? a.stepAllow };
+    if (a.minuteAllow !== null) {
+      const now = await $.clock.now();
+      if (now - a.startedAt > a.minuteAllow * 60_000)
+        return {
+          kind: "minutes",
+          used: minutesOf(a, now),
+          allow: a.minuteAllow,
+          more: c.minuteLimit ?? a.minuteAllow,
         };
     }
   }
@@ -993,12 +1025,6 @@ async function choose<K extends string>(
   return { id: hit?.id ?? null, typed: hit ? "" : ans };
 }
 
-/** The first amount in a text: "$1.50" is 1.5 and ".50" is 0.5. Null when there is none, or it is negative. */
-const dollarsIn = (s: string): number | null => {
-  const m = /(-?)\$?(\d+(?:\.\d+)?|\.\d+)/.exec(s);
-  return m && m[1] !== "-" ? Number(m[2]) : null;
-};
-
 /**
  * An amount typed as an answer: "3", "$2.50", "20%", "add 3". Null for anything
  * else, so a sentence that only mentions a number changes nothing.
@@ -1029,8 +1055,7 @@ async function resolveGate(
   model: string,
 ): Promise<"go" | "stop"> {
   const m = fmt(c);
-  const stoppedBy: StopCause =
-    v.kind === "day" || v.kind === "period" || v.kind === "plan" ? v.kind : "task";
+  const stoppedBy: StopCause = v.kind === "ok" || v.kind === "stopped" ? "task" : v.kind;
   const stop = async (why: string) => {
     await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
     $.ui.toast(why);
@@ -1113,6 +1138,42 @@ async function resolveGate(
         `Cost Guard paused the task: it has used about ${v.used}% of the 5-hour plan limit.`,
       );
     }
+    return "go";
+  }
+  if (v.kind === "steps" || v.kind === "minutes") {
+    const isSteps = v.kind === "steps";
+    const unit = isSteps ? "requests" : "minutes";
+    const so = isSteps
+      ? `has made ${v.used} model requests, the most allowed for one task`
+      : `has run for ${v.used} minutes, past the ${v.allow} allowed for one task`;
+    void tell($, c, `Cost Guard: a task is waiting. It ${so}.`);
+    const ans = await choose(
+      $,
+      `Cost Guard: this task ${so}. How should it continue? (Under Other, type how many more ${unit} to allow.)`,
+      [
+        { id: "more", label: `Allow another ${v.more} ${unit}` },
+        { id: "stop", label: "Stop the task" },
+      ],
+      isSteps ? "Request limit" : "Time limit",
+    );
+    const typed = ans?.id === null ? typedAmount(ans.typed) : null;
+    const add =
+      ans?.id === "more" ? v.more : typed === null ? null : Math.max(1, Math.round(typed));
+    if (add === null)
+      return stop(
+        `Cost Guard paused the task after ${v.used} ${isSteps ? "model requests" : unit}.`,
+      );
+    // Counted from where the task now stands. For minutes that is the moment of the
+    // answer, to the second: time spent waiting for it is not taken out of what was
+    // just allowed, and nothing is rounded up into it.
+    const now = await $.clock.now();
+    await update($, active, (x) =>
+      x
+        ? isSteps
+          ? { ...x, stepAllow: x.sent + add }
+          : { ...x, minuteAllow: (now - x.startedAt) / 60_000 + add }
+        : x,
+    );
     return "go";
   }
   if (v.kind === "day") {
@@ -1282,7 +1343,14 @@ function askOnce(fn: () => Promise<"go" | "stop">): Promise<"go" | "stop"> {
 const UNUSUAL_DAY = 2;
 
 /** The longer budget's period, and the plan windows, that an 80% notice has been given for, and the day last called unusual. */
-type Noticed = { period?: string; plans?: Record<string, string>; unusual?: string };
+type Noticed = {
+  period?: string;
+  plans?: Record<string, string>;
+  /** The day the daily budget's 80% notice was last given. */
+  day?: string;
+  /** The day last called unusual. */
+  unusual?: string;
+};
 
 /** Whether two reset times name one plan window. The time can be reported a little differently each read. */
 function isSameWindow(a: string, b: string): boolean {
@@ -1290,72 +1358,101 @@ function isSameWindow(a: string, b: string): boolean {
   return Number.isFinite(x) && Number.isFinite(y) ? Math.abs(x - y) < 10 * 60_000 : a === b;
 }
 
-/** Toasts when a budget or a plan window passes 80%: once a day for the day, once for a longer period or a window. */
+/**
+ * Marks a notice as given, in the store every session shares, and says whether
+ * this session is the one to give it. The mark is written only if nobody has
+ * written since it was read, so two sessions that are due together do not both
+ * give the notice, and neither loses the other's mark. Where the store cannot be
+ * read or written, nothing is given: better silent than said at every request.
+ */
+async function claimNotice(
+  $: EngineInterface,
+  isDue: (seen: Noticed) => boolean,
+  mark: (seen: Noticed) => Noticed,
+): Promise<boolean> {
+  for (let tries = 0; tries < 3; tries += 1) {
+    const held = await $.store.get("noticed", { isVersioned: true }).catch(() => null);
+    if (!held) return false;
+    const seen = held.value && typeof held.value === "object" ? (held.value as Noticed) : {};
+    if (!isDue(seen)) return false;
+    const kept = await $.store
+      .set("noticed", mark(seen), { ifVersion: held.version })
+      .catch(() => null);
+    if (!kept) return false;
+    if (kept.isSet) return true;
+  }
+  return false;
+}
+
+/**
+ * Toasts when a budget or a plan window passes 80%, or a day runs far past the
+ * usual: once for the day, the longer period or the window, whichever session
+ * sees it. A day's spend, a week, a month and a plan window are all shared by
+ * every session open, so what has been said is kept in the store.
+ */
 async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
-  const g = await gateOf($);
   const m = fmt(c);
-  const said = [...g.warned];
+  const say = (text: string) => {
+    $.ui.toast(text);
+    void tell($, c, text);
+  };
+  const { day } = t;
   if (
     c.dailyBudget !== null &&
     t.today >= c.dailyBudget * 0.8 &&
     t.today < c.dailyBudget &&
-    !said.includes("day")
-  ) {
-    said.push("day");
-    const text = `Cost Guard: today is at ${m(t.today)} of the ${m(c.dailyBudget)} daily budget.`;
-    $.ui.toast(text);
-    void tell($, c, text);
-  }
-  if (said.length !== g.warned.length) await update($, gate, () => ({ ...g, warned: said }));
+    (await claimNotice(
+      $,
+      (n) => n.day !== day,
+      (n) => ({ ...n, day }),
+    ))
+  )
+    say(`Cost Guard: today is at ${m(t.today)} of the ${m(c.dailyBudget)} daily budget.`);
 
-  const isPeriodDue = c.period && t.period >= c.period.usd * 0.8 && t.period < c.period.usd;
-  const isPlanDue = t.plan && t.plan.percent >= 80 && t.plan.percent < 100;
   // A day running well past what is usual for this person, with or without a budget.
-  const isUnusual =
-    c.tips && t.usualDay !== null && t.today >= c.alertUsd && t.today > t.usualDay * UNUSUAL_DAY;
-  if (!isPeriodDue && !isPlanDue && !isUnusual) return;
-  // A week, a month or a plan window lasts longer than a day, and a day's spend is
-  // shared by every session open in it, so what has been said of one is kept in the
-  // store, not with this session's answers. If the store cannot be read
-  // or written, nothing is said: better silent than said at every request.
-  const seen = await $.store.get("noticed").then(
-    (v) => (v && typeof v === "object" ? (v as Noticed) : {}),
-    () => null,
-  );
-  if (!seen) return;
-  const now = await $.clock.now();
-  const say = async (next: Noticed, text: string) => {
-    const isKept = await $.store.set("noticed", next).then(
-      () => true,
-      () => false,
-    );
-    if (!isKept) return seen;
-    $.ui.toast(text);
-    void tell($, c, text);
-    return next;
-  };
-  let kept = seen;
-  if (isUnusual && t.usualDay !== null && kept.unusual !== t.day)
-    kept = await say(
-      { ...kept, unusual: t.day },
+  if (
+    c.tips &&
+    t.usualDay !== null &&
+    t.today >= c.alertUsd &&
+    t.today > t.usualDay * UNUSUAL_DAY &&
+    (await claimNotice(
+      $,
+      (n) => n.unusual !== day,
+      (n) => ({ ...n, unusual: day }),
+    ))
+  )
+    say(
       `Cost Guard: today is at about ${m(t.today)}, more than twice a usual day for you (about ${m(t.usualDay)}).`,
     );
+
+  const now = await $.clock.now();
   if (c.period && t.period >= c.period.usd * 0.8 && t.period < c.period.usd) {
     const period = `${c.period.kind}:${periodDays(c.period.kind, now).days[0] ?? ""}`;
-    if (kept.period !== period)
-      kept = await say({ ...kept, period }, `Cost Guard: ${paceLine(t, c)}.`);
+    if (
+      await claimNotice(
+        $,
+        (n) => n.period !== period,
+        (n) => ({ ...n, period }),
+      )
+    )
+      say(`Cost Guard: ${paceLine(t, c)}.`);
   }
+
   // A plan window nearly used up: once for each window.
   const plan = t.plan;
   if (plan && plan.percent >= 80 && plan.percent < 100) {
     // With no reset time to tell one window from the next, the day stands in for it.
     const window = plan.resetsAt ?? `day:${dayOf(now)}`;
-    const was = kept.plans?.[plan.kind];
-    if (was === undefined || !isSameWindow(was, window)) {
+    const isNew = (n: Noticed) => {
+      const was = n.plans?.[plan.kind];
+      return was === undefined || !isSameWindow(was, window);
+    };
+    if (
+      await claimNotice($, isNew, (n) => ({ ...n, plans: { ...n.plans, [plan.kind]: window } }))
+    ) {
       const when = whenOf(plan.resetsAt, now);
       const pace = paceOf(plan, now);
-      await say(
-        { ...kept, plans: { ...kept.plans, [plan.kind]: window } },
+      say(
         `Cost Guard: the ${planName(plan.kind)} plan limit is ${plan.percent}% used${pace ? `, ${pace}` : ""}${when ? `, and resets ${when}` : ""}.`,
       );
     }
@@ -1513,13 +1610,26 @@ function settingsLine(c: Config): string {
       ? ` · a task may use ${c.windowShare}% of the 5-hour plan limit`
       : "";
   const first = c.askAbove !== null ? ` · asks first from ${m(c.askAbove)}` : "";
-  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
+  const run =
+    (c.stepLimit !== null ? ` · ${c.stepLimit} requests a task` : "") +
+    (c.minuteLimit !== null ? ` · ${c.minuteLimit} minutes a task` : "");
+  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
 }
+
+/**
+ * A number that is the whole of what was typed: "25", "$25", "25%", ".50". Null
+ * for anything else. "1,000" and "2.5k" are not read for the number they begin
+ * with: a limit a thousand times too small is worse than being asked again.
+ */
+const wholeNumber = (s: string): number | null => {
+  const m = /^\$?\s*(\d+(?:\.\d+)?|\.\d+)\s*[$%]?$/.exec(s.trim());
+  return m ? Number(m[1]) : null;
+};
 
 /** "off" → null, "$25" or "25" → 25; undefined when it is neither. */
 function amountOf(s: string): number | null | undefined {
   if (/^(off|none|no\b)/i.test(s.trim())) return null;
-  const n = dollarsIn(s);
+  const n = wholeNumber(s);
   return n !== null && n > 0 ? n : undefined;
 }
 
@@ -1593,15 +1703,19 @@ async function runSetup($: EngineInterface): Promise<string> {
     // Something typed here names no plan: how costs are figured stays as it was.
     const pay = plans.find((p) => p.label === said)?.id;
     if (pay === "discount") {
-      const pct = dollarsIn(
+      const pct = wholeNumber(
         await q(
           "What discount do you get off list prices? (Under Other, type a percentage.)",
           ["10%", "20%", "30%"],
           "Discount",
         ),
       );
-      c.basis = "discount";
-      c.discountPct = Math.min(95, Math.max(0, pct ?? 0));
+      // A discount that cannot be read is no discount to count at: nothing changes.
+      // A discount of nothing is list prices, as /spend set discount 0 is.
+      if (pct !== null) {
+        c.basis = pct > 0 ? "discount" : "list";
+        c.discountPct = Math.min(95, pct);
+      }
     } else if (pay === "subscription") c.basis = "subscription";
     else if (pay === "list") {
       // List prices were chosen: a discount on record is given up, not kept for later.
@@ -1646,7 +1760,8 @@ async function runSetup($: EngineInterface): Promise<string> {
       ["No longer budget", "$100 a week", "$300 a month"],
       "Longer",
     );
-    const usd = amountOf(longer);
+    // Here, and only here, a period may follow the amount: "150 week", "$300 a month".
+    const usd = amountOf(longer.trim().replace(/\s+(?:a\s+)?(?:week|month)$/i, ""));
     if (usd === null) c.period = null;
     else if (usd !== undefined) c.period = { kind: /month/i.test(longer) ? "month" : "week", usd };
   } catch {
@@ -1662,7 +1777,7 @@ async function runSetup($: EngineInterface): Promise<string> {
 async function setOne($: EngineInterface, name: string, value: string): Promise<string> {
   const c = { ...(await loadConfig($)) };
   const amount = amountOf(value);
-  const need = `Give an amount or "off", for example /spend set ${name} 25.`;
+  const need = `Give an amount as a plain number, or "off", for example /spend set ${name} 25. A comma or a letter in it is not read.`;
   switch (name) {
     case "task":
       if (/^auto$/i.test(value.trim())) {
@@ -1670,7 +1785,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
         break;
       }
       if (amount === undefined)
-        return 'Give an amount, "auto" or "off", for example /spend set task 5.';
+        return 'Give an amount as a plain number, "auto" or "off", for example /spend set task 5.';
       c.taskLimit = amount;
       c.autoLimit = false;
       break;
@@ -1708,13 +1823,25 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
         return 'Give a percentage or "off", for example /spend set window 20.';
       c.windowShare = amount === null ? null : shareOf(amount);
       break;
+    case "steps":
+    case "minutes": {
+      // A count: the whole of what was typed is a whole number above zero, or it is "off".
+      // "1,000" and "1e2" are not read for the 1 they begin with.
+      const typed = value.trim();
+      const count = /^\d+$/.test(typed) ? Number(typed) : /^(off|none)$/i.test(typed) ? null : 0;
+      if (count === 0 || (count !== null && !Number.isSafeInteger(count)))
+        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "steps" ? 60 : 30}.`;
+      if (name === "steps") c.stepLimit = count;
+      else c.minuteLimit = count;
+      break;
+    }
     case "alert":
       if (amount === undefined || amount === null)
-        return "Give an amount, for example /spend set alert 1.";
+        return "Give an amount as a plain number, for example /spend set alert 1.";
       c.alertUsd = amount;
       break;
     case "discount": {
-      const pct = dollarsIn(value);
+      const pct = wholeNumber(value);
       if (pct === null && amount !== null)
         return 'Give a percentage or "off", for example /spend set discount 20.';
       c.basis = pct ? "discount" : "list";
@@ -1733,10 +1860,16 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
+  // A task that is running takes the new count, from its own start. The other count,
+  // and anything allowed on it at a pause, is left as it stands.
+  if (name === "steps")
+    await update($, active, (x) => (x && !x.isStopped ? { ...x, stepAllow: c.stepLimit } : x));
+  if (name === "minutes")
+    await update($, active, (x) => (x && !x.isStopped ? { ...x, minuteAllow: c.minuteLimit } : x));
   await refreshTotals($, c).catch(() => undefined);
   // A share of the plan limit has nothing to act on without a subscription: say so.
   const idle =
@@ -1903,6 +2036,7 @@ export const register: Register = (on, options) => {
           model: p.model,
           project: await projectOf($),
           ...(await planFields($, c)),
+          ...runFields(c),
         };
         await update($, active, () => task);
       } else {
@@ -1914,6 +2048,7 @@ export const register: Register = (on, options) => {
           isAutoLimit: c.autoLimit,
           project: await projectOf($),
           ...(await planFields($, c)),
+          ...runFields(c),
         };
         await update($, active, () => task);
         // The small model's reading arrives a moment later and sharpens the estimate.
@@ -1968,6 +2103,8 @@ export const register: Register = (on, options) => {
       };
     }
 
+    // This request is going out: count it now, before it is answered.
+    await update($, active, (x) => (x ? { ...x, sent: x.sent + 1 } : x));
     let a = await read($, active);
     if (e.agentId === undefined) {
       // What the main chat runs on, for matching this task to past ones.
@@ -2434,7 +2571,11 @@ export const register: Register = (on, options) => {
             ? "Paused at the weekly or monthly budget."
             : d.stoppedBy === "plan"
               ? "Paused at its share of the plan limit."
-              : `Paused at the ${m(d.limit ?? 0)} limit.`
+              : d.stoppedBy === "steps"
+                ? "Paused at the requests allowed for one task."
+                : d.stoppedBy === "minutes"
+                  ? "Paused at the minutes allowed for one task."
+                  : `Paused at the ${m(d.limit ?? 0)} limit.`
         : isOver
           ? "Went over the estimate."
           : "Came in under the estimate.";

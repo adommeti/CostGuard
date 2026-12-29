@@ -5,7 +5,7 @@ export type TaskKind = "research" | "code" | "debug" | "review" | "docs" | "data
 export type Size = "small" | "medium" | "large";
 
 /** Which limit a task was stopped at, or "cancelled" when the person chose not to start it. */
-export type StopCause = "task" | "day" | "period" | "plan" | "cancelled";
+export type StopCause = "task" | "day" | "period" | "plan" | "steps" | "minutes" | "cancelled";
 
 /** The user's settings, kept across sessions. */
 export type Config = {
@@ -26,6 +26,10 @@ export type Config = {
    * Enterprise use has no such limit, so it is ignored off a subscription.
    */
   windowShare: number | null;
+  /** The most model requests one task may make before it pauses and asks, subagents' included; null for no limit. */
+  stepLimit: number | null;
+  /** The most minutes one task may run before it pauses and asks; null for no limit. */
+  minuteLimit: number | null;
   /** The band shows for tasks estimated at or above this. */
   alertUsd: number;
   emoji: boolean;
@@ -107,6 +111,12 @@ export type Active = {
   planShare: number | null;
   /** How many percentage points the task may use before it pauses: the share, plus what was allowed at pauses. */
   planAllow: number | null;
+  /** How many model requests the task may make before it pauses: the limit, plus what was allowed at pauses. Null for no limit. */
+  stepAllow: number | null;
+  /** How many minutes from its start the task may run before it pauses, which need not be whole. Null for no limit. */
+  minuteAllow: number | null;
+  /** Model requests sent for the task, those not yet answered among them. `steps` counts the ones that came back. */
+  sent: number;
   /** Input tokens across every request of the task, subagents included: read from the cache, written to it, and neither. */
   cacheRead: number;
   cacheWrite: number;

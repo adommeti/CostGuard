@@ -59,11 +59,25 @@ function world(on: any, answers: string[] = []) {
     failSet: null as null | string,
     /** A store key that cannot be read. */
     failGet: null as null | string,
+    /** While set, a model request does not come back until this settles. */
+    hold: null as null | Promise<void>,
+    /** How many times each store key has been written, as the engine's versions count. */
+    versions: {} as Record<string, number>,
+    /** What another session does, once, just after this one has read a store key with its version. */
+    afterVersionedGet: null as null | (() => void),
+    /** Writes a store key as another session would. */
+    put(key: string, value: unknown) {
+      w.versions[key] = versionOf(key) + 1;
+      w.store[key] = value;
+    },
     /** Something that happens while a question is open, before it is answered. */
     whileAsked: null as null | (() => Promise<void>),
     /** A prompt the mod sends is refused. */
     dropSubmit: false,
   };
+  // A key a test set directly stands at version 1; one never set, at 0.
+  const versionOf = (key: string): number =>
+    w.versions[key] ?? (w.store[key] === undefined ? 0 : 1);
   on("command.register", () => ({ value: { command: "spend" } }));
   on("ui.open", (_: unknown, e: any) => {
     if (w.failOpen) throw new Error("the pane cannot be opened");
@@ -104,12 +118,21 @@ function world(on: any, answers: string[] = []) {
   }));
   on("store.get", (_: unknown, e: any) => {
     if (e.key === w.failGet) throw new Error("the store cannot be read");
-    return { value: w.store[e.key] };
+    if (!e.isVersioned) return { value: w.store[e.key] };
+    const read = { value: w.store[e.key], version: versionOf(e.key) };
+    const then = w.afterVersionedGet;
+    w.afterVersionedGet = null;
+    then?.();
+    return read;
   });
   on("store.set", (_: unknown, e: any) => {
     if (e.key === w.failSet) throw new Error("the store cannot be written");
+    const at = versionOf(e.key);
+    if (e.ifVersion !== undefined && e.ifVersion !== at)
+      return { value: { isSet: false, version: at } };
+    w.versions[e.key] = at + 1;
     w.store[e.key] = e.value;
-    return { value: undefined };
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: at + 1 } };
   });
   on("store.delete", (_: unknown, e: any) => {
     delete w.store[e.key];
@@ -124,6 +147,7 @@ function world(on: any, answers: string[] = []) {
     w.modelCalls += 1;
     w.models.push(e.model);
     w.efforts.push(e.effort);
+    if (w.hold) await w.hold;
     w.usd += w.stepUsd; // each model request costs $1.20 unless a test says otherwise
     return {
       turnId: e.turnId,
@@ -3637,4 +3661,299 @@ test("after the clocks go forward, a month still counts today", async ($, on) =>
   // $390 was left as the day began, for the 22 days from the 10th to the 31st: $17.73.
   expect(await ui.find({ type: "Text", text: /Safe to spend today: \$17\.73/ })).toBeTruthy();
   await ui.unmount();
+});
+
+// ---------------------------------------------------------------- 0.6.0: limits for a task left to run
+
+const dailyNotices = (w: any) =>
+  w.toasts.filter((t: string) => t.includes("of the $10.00 daily budget"));
+
+test("the daily budget's 80% notice is given once a day, whichever session sees it", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10 };
+  w.stepUsd = 4;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $4.00: under 80%
+  expect(dailyNotices(w).length).toBe(0);
+  await step($, 1); // $8.00: at 80%
+  expect(dailyNotices(w)).toEqual(["Cost Guard: today is at $8.00 of the $10.00 daily budget."]);
+  // Kept where every session reads it, not with this one.
+  expect((w.store.noticed as any).day).toBe("2025-11-24");
+});
+
+test("a daily notice another session gave today is not given again", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10 };
+  w.store.noticed = { day: "2025-11-24" };
+  w.stepUsd = 8;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $8.00
+  expect(dailyNotices(w).length).toBe(0);
+  await finish($);
+  // The next day starts from nothing, and reaches 80% again.
+  w.now += DAY;
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(dailyNotices(w).length).toBe(1);
+});
+
+test("two sessions reaching 80% of the day together give the notice once", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10 };
+  w.stepUsd = 8;
+  // The other session marks the notice as given between this one's read and its write.
+  w.afterVersionedGet = () => w.put("noticed", { day: "2025-11-24" });
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(dailyNotices(w).length).toBe(0);
+});
+
+test("a notice marked while another session marks a different one keeps both marks", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10 };
+  w.stepUsd = 8;
+  // The other session has just given the week's notice.
+  w.afterVersionedGet = () => w.put("noticed", { period: "week:2025-11-24" });
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(dailyNotices(w).length).toBe(1);
+  expect(w.store.noticed).toEqual({ period: "week:2025-11-24", day: "2025-11-24" });
+});
+
+const MINUTE = 60_000;
+
+test("a task pauses after the requests it is allowed, and asks", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, stepLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe("");
+  expect(await step($, 3)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(3);
+  expect(w.asked[0]).toContain("has made 3 model requests, the most allowed for one task");
+  expect(w.options[0]).toEqual(["Allow another 3 requests", "Stop the task"]);
+  await finish($);
+  expect(d.ledger).toContain('"stoppedBy":"steps"');
+});
+
+test('"Allow another 3 requests" lets the task carry on in place, for that many', async ($, on) => {
+  const w = world(on, ["Allow another 3 requests"]);
+  w.store.config = { taskLimit: null, stepLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 6; i += 1) expect(await step($, i)).toBe(""); // asked before the fourth
+  // Six made. Nobody answers the second question.
+  expect(await step($, 6)).toContain("Cost Guard paused this task");
+  expect(w.asked.length).toBe(2);
+  expect(w.modelCalls).toBe(6);
+});
+
+test("a subagent's requests count toward the task's, and a typed number allows that many more", async ($, on) => {
+  const w = world(on, ["5"]);
+  w.store.config = { taskLimit: null, stepLimit: 2 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await subStep($, "sonnet"); // two requests made
+  for (let i = 1; i < 6; i += 1) expect(await step($, i)).toBe(""); // asked once, then five more
+  expect(w.asked.length).toBe(1);
+  expect(await step($, 6)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(7);
+});
+
+test("a task pauses after the minutes it is allowed, and asks", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, minuteLimit: 30 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.now += 29 * MINUTE;
+  expect(await step($, 1)).toBe("");
+  w.now += 2 * MINUTE; // 31 minutes since it started
+  expect(await step($, 2)).toContain("Cost Guard paused this task");
+  expect(w.asked[0]).toContain("has run for 31 minutes, past the 30 allowed for one task");
+  expect(w.options[0]).toEqual(["Allow another 30 minutes", "Stop the task"]);
+  await finish($);
+  expect(d.ledger).toContain('"stoppedBy":"minutes"');
+});
+
+test("time spent waiting for an answer is not taken out of the minutes allowed", async ($, on) => {
+  const w = world(on, ["Allow another 30 minutes"]);
+  w.store.config = { taskLimit: null, minuteLimit: 30 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.now += 31 * MINUTE;
+  // The question waits two hours for its answer.
+  w.whileAsked = async () => {
+    w.now += 120 * MINUTE;
+  };
+  expect(await step($, 1)).toBe("");
+  w.whileAsked = null;
+  w.now += 29 * MINUTE;
+  expect(await step($, 2)).toBe(""); // 29 of the 30 more
+  w.now += 2 * MINUTE;
+  expect(await step($, 3)).toContain("Cost Guard paused this task");
+  expect(w.asked.length).toBe(2);
+});
+
+test("/spend set steps and minutes save, show in the settings, and turn off", async ($, on) => {
+  const w = world(on);
+  let out = (await $.command.run(spend("set steps 60"))).text;
+  expect(out).toContain("60 requests a task");
+  out = (await $.command.run(spend("set minutes 30"))).text;
+  expect(out).toContain("60 requests a task");
+  expect(out).toContain("30 minutes a task");
+  expect((w.store.config as any).stepLimit).toBe(60);
+  expect((w.store.config as any).minuteLimit).toBe(30);
+  out = (await $.command.run(spend("set steps off"))).text;
+  expect(out).not.toContain("requests a task");
+  expect((w.store.config as any).stepLimit).toBe(null);
+  // A count is a whole number above zero.
+  expect((await $.command.run(spend("set steps 0"))).text).toContain("whole number");
+  expect((await $.command.run(spend("set minutes 2.5"))).text).toContain("whole number");
+  expect((w.store.config as any).minuteLimit).toBe(30);
+});
+
+test("a step limit set while a task runs reaches that task", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1);
+  await $.command.run(spend("set steps 2"));
+  expect(await step($, 2)).toContain("Cost Guard paused this task");
+  expect(w.asked[0]).toContain("has made 2 model requests");
+});
+
+test("the exported dashboard says which limit a task was paused at", async ($, on) => {
+  world(on);
+  const rows = [
+    logged({ actual: 1, isStopped: true, stoppedBy: "steps", text: "looped" }),
+    logged({ actual: 2, isStopped: true, stoppedBy: "minutes", text: "ran long" }),
+  ];
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${rows.join("\n")}\n` });
+  await $.command.run(spend("export"));
+  const html = f[`${DATA}/dashboard.html`] ?? "";
+  expect(html).toContain("paused at request limit");
+  expect(html).toContain("paused at time limit");
+});
+
+test("a request still in flight counts toward the requests a task is allowed", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { taskLimit: null, stepLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1);
+  // Two subagents ask at once. The first is the third request, and has not come back.
+  let release = () => {};
+  w.hold = new Promise<void>((done) => (release = done));
+  const first = subStep($, "sonnet");
+  await settle();
+  const second = subStep($, "sonnet");
+  await settle();
+  release();
+  w.hold = null;
+  await Promise.all([first, second]);
+  expect(w.asked.length).toBe(1);
+  expect(w.modelCalls).toBe(3);
+});
+
+test("changing the minutes allowed leaves requests already allowed at a pause", async ($, on) => {
+  const w = world(on, ["Allow another 3 requests"]);
+  w.store.config = { taskLimit: null, stepLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // asked before the fourth: six allowed now
+  await $.command.run(spend("set minutes 30"));
+  expect(await step($, 4)).toBe("");
+  expect(w.asked.length).toBe(1);
+});
+
+test("a minute allowed at a pause is a minute, not the rest of this one and the next", async ($, on) => {
+  const w = world(on, ["1"]);
+  w.store.config = { taskLimit: null, minuteLimit: 30 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.now += 30 * MINUTE + 1000; // answered one second past the half hour
+  expect(await step($, 1)).toBe("");
+  w.now += 59_000; // 59 seconds of the minute
+  expect(await step($, 2)).toBe("");
+  w.now += 2000; // a second past it
+  expect(await step($, 3)).toContain("Cost Guard paused this task");
+});
+
+test("a count that is not written as a whole number is not half-read", async ($, on) => {
+  const w = world(on);
+  expect((await $.command.run(spend("set steps 1,000"))).text).toContain("whole number");
+  expect((await $.command.run(spend("set minutes 1e2"))).text).toContain("whole number");
+  expect((await $.command.run(spend("set steps 60 or so"))).text).toContain("whole number");
+  expect(w.store.config).toBe(undefined);
+});
+
+// ---------------------------------------------------------------- 0.6.0: amounts read whole
+
+test("an amount is read whole or not at all", async ($, on) => {
+  const w = world(on);
+  // A comma or a letter in it: not read for the number it begins with.
+  for (const typed of ["daily 1,000", "task 2.5k", "weekly 1 000", "ask 10 or so", "alert 1,5"])
+    expect((await $.command.run(spend(`set ${typed}`))).text).toContain("plain number");
+  expect((await $.command.run(spend("set discount 12,5"))).text).toContain("percentage");
+  expect(w.store.config).toBe(undefined);
+});
+
+test("amounts written the usual ways are still read", async ($, on) => {
+  const w = world(on);
+  await $.command.run(spend("set daily $25"));
+  await $.command.run(spend("set task 7.50$"));
+  await $.command.run(spend("set ask .50"));
+  await $.command.run(spend("set window 20%"));
+  await $.command.run(spend("set discount 15%"));
+  const c = w.store.config as any;
+  expect([c.dailyBudget, c.taskLimit, c.askAbove, c.windowShare, c.discountPct]).toEqual([
+    25, 7.5, 0.5, 20, 15,
+  ]);
+  await $.command.run(spend("set daily off"));
+  expect((w.store.config as any).dailyBudget).toBe(null);
+});
+
+test("in setup, an amount typed with a comma changes nothing, and a longer budget is still read", async ($, on) => {
+  const w = world(on, ["API or Enterprise at list prices", "$5", "1,000", "150 week"]);
+  w.store.config = { dailyBudget: 40 };
+  await $.command.run(spend("setup"));
+  const c = w.store.config as any;
+  expect(c.dailyBudget).toBe(40); // not $1
+  expect(c.period).toEqual({ kind: "week", usd: 150 });
+});
+
+test("in setup, a discount that cannot be read leaves how costs are figured", async ($, on) => {
+  const w = world(on, [
+    "API or Enterprise with a discount",
+    "12,5",
+    "$5",
+    "No daily budget",
+    "No longer budget",
+  ]);
+  await $.command.run(spend("setup"));
+  const c = w.store.config as any;
+  expect(c.basis).toBe("list");
+  expect(c.discountPct).toBe(0);
+});
+
+test("a period named after an amount is read only where a longer budget is asked for", async ($, on) => {
+  const w = world(on);
+  expect((await $.command.run(spend("set daily 150 week"))).text).toContain("plain number");
+  expect((await $.command.run(spend("set weekly 400 month"))).text).toContain("plain number");
+  expect(w.store.config).toBe(undefined);
+});
+
+test("in setup, a discount of nothing ends a discount", async ($, on) => {
+  const w = world(on, [
+    "API or Enterprise with a discount",
+    "0%",
+    "$5",
+    "No daily budget",
+    "No longer budget",
+  ]);
+  w.store.config = { basis: "discount", discountPct: 20 };
+  await $.command.run(spend("setup"));
+  const c = w.store.config as any;
+  expect(c.basis).toBe("list");
+  expect(c.discountPct).toBe(0);
 });

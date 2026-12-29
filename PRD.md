@@ -64,6 +64,12 @@ Team reporting is out of scope (section 8).
   an answer is never read for a number or a word it happens to contain.
 - FR-9: The task continues in place after an answer. Stop, or dismissing the
   question, ends the turn with a message.
+- FR-41: A task can be limited by how many model requests it makes
+  (`/spend set steps 60`) and by how many minutes it runs
+  (`/spend set minutes 30`), for work where dollars say little, as on a
+  subscription. Both are off by default. Subagents' requests count. At either
+  limit the task pauses and asks: allow as many again, or stop. The ledger
+  records which limit stopped a task.
 
 ### 4.4 Cost basis
 

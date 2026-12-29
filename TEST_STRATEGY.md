@@ -212,6 +212,29 @@ and allowance two days after the clocks go forward, which fails without its fix
 only in a zone that changes its clocks that month. The suite was run in five
 zones for this change.
 
+Added in 0.6.0, for the daily budget's notice: given once at 80%, with the day
+kept in the store; not given again where another session gave it; given again
+the next day; another session marking the same notice, or a different one,
+between this session's read and its write. The test store carries versions for
+this, as the engine's does.
+
+Added in 0.6.0, for step and time limits: a pause at the requests allowed and at
+the minutes allowed, each with its question, its options and its line in the
+ledger; carrying on in place for as many again; a subagent's requests counted; a
+typed number; time spent waiting at the question; the two settings saved, shown
+and turned off, and a count that is not a whole number; a limit set while a task
+runs; the exported dashboard's wording for each; a second subagent asking while
+the request that reached the limit is still in flight; one count changed while
+the other holds an allowance from a pause; a minute allowed a second past the
+half hour; counts written as `1,000`, `1e2` and `60 or so`.
+
+Added in 0.6.0, for amounts: `1,000`, `2.5k`, `1 000`, `10 or so` and `1,5`
+refused for each kind of setting, and a discount of `12,5`; `$25`, `7.50$`,
+`.50`, `20%` and `off` still read; in setup, a daily budget typed with a comma
+left as it was, a longer budget typed as `150 week` read, and a discount that
+cannot be read changing nothing; `150 week` refused as a daily budget; a
+discount of `0%` in setup ending a discount.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -230,9 +253,10 @@ next change that touches its area.
 - HTML escaping in the exported dashboard.
 - Parallel subagents sharing one pause question.
 - The plan-limit row in the band, and reset times in the pane.
-- Whether a session with no screen reports its pane as not placed, or fails to
-  open it. Both are handled and tested against the harness; which one happens
-  has not been seen.
+- A session with no screen answers a pane's opening with "not placed", by the
+  engine's own description of the call. Both that and a failure to open are
+  handled and tested against the harness; the live run on 2026-12-29 showed the
+  text reply and not which of the two led to it.
 - `session.start` cannot be driven to its end in the harness: the prices test
   catches the error it ends in.
 - A failed write during an export.
