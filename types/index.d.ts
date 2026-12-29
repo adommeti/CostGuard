@@ -110,6 +110,18 @@ export type Active = {
   saved: number;
   /** What writing to the cache cost over uncached input, in dollars. */
   premium: number;
+  /** Model requests made for the task, and how many of them were a subagent's. */
+  steps: number;
+  subSteps: number;
+  /** Output tokens across every request. */
+  out: number;
+  /**
+   * Rough dollars priced from token counts, for working out shares only: all
+   * requests, subagents' requests, and the costliest single request.
+   */
+  rough: number;
+  subRough: number;
+  topRough: number;
 };
 
 /** The finished task's summary, shown once. */
@@ -158,6 +170,14 @@ export type LedgerRow = {
   fresh?: number;
   saved?: number;
   premium?: number;
+  /** Model requests made for the task, and how many were a subagent's. */
+  steps?: number;
+  subSteps?: number;
+  /** Output tokens across every request. */
+  out?: number;
+  /** Rough shares of the task's cost, from 0 to 1: subagents' requests, and the costliest single request. */
+  subShare?: number;
+  topShare?: number;
 };
 
 /**

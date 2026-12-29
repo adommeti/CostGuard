@@ -68,13 +68,13 @@ import {
   tierOf,
 } from "./history";
 import { digestOf, isRoutine } from "./history";
-import { isCustom, isKnown, loadPrices, priceOf, ratioOf } from "./pricing";
+import { costOf, isCustom, isKnown, loadPrices, priceOf, ratioOf } from "./pricing";
 import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-5" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-10" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-11" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
@@ -97,6 +97,7 @@ const HELP = [
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
+  "  /spend why                where the last task's money went",
   "  /spend report             14-day dashboard in the pane",
   "  /spend export             save the dashboard as an HTML page and open it",
   "  /spend export json | csv  save tasks and daily totals as files for other tools",
@@ -460,6 +461,12 @@ function taskOf(
     fresh: 0,
     saved: 0,
     premium: 0,
+    steps: 0,
+    subSteps: 0,
+    out: 0,
+    rough: 0,
+    subRough: 0,
+    topRough: 0,
   };
 }
 
@@ -546,6 +553,12 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.fresh ? { fresh: a.fresh } : {}),
     ...(a.saved ? { saved: Math.round(a.saved * 10_000) / 10_000 } : {}),
     ...(a.premium ? { premium: Math.round(a.premium * 10_000) / 10_000 } : {}),
+    ...(a.steps ? { steps: a.steps } : {}),
+    ...(a.subSteps ? { subSteps: a.subSteps } : {}),
+    ...(a.out ? { out: a.out } : {}),
+    ...(a.rough > 0
+      ? { subShare: round2(a.subRough / a.rough), topShare: round2(a.topRough / a.rough) }
+      : {}),
   };
   await appendLine($, `${await dataDir($)}/ledger.jsonl`, JSON.stringify(row)).catch(
     () => undefined,
@@ -1079,6 +1092,44 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
   );
 }
 
+/** Where the last finished task's money went, in a few lines. */
+async function whyLast($: EngineInterface): Promise<string> {
+  const m = fmt(await loadConfig($));
+  const r = (await readJsonLines<LedgerRow>($, `${await dataDir($)}/ledger.jsonl`)).at(-1);
+  if (!r) return "No finished task to explain yet.";
+  const lines = [`Last task: ${short(r.text, 80)}`];
+  if (!r.steps) {
+    lines.push(
+      `${m(r.actual)}, estimated at ${m(r.p50)}. It was logged before 0.6.0, so no breakdown was recorded.`,
+    );
+    return lines.join("\n");
+  }
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+  const subs = r.subSteps
+    ? `, ${r.subSteps} by ${r.subSteps === 1 ? "a subagent" : "subagents"}${r.subShare !== undefined ? `, about ${pct(r.subShare)} of the cost` : ""}`
+    : "";
+  lines.push(
+    `${m(r.actual)} over ${r.steps} request${r.steps === 1 ? "" : "s"}${subs}. Estimate ${m(r.p50)}.`,
+  );
+  if (r.topShare !== undefined && r.steps > 1)
+    lines.push(`The costliest request was about ${pct(r.topShare)} of it.`);
+  const [fromCache, toCache, fresh] = [r.cacheRead ?? 0, r.cacheWrite ?? 0, r.fresh ?? 0];
+  const input = fromCache + toCache + fresh;
+  if (input > 0)
+    lines.push(
+      `Input: ${pct(fromCache / input)} read from the cache, ${pct(toCache / input)} written to it, ${pct(fresh / input)} new${r.out ? `; ${Math.round(r.out / 1000)}k tokens of output` : ""}.`,
+    );
+  if (r.ctx)
+    lines.push(
+      `Largest context: ${Math.round(r.ctx / 1000)}k tokens${r.reread ? `, and re-reading it cost about ${m(r.reread)}` : ""}.`,
+    );
+  if (r.subShare !== undefined)
+    lines.push(
+      "Shares are rough, priced from token counts. The total is Claude Code's own figure.",
+    );
+  return lines.join("\n");
+}
+
 // ---------------------------------------------------------------- settings
 
 function settingsLine(c: Config): string {
@@ -1330,7 +1381,7 @@ export const register: Register = (on, options) => {
       name: "spend",
       description: "Cost Guard: see spend and budgets, estimate a task, or change limits",
       argumentHint:
-        "[$limit] <task> | limit <amount> | setup | set | report | export [json|csv] | learn | forget | stop | help",
+        "[$limit] <task> | limit <amount> | why | setup | set | report | export [json|csv] | learn | forget | stop | help",
     });
     // The person's own prices, if they keep a file of them. A bad file is set aside, never in the way.
     const prices = await loadPrices($, `${await dataDir($)}/prices.json`).catch(() => "none");
@@ -1402,6 +1453,7 @@ export const register: Register = (on, options) => {
     // "/spend limit 10": an amount or "off" and nothing else. Other words after "limit" are a task.
     const lim = /^limit(?:\s+(\$?\d+(?:\.\d+)?\$?|off|none))?$/i.exec(args);
     if (lim) return say(await limitNow($, lim[1]));
+    if (word === "why") return say(await whyLast($));
     if (word === "stop") {
       await update($, active, () => null);
       return say("Cost Guard stopped watching the current task.");
@@ -1554,6 +1606,9 @@ export const register: Register = (on, options) => {
       const saved = known ? read * Math.max(0, known.input - known.cacheRead) * each : 0;
       // A cache write costs a quarter more than plain input at the usual five-minute lifetime.
       const premium = known ? written * known.input * 0.25 * each : 0;
+      // What this request would cost by its tokens. Only ever used as a share of the task.
+      const rough = all ? costOf(all.model, all) : 0;
+      const isSub = e.agentId !== undefined;
       await update($, active, (x) =>
         x && x.turnId === task.turnId
           ? {
@@ -1569,6 +1624,12 @@ export const register: Register = (on, options) => {
               fresh: x.fresh + (all?.input_tokens ?? 0),
               saved: x.saved + saved,
               premium: x.premium + premium,
+              steps: x.steps + 1,
+              subSteps: x.subSteps + (isSub ? 1 : 0),
+              out: x.out + (all?.output_tokens ?? 0),
+              rough: x.rough + rough,
+              subRough: x.subRough + (isSub ? rough : 0),
+              topRough: Math.max(x.topRough, rough),
             }
           : x,
       );

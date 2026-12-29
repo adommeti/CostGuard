@@ -1950,3 +1950,60 @@ test("a Sonnet offer answered at the ask-first question is not offered again in 
   await band.unmount();
   expect((w.store.tips as any).model).toEqual({ yes: 1, no: 0 });
 });
+
+// ---------------------------------------------------------------- 0.6.0: where a task's money went
+
+test("/spend why says where the last task's money went", async ($, on) => {
+  const w = world(on);
+  folder(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the failing login test" });
+  // Two requests by the main chat on Opus 5.5: 100k new input tokens at $4 a million is $0.40 each.
+  w.usage = {
+    input_tokens: 100_000,
+    output_tokens: 0,
+    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    model: "claude-opus-5-5",
+  };
+  await step($, 0);
+  await step($, 1);
+  // One request by a subagent on Sonnet 5.5: 600k read from the cache at $0.10 a million is
+  // $0.06, 400k new at $2 is $0.80, and 20k of output at $10 is $0.20: $1.06.
+  w.usage = {
+    input_tokens: 400_000,
+    output_tokens: 20_000,
+    cache_read_input_tokens: 600_000,
+    cache_creation_input_tokens: 0,
+    model: "claude-sonnet-5-5",
+  };
+  await subStep($, "sonnet");
+  await finish($);
+  const out = (await $.command.run(spend("why"))).text;
+  expect(out).toContain("fix the failing login test");
+  // The total is the session's figure: three requests at $1.20.
+  expect(out).toContain("$3.60 over 3 requests");
+  // By price, the subagent's request was $1.06 of $1.86: 57%. It was also the costliest request.
+  expect(out).toContain("1 by a subagent, about 57% of the cost");
+  expect(out).toContain("costliest request was about 57%");
+  // Input tokens: 600k from the cache and 600k new, of 1.2M.
+  expect(out).toContain("50% read from the cache");
+  expect(out).toContain("20k tokens of output");
+});
+
+test("/spend why with nothing finished says so, and more words after it are a task to estimate", async ($, on) => {
+  world(on);
+  folder(on);
+  expect((await $.command.run(spend("why"))).text).toContain("No finished task");
+  const out = await $.command.run(spend("why does the nightly build fail"));
+  expect(out.text).toContain("Estimate for this");
+});
+
+test("/spend why about a task logged before 0.6.0 gives its cost and says there is no breakdown", async ($, on) => {
+  world(on);
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${logged({ actual: 2.4, tier: "opus" })}\n` });
+  const out = (await $.command.run(spend("why"))).text;
+  expect(out).toContain("tidy the parser");
+  expect(out).toContain("$2.40");
+  expect(out).toContain("no breakdown was recorded");
+});
