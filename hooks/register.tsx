@@ -72,7 +72,7 @@ const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shap
 const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-6" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
-const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-1" });
+const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
 const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-2" });
 const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-1" });
 
@@ -369,12 +369,15 @@ async function answerNudge(
   }
   await $.store.set("tally", { ...t, dismissed: 0 }).catch(() => undefined);
   if (choice === "one-off") {
-    // An unusual task should not move future estimates.
-    await dropSample($, n.actual, n.day).catch(() => undefined);
+    // An unusual task should not move future estimates. A paused task never did:
+    // it was not learned from, so there is nothing of its own to take back.
+    if (n.why !== "paused") await dropSample($, n.kind, n.actual, n.day).catch(() => undefined);
     $.ui.toast("Noted: that task will not change future estimates.");
   } else if (choice === "off") {
-    // The estimate was wrong: let this task count three times over.
-    await addSample($, { kind: n.kind, usd: n.actual, day: n.day }, 2).catch(() => undefined);
+    // The estimate was wrong: let this task count three times over, as it was learned.
+    await addSample($, { kind: n.kind, usd: n.actual, day: n.day, ...n.learned }, 2).catch(
+      () => undefined,
+    );
     $.ui.toast(`Noted: estimates for ${n.kind} tasks will move toward this one.`);
   } else {
     await noteLowLimit($);
@@ -496,17 +499,20 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   await appendLine($, `${await dataDir($)}/ledger.jsonl`, JSON.stringify(row)).catch(
     () => undefined,
   );
+  // A task is learned under the model and effort it ran on. One that changed
+  // part-way cost what neither would have, so it is learned under neither.
+  const isOneModel = a.model === null || tierOf(a.model) === a.tier;
+  const isOneEffort = a.effortTo === null || a.effortTo === a.effort;
+  const learned = {
+    ...(a.size ? { size: a.size } : {}),
+    ...(a.tier && isOneModel ? { tier: a.tier } : {}),
+    ...(a.effort && isOneEffort ? { effort: a.effort } : {}),
+  };
   // A task that was stopped or cut short did not cost what it would have: it teaches nothing.
   if (!a.isStopped && !isAborted) {
-    const sample = {
-      kind: a.kind,
-      usd: actual,
-      day: row.day,
-      ...(a.size ? { size: a.size } : {}),
-      ...(a.tier ? { tier: a.tier } : {}),
-      ...(a.effort ? { effort: a.effort } : {}),
-    };
-    await addSample($, sample).catch(() => undefined);
+    await addSample($, { kind: a.kind, usd: actual, day: row.day, ...learned }).catch(
+      () => undefined,
+    );
     // Remember how far off the likely figure was, to correct estimates with little history.
     const calib = (await $.store.get("calib").catch(() => undefined)) as Calib | undefined;
     await $.store
@@ -532,7 +538,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
           ? "under"
           : null;
   await update($, nudge, (): Nudge | null =>
-    c.feedback && why ? { why, actual, p50: a.p50, kind: a.kind, day: row.day } : null,
+    c.feedback && why ? { why, actual, p50: a.p50, kind: a.kind, day: row.day, learned } : null,
   );
   // A switch offered for this task is over with it; an info tip stays through one more task.
   const old = await read($, tip);
@@ -830,6 +836,13 @@ function amountOf(s: string): number | null | undefined {
   return n !== null && n > 0 ? n : undefined;
 }
 
+/** "on" → true, "off" → false; undefined when it is neither. */
+function switchOf(s: string): boolean | undefined {
+  const v = s.trim().toLowerCase();
+  if (/^(on|yes|true)$/.test(v)) return true;
+  return /^(off|no|false)$/.test(v) ? false : undefined;
+}
+
 async function runSetup($: EngineInterface): Promise<string> {
   const c = { ...(await loadConfig($)) };
   const q = (question: string, options: string[], header: string) =>
@@ -900,11 +913,17 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       c.dailyBudget = amount;
       break;
     case "weekly":
-    case "monthly":
+    case "monthly": {
       if (amount === undefined) return need;
-      c.period =
-        amount === null ? null : { kind: name === "weekly" ? "week" : "month", usd: amount };
+      const kind = name === "weekly" ? "week" : "month";
+      if (amount !== null) c.period = { kind, usd: amount };
+      else if (c.period && c.period.kind !== kind) {
+        // The two share one setting: turning off the one that is not set must leave the other.
+        const other = kind === "week" ? "monthly" : "weekly";
+        return `No ${name} budget is set. The ${other} budget of ${fmt(c)(c.period.usd)} stands; remove it with /spend set ${other} off.`;
+      } else c.period = null;
       break;
+    }
     case "alert":
       if (amount === undefined || amount === null)
         return "Give an amount, for example /spend set alert 1.";
@@ -919,20 +938,16 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     case "emoji":
-      c.emoji = /^(on|yes|true)$/i.test(value.trim());
-      break;
     case "sizing":
-      c.sizing = /^(on|yes|true)$/i.test(value.trim());
-      break;
     case "feedback":
-      c.feedback = /^(on|yes|true)$/i.test(value.trim());
-      break;
     case "tips":
-      c.tips = /^(on|yes|true)$/i.test(value.trim());
+    case "notify": {
+      // A typo must not read as "off".
+      const isOn = switchOf(value);
+      if (isOn === undefined) return `Give on or off, for example /spend set ${name} on.`;
+      c[name] = isOn;
       break;
-    case "notify":
-      c.notify = /^(on|yes|true)$/i.test(value.trim());
-      break;
+    }
     default:
       return "Settings: task, daily, weekly, monthly, alert, discount, emoji, sizing, feedback, tips, notify. For how you pay, use /spend setup.";
   }
@@ -961,8 +976,10 @@ export const register: Register = (on, options) => {
     await refreshTotals($, c).catch(() => undefined);
     if ((await $.store.get("welcomed").catch(() => true)) !== true) {
       await $.store.set("welcomed", true).catch(() => undefined);
+      const limit =
+        c.taskLimit === null ? "no task limit" : `${fmt(c)(c.taskLimit)} limit per task`;
       $.ui.toast(
-        `Cost Guard is on: list prices, ${fmt(c)(c.taskLimit ?? 0)} limit per task. Type /spend setup to change it.`,
+        `Cost Guard is on: counting at ${basisLabel(c)}, ${limit}. Type /spend setup to change it.`,
       );
     }
     return next(e);
@@ -1107,9 +1124,13 @@ export const register: Register = (on, options) => {
       if (!l || l.model !== e.model || l.effort !== effort)
         await update($, last, () => ({ model: e.model, effort }));
       if (a && a.tier === null) {
-        const tier = tierOf(e.model) ?? null;
-        a = { ...a, tier, effort };
-        await update($, active, (x) => (x && x.turnId === a!.turnId ? { ...x, tier, effort } : x));
+        // What the task's first request goes out on, which a hand-off made before it decides.
+        const tier = tierOf(a.model ?? e.model) ?? null;
+        const sent = a.effortTo ?? effort;
+        a = { ...a, tier, effort: sent };
+        await update($, active, (x) =>
+          x && x.turnId === a!.turnId ? { ...x, tier, effort: sent } : x,
+        );
       }
     }
     const before = a ? await spentOf($, c, a) : 0;
