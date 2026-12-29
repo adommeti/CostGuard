@@ -201,6 +201,11 @@ tasks, and up to three habits with a rough weekly saving.
 and the week is shown by project, by the folder's name. Tasks from before 0.5.0
 have no project.
 
+**By model and effort.** The week is also shown by model family and by effort
+level, so you can see what each costs you in practice. A task that changed model
+part-way is counted as "mixed", and a task logged before these were recorded as
+"unknown".
+
 **Prompt cache.** The report shows what share of your input was read from the
 prompt cache over the last seven days, roughly what that saved against uncached
 input, and roughly what writing the cache cost. A low share on long chats

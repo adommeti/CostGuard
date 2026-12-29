@@ -95,6 +95,11 @@ toward the low-limit suggestion; `/spend set task` applies to a tracked task
 that is running and leaves a `/spend` task's own limit; a default changed in
 `/spend setup` reaches a running task too.
 
+Added in 0.6.0, for reports: the week by model and by effort in the pane and in
+the exported dashboard, with a task that changed model counted as mixed; no
+split when no task recorded a model; the session id on the ledger row and in the
+JSON export.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

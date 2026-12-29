@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 58 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 62 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -121,6 +121,9 @@ Listed in `TEST_STRATEGY.md` section 4.
   waiting for the pause question; `off` removes it. `/spend set task <amount>`
   now applies to a tracked task that is running as well as to later ones.
   Covered by hook tests; not checked in an interactive session.
+- The report and the dashboard show the week by model family and by effort, as
+  well as by kind and by project. Each task is logged with its session's id, for
+  other tools to group by.
 
 ### 0.5.2
 
@@ -241,7 +244,8 @@ older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
 
 From 0.5.2 to 0.6.0: nothing to do. Limits stay as they were unless `task` is
-set to `auto`.
+set to `auto`. Ledger rows gain an optional `session`; older rows are read as
+before.
 
 From 0.5.1 to 0.5.2: nothing to do. Tasks already learned under the wrong model
 stay as they are. A feedback question on screen during the upgrade is dropped.

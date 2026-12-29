@@ -127,6 +127,8 @@ Team reporting is out of scope (section 8).
 - FR-33: `/spend limit <amount>` changes the limit of the task that is running,
   and `off` removes it. A change to the default task limit also applies to a
   tracked task that is running.
+- FR-34: Reports show the last seven days by model family and by effort. Each
+  task is logged with the id of its session.
 
 ## 5. Non-functional requirements
 

@@ -94,9 +94,9 @@ Edit it, Keep mine. "Edit it" puts `/spend <rewrite>` in the prompt box.
 
 ### 3.2 Report view sections
 
-In order: daily bars, recent tasks, This week (total, by kind, by project,
-habits), Prompt cache, a line naming any model priced as a guess, Estimate
-accuracy. A section with nothing to show is left out.
+In order: daily bars, recent tasks, This week (total, by kind, by project, by
+model, by effort, habits), Prompt cache, a line naming any model priced as a
+guess, Estimate accuracy. A section with nothing to show is left out.
 
 ```
 Prompt cache, last 7 days
