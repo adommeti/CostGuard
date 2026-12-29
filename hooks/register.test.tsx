@@ -4800,4 +4800,16 @@ test("on a Monday that has last week to tell, yesterday is not told as well", as
   await start($);
   expect(w.toasts.filter((t) => t.includes("last week")).length).toBe(1);
   expect(yesterdays(w).length).toBe(0);
+  // Nor on a second session that Monday, when last week has been told already.
+  await start($);
+  expect(yesterdays(w).length).toBe(0);
+});
+
+test("yesterday's cost is said without a count when the tasks on record do not add up to it", async ($, on) => {
+  const w = world(on);
+  // $6.00 was spent on Monday, and the one task that finished that day cost $2.40 of it:
+  // the rest belongs to a task that ran past midnight.
+  tuesdayAfter(w, on, 6, [logged({ day: "2025-11-24", actual: 2.4 })]);
+  await start($);
+  expect(yesterdays(w)).toEqual(["Cost Guard: yesterday cost $6.00."]);
 });

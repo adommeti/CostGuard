@@ -1730,9 +1730,13 @@ async function sayYesterday($: EngineInterface, c: Config): Promise<void> {
   if (!kept?.isSet) return;
   const tasks = (await readLedger<LedgerRow>($, yesterday).catch(() => [])).filter(
     (r) => r.day === yesterday && r.actual > 0,
-  ).length;
-  // The day's total is kept apart from the ledger, and outlives a prune of it.
-  const over = tasks > 0 ? ` over ${tasks} task${tasks === 1 ? "" : "s"}` : "";
+  );
+  // The day's total is kept apart from the ledger: it counts spend as it happens, where
+  // a task is logged whole on the day it ends, and it outlives a prune. The number of
+  // tasks is given only where their costs come to the day's total, near enough.
+  const logged = tasks.reduce((sum, r) => sum + r.actual, 0);
+  const isWhole = tasks.length > 0 && Math.abs(logged - total) <= Math.max(0.01, total * 0.05);
+  const over = isWhole ? ` over ${tasks.length} task${tasks.length === 1 ? "" : "s"}` : "";
   $.ui.toast(`Cost Guard: yesterday cost ${fmt(c)(total)}${over}.`);
 }
 
@@ -2214,7 +2218,9 @@ export const register: Register = (on, options) => {
     }
     // A Monday with last week to tell says that, and leaves Sunday out of it.
     const isWeekSaid = await sayLastWeek($, c).catch(() => false);
-    if (!isWeekSaid) await sayYesterday($, c).catch(() => undefined);
+    // Marked as said for the day, or a second session that Monday would say it after all.
+    if (isWeekSaid) await $.store.set("daySaid", dayOf(await $.clock.now())).catch(() => undefined);
+    else await sayYesterday($, c).catch(() => undefined);
     return next(e);
   });
 
