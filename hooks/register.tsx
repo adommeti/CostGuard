@@ -638,27 +638,32 @@ async function startTask(
     isVague: o.isVague ?? false,
     limit,
     model,
-    isBehind: Boolean((await read($, active))?.turnId),
+    // Behind a turn that is running, or behind another task that is waiting.
+    isBehind:
+      Boolean((await read($, active))?.turnId) || ((await read($, pending)) ?? []).length > 0,
   };
-  await update($, pending, () => p);
+  await update($, pending, (q) => [...(q ?? []), p]);
   const days = await recentDays($, 7).catch(() => []);
   await update($, panel, (): Panel => ({ view: "home", days }));
   const sent = await $.prompt.submit({ text: o.text, asUser: true }).catch(() => null);
   if (sent && sent.drop === undefined) return;
   // The prompt did not go in, so there is no turn for the task to wait for.
-  await update($, pending, (x) => (x && x.text === p.text ? null : x));
+  await update($, pending, (q) => {
+    const i = (q ?? []).findLastIndex((x) => x.text === p.text);
+    return i < 0 ? q : q!.filter((_, at) => at !== i);
+  });
   $.ui.toast("Cost Guard: that task could not be sent, so nothing was started.");
 }
 
 /**
  * Whether a turn that is starting is the one a waiting /spend task's prompt
  * started. The turn's text is all there is to go by: it is the task's own
- * words, whatever the spacing, and whatever may have been put around them.
+ * words and no others, whatever the spacing. A prompt that only contains them
+ * is another prompt.
  */
 function isOwnTurn(p: Pending, text: string): boolean {
   const words = (s: string) => s.trim().replace(/\s+/g, " ");
-  const task = words(p.text);
-  return task !== "" && words(text).includes(task);
+  return words(text) === words(p.text);
 }
 
 /**
@@ -1736,7 +1741,6 @@ export const register: Register = (on, options) => {
     if (word === "why") return say(await whyLast($));
     if (word === "stop") {
       await update($, active, () => null);
-      await update($, pending, () => null);
       return say("Cost Guard stopped watching the current task.");
     }
 
@@ -1771,12 +1775,15 @@ export const register: Register = (on, options) => {
   on("turn.start", async ($, e, next) => {
     if (e.agentId === undefined) {
       const c = await loadConfig($);
-      const p = await read($, pending);
-      const isOwn = p !== null && isOwnTurn(p, e.text);
-      // A waiting task is given up when another prompt starts the turn that should have
-      // been its own. Behind a running turn, prompts sent before it go first.
-      if (p && (isOwn || !p.isBehind)) await update($, pending, () => null);
-      if (p && isOwn) {
+      const waiting = (await read($, pending)) ?? [];
+      const own = waiting.findIndex((x) => isOwnTurn(x, e.text));
+      const p = waiting[own];
+      // The task whose turn this is stops waiting. With another prompt's turn, a task is
+      // given up if this turn should have been its own; one started behind a running
+      // turn stays, as prompts sent before it go first.
+      const still = waiting.filter((x, i) => (p ? i !== own : x.isBehind));
+      if (still.length !== waiting.length) await update($, pending, () => still);
+      if (p) {
         // Counted from here, not from when the button was pressed: a turn that was
         // running then has spent since.
         const task = {

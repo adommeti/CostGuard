@@ -2939,3 +2939,113 @@ test("a /spend task is known by its words, whatever the spacing around them", as
   expect(await step($, 2)).toContain("Cost Guard paused");
   expect(w.asked[0]).toContain("$3.00 limit");
 });
+
+/** Presses "Start with a limit" on the offer that /spend has just shown. */
+async function pressStart($: any): Promise<void> {
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+}
+
+test("a prompt that only contains a waiting task's words does not take its limit", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await $.command.run(spend("$3 run the tests"));
+  await pressStart($);
+  await finish($);
+  // Sent before the task's own prompt, and not the task.
+  await $.turn.start({ turnId: "tq", text: "do not run the tests yet" });
+  for (let i = 0; i < 3; i += 1) expect(await step($, i, "tq")).toBe(""); // $3.60 of the $5 default
+  expect(w.asked.length).toBe(0);
+  await finish($, "tq");
+  await $.turn.start({ turnId: "t2", text: "run the tests" });
+  await step($, 0, "t2");
+  await step($, 1, "t2");
+  expect(await step($, 2, "t2")).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$3.00 limit");
+});
+
+test("two /spend tasks started behind a running one each keep their own limit", async ($, on) => {
+  const w = world(on, ["Stop the task", "Stop the task"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await $.command.run(spend("$3 build a small script"));
+  await pressStart($);
+  await $.command.run(spend("$2 write the changelog"));
+  await pressStart($);
+  await finish($);
+  await $.turn.start({ turnId: "t2", text: "build a small script" });
+  await step($, 0, "t2");
+  await step($, 1, "t2"); // $2.40 of $3
+  expect(await step($, 2, "t2")).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$3.00 limit");
+  await finish($, "t2");
+  await $.turn.start({ turnId: "t3", text: "write the changelog" });
+  await step($, 0, "t3"); // $1.20 of $2: the next would pass it
+  expect(await step($, 1, "t3")).toContain("Cost Guard paused");
+  expect(w.asked[1]).toContain("$2.00 limit");
+});
+
+test("/spend stop leaves a task that is waiting for its turn", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await $.command.run(spend("$3 build a small script"));
+  await pressStart($);
+  await $.command.run(spend("stop")); // stops watching the task that is running
+  await finish($);
+  await $.turn.start({ turnId: "t2", text: "build a small script" });
+  await step($, 0, "t2");
+  await step($, 1, "t2");
+  expect(await step($, 2, "t2")).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$3.00 limit");
+});
+
+test("what past chats taught is kept oldest first, so a cap drops the oldest", async ($, on) => {
+  const w = world(on);
+  const lines = (rows: object[]) => rows.map((r) => JSON.stringify(r)).join("\n");
+  // One task in each chat: 100k input tokens on Opus 5.5 is $0.40, and 200k is $0.80.
+  const chat = (id: string, agoMs: number, tokens: number) =>
+    lines([
+      {
+        type: "user",
+        timestamp: new Date(NOW - agoMs).toISOString(),
+        message: { content: "tidy the parser module" },
+      },
+      {
+        type: "assistant",
+        timestamp: new Date(NOW - agoMs + 1000).toISOString(),
+        message: { id, model: "claude-opus-5-5", usage: { input_tokens: tokens } },
+      },
+    ]);
+  const older = chat("m1", 3 * 3_600_000, 100_000);
+  const newer = chat("m2", 3_600_000, 200_000);
+  const entry = (name: string, size: number, mtimeMs: number) => ({
+    kind: "file" as const,
+    name,
+    size,
+    mtimeMs,
+    isLink: false,
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.list", (_: unknown, e: any) => {
+    const p = String(e.path);
+    if (p.endsWith("/projects"))
+      return { value: [{ kind: "dir", name: "proj", size: 0, mtimeMs: 0, isLink: false }] };
+    if (p.endsWith("/projects/proj"))
+      return {
+        value: [
+          entry("old.jsonl", older.length, NOW - 3 * 3_600_000),
+          entry("new.jsonl", newer.length, NOW - 3_600_000),
+        ],
+      };
+    return { value: [] };
+  });
+  on("fs.read", (_: unknown, e: any) => ({
+    value: String(e.path).endsWith("/new.jsonl") ? newer : older,
+  }));
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  expect((w.store.history as any).samples.map((s: any) => s.usd)).toEqual([0.4, 0.8]);
+});

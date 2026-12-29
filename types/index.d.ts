@@ -217,6 +217,7 @@ export type Totals = {
 /**
  * A task started from the offer view, waiting for the turn its own prompt
  * starts. It is known by its text, which is all a starting turn says of itself.
+ * Several can wait at once, in the order they were started.
  */
 export type Pending = {
   text: string;
@@ -334,7 +335,7 @@ declare module "claude-code" {
     "cost-guard": {
       panel: Shaped<Panel | null>;
       active: Shaped<Active | null>;
-      pending: Shaped<Pending | null>;
+      pending: Shaped<Pending[] | null>;
       totals: Shaped<Totals | null>;
       gate: Shaped<Gate | null>;
       last: Shaped<Last | null>;

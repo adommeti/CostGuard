@@ -99,9 +99,10 @@ A vague request adds a rewritten prompt with three buttons: Use this prompt,
 Edit it, Keep mine. "Edit it" puts `/spend <rewrite>` in the prompt box.
 
 A start button sends the task's prompt. The limit and model chosen apply to the
-turn that prompt starts. If a turn is running, the prompt waits its turn and so
-does the task; the running task is tracked as before. If the prompt cannot be
-sent, a toast says so and nothing is started.
+turn that prompt starts, which is the turn whose text is the task's own words
+and no others. If a turn is running, the prompt waits its turn and so does the
+task; the running task is tracked as before, and several tasks can wait. If the
+prompt cannot be sent, a toast says so and nothing is started.
 
 ### 3.2 Report view sections
 

@@ -173,7 +173,10 @@ one replaced by another prompt, one started while another task runs (which keeps
 its own ledger line, and waits past a prompt sent before it), and one whose
 turn's text differs in spacing; a subagent asking to inherit under Opus, and
 under Sonnet; a typed answer that mentions a number, one that begins like a
-button, and a typed `add 3`; a typed answer to the plan question in setup.
+button, and a typed `add 3`; a typed answer to the plan question in setup; a
+prompt that only contains a waiting task's words; two tasks waiting at once;
+`/spend stop` while a task waits; the order in which what past chats taught is
+kept.
 
 ## 4. Known gaps in automated coverage
 

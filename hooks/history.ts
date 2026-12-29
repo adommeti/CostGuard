@@ -366,16 +366,18 @@ export async function scanTranscripts(
     }
   }
 
-  const samples: Sample[] = [];
-  for (const tasks of chats.values())
-    for (const t of tasks)
-      if (t.usd > 0.0005)
-        samples.push({
-          kind: t.kind,
-          usd: Math.round(t.usd * 10_000) / 10_000,
-          day: t.day,
-          ...(t.tier ? { tier: t.tier } : {}),
-        });
+  // Oldest first, whatever order the chats were read in: where only so many are kept,
+  // it is the oldest that go.
+  const samples: Sample[] = [...chats.values()]
+    .flat()
+    .filter((t) => t.usd > 0.0005)
+    .sort((a, b) => a.startMs - b.startMs)
+    .map((t) => ({
+      kind: t.kind,
+      usd: Math.round(t.usd * 10_000) / 10_000,
+      day: t.day,
+      ...(t.tier ? { tier: t.tier } : {}),
+    }));
 
   for (const d of Object.keys(days)) days[d] = Math.round(days[d]! * 100) / 100;
   return {

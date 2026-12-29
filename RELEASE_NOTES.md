@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 150 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 154 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -233,10 +233,10 @@ Listed in `TEST_STRATEGY.md` section 4.
     next, with its limit and any "Start on Sonnet" choice, and starting one
     while another task ran took that task's tracking away. A started task now
     waits for the turn its own prompt starts, known by its words, and the task
-    that is running is left alone. If the prompt cannot be sent, a notice says
-    so and nothing is started. Covered by hook tests; whether a turn reports the
-    prompt's words exactly as they were sent has not been checked in an
-    interactive session.
+    that is running is left alone. Several can wait at once. If the prompt
+    cannot be sent, a notice says so and nothing is started. Covered by hook
+    tests; whether a turn reports the prompt's words exactly as they were sent
+    has not been checked in an interactive session.
   - At a pause, a typed answer that only mentioned a number ("stop after 2 more
     steps") added that many dollars, and one that began like a button
     ("Double-check first") was taken for the button. An answer is now a button
@@ -250,7 +250,8 @@ Listed in `TEST_STRATEGY.md` section 4.
     was not moved to Sonnet. It is now.
   - With more than 600 chat files in the last 30 days, `/spend learn` read
     whichever 600 the folder listed first. It now reads the chats used most
-    recently, each with its subagents' files.
+    recently, each with its subagents' files, and keeps what it finds oldest
+    first.
 
 ### 0.5.2
 
