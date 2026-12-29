@@ -358,7 +358,9 @@ Listed in `TEST_STRATEGY.md` section 4.
   from its folder) on 2026-12-29, where the task's line carried its branch.
 - Tasks are logged to one ledger file a month, `ledger-<year>-<month>.jsonl`, so
   each write is of a small file. The `ledger.jsonl` an earlier release wrote is
-  left where it is and still read; nothing is moved or rewritten.
+  left where it is and still read; nothing is moved or rewritten. Run once in a
+  real session (`claude -p`, the mod loaded from its folder) on 2026-12-29: the
+  month's file was created, and the report counted it with the earlier ledger.
 - `/spend prune <days>` removes tasks older than that from the ledger. It says
   how many, asks first, and cannot be undone. It removes only those tasks: a
   task logged while it runs is kept, and so is any line that is not a task.
