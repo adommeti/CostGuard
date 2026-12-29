@@ -118,6 +118,12 @@ Team reporting is out of scope (section 8).
   notifications when a task waits at a limit or a budget passes 80%. Off by
   default.
 
+### 4.10 Limits that follow the estimate (0.6.0)
+
+- FR-32: With `task` set to `auto`, a tracked task's limit is twice its 80%
+  figure, rounded up to the next $0.50, in place of the default limit. A limit
+  the person changes at a pause is kept. Off by default.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent.
@@ -131,18 +137,19 @@ Team reporting is out of scope (section 8).
 
 ## 6. Defaults
 
-| Setting                        | Default         |
-| ------------------------------ | --------------- |
-| Cost basis                     | API list prices |
-| Task limit                     | $5              |
-| Band threshold                 | $1              |
-| Daily, weekly, monthly budgets | Off             |
-| Small-model sizing             | On              |
-| Feedback question              | On              |
-| Tips                           | On              |
-| Emoji                          | Off             |
-| Subagent cap                   | On              |
-| Notices outside the terminal   | Off             |
+| Setting                          | Default         |
+| -------------------------------- | --------------- |
+| Cost basis                       | API list prices |
+| Task limit                       | $5              |
+| Band threshold                   | $1              |
+| Daily, weekly, monthly budgets   | Off             |
+| Small-model sizing               | On              |
+| Feedback question                | On              |
+| Tips                             | On              |
+| Emoji                            | Off             |
+| Subagent cap                     | On              |
+| Notices outside the terminal     | Off             |
+| Limits from each task's estimate | Off             |
 
 ## 7. Success measures
 

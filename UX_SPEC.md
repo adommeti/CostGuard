@@ -121,6 +121,9 @@ typed amount goes under Other.
 Dismissing the dialog is the same as Stop. Subagents that reach a limit together
 share one question.
 
+With `task auto` the limit named in the task question is the task's own, taken
+from its estimate. The question and its options are the same.
+
 With `notify` on, opening a pause question also sends one notice through Claude
 Code's notifications, for example "Cost Guard: a task is waiting at its $5.00
 limit." It holds amounts and the limit's name, never prompt text.

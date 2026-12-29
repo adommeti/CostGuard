@@ -1,6 +1,8 @@
 # Written by Claude Code when the mod loads; regenerated on every machine.
 .claude-plugin/types/
 .mcpb-cache/
+# Claude Code's own per-machine settings for this folder.
+.claude/settings.local.json
 
 node_modules/
 *.log
