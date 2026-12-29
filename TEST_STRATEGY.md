@@ -150,6 +150,11 @@ during a task, and not again when the task ends, but reworded then if it was
 left unanswered; the figure judged against the request's own cost, and gone when
 the main chat's next request reports no tokens.
 
+Added in 0.6.0, for estimates: an estimate in a long chat against the same one
+in a fresh chat; past tasks taken without their own re-reading, and the group's
+own number of requests; what a finished task records; the last 90 days used when
+they hold ten tasks, and every task when they do not.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

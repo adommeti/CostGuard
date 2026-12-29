@@ -222,7 +222,13 @@ comes from Claude Code. The report names any model that was priced as a guess.
   this off with `/spend set sizing off`; estimates then use keywords.
 - **History.** The estimate comes from your past tasks of the same kind, size,
   model and effort where there are at least five, and from broader groups where
-  there are not. With little history it uses starter figures.
+  there are not. With little history it uses starter figures. When the last 90
+  days hold ten or more tasks, only those are used, so the estimate follows how
+  you work now.
+- **This chat.** Every request reads the whole chat again, so the same task
+  costs more in a long chat. The estimate adds that for the chat you are in, and
+  says so ("with this chat's length counted"). A fresh chat, or `/compact`,
+  brings it down.
 - **Past chats.** `/spend learn` asks permission, then reads your last 30 days
   of Claude Code chats on this computer to seed the history. `/spend forget`
   deletes what it learned from them, and keeps what it learned from tasks it

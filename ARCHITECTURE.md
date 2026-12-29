@@ -200,6 +200,14 @@ an 80th-percentile figure (`p80`).
    20 actual-to-estimate ratios, kept between 0.5 and 2. Matched and blended
    estimates are not: they are already built from the person's own costs
    (ADR-006).
+5. **Recent tasks.** Where the last 90 days hold ten or more tasks, only those
+   are drawn on; otherwise every task is (ADR-009).
+6. **This chat's length.** A past task's cost is taken without what it spent
+   reading its own chat again. What this chat will cost to read again is then
+   added: the price of one reading, from the length of the main chat's last
+   request, times the number of requests the task is likely to make. That number
+   is the matched group's own where five or more of its tasks recorded one, and
+   otherwise a starter figure by size: 4, 12 or 30 (ADR-009).
 
 The suggested limit is the 80% figure plus a quarter, rounded up to the next
 $0.50, and at least $0.50.
