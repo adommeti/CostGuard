@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 229 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 234 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -348,6 +348,13 @@ Listed in `TEST_STRATEGY.md` section 4.
 - Fixed: `/spend setup` wrote back every setting as it stood when setup began,
   so a setting changed in another session while setup was open was undone. Setup
   now changes only what it asks about.
+- Each task is logged with the git branch checked out when it started, and the
+  report shows the week by branch for the project the session is in, so you can
+  say what a feature branch cost. `tasks.csv` gains a last column, `branch`.
+  This reads one more file than before, the project's `.git/HEAD`, and nothing
+  else of the repository; `SECURITY_AND_PRIVACY.md` section 2 says so. With
+  `prompts` off no branch is logged. Covered by hook tests against a mocked
+  folder; not checked against a real repository in a session.
 
 ### 0.5.2
 

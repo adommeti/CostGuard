@@ -715,9 +715,19 @@ function folder(on: any, start: Record<string, string> = {}) {
   const f = { ...start } as Record<string, string>;
   on("fs.exists", (_: unknown, e: any) => ({ value: f[e.path] !== undefined }));
   on("fs.read", (_: unknown, e: any) => ({ value: f[e.path] ?? "" }));
-  on("fs.stat", (_: unknown, e: any) => ({
-    value: { kind: "file" as const, size: (f[e.path] ?? "").length, mtimeMs: 0, isLink: false },
-  }));
+  on("fs.stat", (_: unknown, e: any) => {
+    // A path with files beneath it is a folder. One that is not there at all cannot be looked at.
+    const isDir = Object.keys(f).some((p) => p.startsWith(`${e.path}/`));
+    if (!isDir && f[e.path] === undefined) throw new Error("no such file");
+    return {
+      value: {
+        kind: isDir ? ("dir" as const) : ("file" as const),
+        size: (f[e.path] ?? "").length,
+        mtimeMs: 0,
+        isLink: false,
+      },
+    };
+  });
   on("fs.write", (_: unknown, e: any) => {
     f[e.path] = String(e.text ?? e.content ?? "");
     return { value: undefined };
@@ -4305,4 +4315,82 @@ test("setup changes what it asks about, and leaves a setting changed while it wa
   expect(c.taskLimit).toBe(10); // what setup was asked to change
   expect(c.prompts).toBe(false); // what it was not
   expect(c.alertUsd).toBe(2);
+});
+
+// ---------------------------------------------------------------- 0.6.0: spend by branch
+
+const ROOT = "/Users/me/work/billing";
+/** One task from start to finish, and the line it left in the ledger. */
+async function loggedTask($: any, f: Record<string, string>): Promise<string> {
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  await finish($);
+  return f[`${DATA}/ledger.jsonl`] ?? "";
+}
+
+test("a task is logged with the branch that was checked out when it started", async ($, on) => {
+  const w = world(on);
+  const f = folder(on, { [`${ROOT}/.git/HEAD`]: "ref: refs/heads/feat/login\n" });
+  w.store.config = { taskLimit: null };
+  expect(await loggedTask($, f)).toContain('"branch":"feat/login"');
+});
+
+test("in a worktree, the branch is read from where the worktree says its git folder is", async ($, on) => {
+  const w = world(on);
+  const f = folder(on, {
+    [`${ROOT}/.git`]: "gitdir: /Users/me/work/main/.git/worktrees/billing\n",
+    "/Users/me/work/main/.git/worktrees/billing/HEAD": "ref: refs/heads/fix/totals\n",
+  });
+  w.store.config = { taskLimit: null };
+  expect(await loggedTask($, f)).toContain('"branch":"fix/totals"');
+});
+
+test("no branch is logged outside a repository, or with no branch checked out", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  const f = folder(on);
+  const bare = await loggedTask($, f);
+  expect(bare).toContain('"actual":1.2');
+  expect(bare).not.toContain('"branch"');
+  // A commit checked out by its hash: there is no branch to name.
+  f[`${ROOT}/.git/HEAD`] = "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n";
+  await $.turn.start({ turnId: "t2", text: "fix the bug" });
+  await step($, 0, "t2");
+  await finish($, "t2");
+  expect(f[`${DATA}/ledger.jsonl`]).not.toContain('"branch"');
+});
+
+test("with prompts off, no branch is logged", async ($, on) => {
+  const w = world(on);
+  const f = folder(on, { [`${ROOT}/.git/HEAD`]: "ref: refs/heads/acme-contract\n" });
+  w.store.config = { taskLimit: null, prompts: false };
+  expect(await loggedTask($, f)).not.toContain("acme");
+});
+
+test("the report shows the week by branch, for the project the session is in", async ($, on) => {
+  world(on);
+  const rows = [
+    logged({ actual: 2, project: ROOT, branch: "feat/login" }),
+    logged({ actual: 1, project: ROOT, branch: "main" }),
+    logged({ actual: 0.5, project: ROOT, branch: "feat/login" }),
+    // Another project's branch, and a task with none recorded.
+    logged({ actual: 5, project: "/Users/me/work/site", branch: "redesign" }),
+    logged({ actual: 0.25, project: ROOT }),
+  ];
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${rows.join("\n")}\n` });
+  // $2.00 + $0.50 on the feature branch, $1.00 on main, and $0.25 with none.
+  const line = "By branch in billing: feat/login $2.50, main $1.00, none recorded $0.25";
+  expect((await $.command.run(spend("report text"))).text).toContain(line);
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({ type: "Text", text: /By branch in billing: feat\/login \$2\.50/ }),
+  ).toBeTruthy();
+  await ui.unmount();
+  await $.command.run(spend("export"));
+  expect(f[`${DATA}/dashboard.html`] ?? "").toContain(`${line}.`);
+  await $.command.run(spend("export csv"));
+  const csv = (f[`${DATA}/tasks.csv`] ?? "").split("\n");
+  expect(csv[0]!.endsWith(",text,branch")).toBe(true);
+  expect(csv[1]!.endsWith(',"feat/login"')).toBe(true);
 });

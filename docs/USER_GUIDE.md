@@ -334,6 +334,14 @@ off with the other tips.
 and the week is shown by project, by the folder's name. Tasks from before 0.5.0
 have no project.
 
+**By branch.** Each task is also logged with the git branch that was checked out
+when it started, so the report can say what a feature branch has cost this week:
+"By branch in billing: feat/login $2.50, main $1.00". It covers the project the
+session is in, since a branch means nothing outside its own repository. A task
+that changes branch part-way stays under the one it started on. Cost Guard reads
+the branch's name from the project's `.git/HEAD` and reads nothing else there.
+With `prompts` off no branch is logged.
+
 **By model and effort.** The week is also shown by model family and by effort
 level, so you can see what each costs you in practice. A task that changed model
 or effort part-way is counted as "mixed", and a task logged before these were

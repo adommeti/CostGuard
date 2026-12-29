@@ -685,6 +685,9 @@ export function effortOf(r: LedgerRow): string {
   return r.effortTo && r.effortTo !== r.effort ? "mixed" : r.effort;
 }
 
+/** How tasks with no branch recorded are named beside those that have one. */
+const NO_BRANCH = "none recorded";
+
 /**
  * Where the money went over the seven days that end on the day of `nowMs`, and
  * the habits that would save the most. Savings are rough. `usd` writes a dollar
@@ -694,6 +697,7 @@ export function digestOf(
   rows: readonly LedgerRow[],
   nowMs: number,
   usd: (n: number) => string,
+  project: string | null = null,
 ): Digest {
   const from = dayBefore(nowMs, 6);
   const to = dayOf(nowMs);
@@ -708,6 +712,7 @@ export function digestOf(
       .map((name) => ({ name, usd: round2(sum(week.filter((r) => of(r) === name))) }))
       .sort((a, b) => b.usd - a.usd);
 
+  const here = project ? week.filter((r) => r.project === project) : [];
   const reread = week.reduce((s, r) => s + (r.reread ?? 0), 0);
   if (total > 0 && reread >= total * 0.15) {
     habits.push({
@@ -795,6 +800,17 @@ export function digestOf(
           usd: cost,
         }))
       : [],
+    // A branch means something only inside its own repository, so this is for the
+    // project the session is in and no other.
+    byBranch: here.some((r) => r.branch)
+      ? [...new Set(here.map((r) => r.branch ?? NO_BRANCH))]
+          .map((branch) => ({
+            branch,
+            usd: round2(sum(here.filter((r) => (r.branch ?? NO_BRANCH) === branch))),
+          }))
+          .sort((a, b) => b.usd - a.usd)
+      : [],
+    project: project ? projectName(project) : null,
     top: [...week]
       .sort((a, b) => b.actual - a.actual)
       .slice(0, 3)

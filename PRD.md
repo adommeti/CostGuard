@@ -142,6 +142,9 @@ Team reporting is out of scope (section 8).
 
 - FR-26: Each task is logged with the project folder the session was started in.
   Reports show the last seven days by project.
+- FR-44: Each task is logged with the git branch checked out in that folder when
+  it started. Reports show the last seven days by branch, for the project the
+  session is in. No branch is logged with `prompts` off.
 - FR-27: Reports show the share of input read from the prompt cache, what that
   saved and what writing the cache cost, as rough figures.
 - FR-28: On a subscription basis, one notice when a plan window passes 80%, with

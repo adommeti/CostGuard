@@ -111,6 +111,8 @@ export type Active = {
   stepReread: number;
   /** The project folder the session was started in, or null when unknown. */
   project: string | null;
+  /** The git branch checked out there when the task started; null outside a repository, with no branch checked out, or with prompts off. */
+  branch: string | null;
   /** How full the plan's 5-hour limit was when the task started, in percent; null off a subscription or with no reading yet. */
   planStart: number | null;
   /** The last reading of that limit. A lower one means the window has reset. */
@@ -195,6 +197,8 @@ export type LedgerRow = {
   effortTo?: string;
   /** The project folder the session was started in. */
   project?: string;
+  /** The git branch checked out there when the task started. */
+  branch?: string;
   /** The id of the session the task ran in. */
   session?: string;
   cacheRead?: number;
@@ -315,6 +319,10 @@ export type Digest = {
   byModel: { model: string; usd: number }[];
   /** By effort level; empty when no task recorded one. */
   byEffort: { effort: string; usd: number }[];
+  /** By git branch, for the project the session is in alone; empty when none of its tasks recorded one. */
+  byBranch: { branch: string; usd: number }[];
+  /** The name of that project's folder, for the heading; null when the session's project is not known. */
+  project: string | null;
   top: { text: string; usd: number; project?: string }[];
   habits: { text: string; saves: number }[];
 };

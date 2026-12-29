@@ -95,8 +95,8 @@ import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
-const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-6" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-16" });
+const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-7" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-17" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
@@ -657,6 +657,7 @@ function taskOf(
     reread: 0,
     stepReread: 0,
     project: null,
+    branch: null,
     planStart: null,
     planLast: null,
     planShare: null,
@@ -689,6 +690,35 @@ async function projectOf($: EngineInterface): Promise<string | null> {
     .catch(() => $.session.cwd())
     .catch(() => "");
   return root || null;
+}
+
+/**
+ * The git branch checked out in a project folder: what its `.git/HEAD` names.
+ * Null where the folder is not a repository, no branch is checked out, or the
+ * file cannot be read. In a worktree `.git` is a file that says where the git
+ * folder is. Nothing else of the repository is read.
+ */
+async function branchOf($: EngineInterface, root: string | null): Promise<string | null> {
+  if (!root) return null;
+  try {
+    let dir = `${root}/.git`;
+    if ((await $.fs.stat(dir)).kind === "file") {
+      const to = /^gitdir:\s*(.+)$/m.exec(String(await $.fs.read(dir)))?.[1]?.trim();
+      if (!to) return null;
+      dir = /^(\/|[A-Za-z]:[\\/])/.test(to) ? to : `${root}/${to}`;
+    }
+    const head = String(await $.fs.read(`${dir}/HEAD`)).trim();
+    return /^ref:\s*refs\/heads\/(.+)$/.exec(head)?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where a task starting now is: its project folder, and the branch there unless prompts are off. */
+async function placeOf($: EngineInterface, c: Config): Promise<Pick<Active, "project" | "branch">> {
+  const project = await projectOf($);
+  // A branch can name a client or a ticket, as a prompt can.
+  return { project, branch: c.prompts ? await branchOf($, project) : null };
 }
 
 /**
@@ -851,6 +881,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.effortTo ? { effortTo: a.effortTo } : {}),
     // A path can name a client or an employer. The folder's own name is what reports show anyway.
     ...(a.project ? { project: keeps ? a.project : projectName(a.project) } : {}),
+    ...(a.branch && keeps ? { branch: a.branch } : {}),
     ...(session ? { session } : {}),
     ...(a.cacheRead ? { cacheRead: a.cacheRead } : {}),
     ...(a.cacheWrite ? { cacheWrite: a.cacheWrite } : {}),
@@ -1593,7 +1624,7 @@ async function buildReport($: EngineInterface, given?: Config): Promise<Report> 
     tasks,
     withinP80: judged.length ? within / judged.length : 0,
     score: scoreOf(rows),
-    digest: digestOf(rows, now, fmt(c)),
+    digest: digestOf(rows, now, fmt(c), await projectOf($)),
     cache: cacheOf(rows, now),
     unpriced,
   };
@@ -2172,7 +2203,7 @@ export const register: Register = (on, options) => {
         const task = {
           ...taskOf(p, p.limit, await listNow($), await $.clock.now(), e.turnId, true),
           model: p.model,
-          project: await projectOf($),
+          ...(await placeOf($, c)),
           ...(await planFields($, c)),
           ...runFields(c),
         };
@@ -2184,7 +2215,7 @@ export const register: Register = (on, options) => {
         const task = {
           ...taskOf(o, limit, await listNow($), await $.clock.now(), e.turnId, false),
           isAutoLimit: c.autoLimit,
-          project: await projectOf($),
+          ...(await placeOf($, c)),
           ...(await planFields($, c)),
           ...runFields(c),
         };
@@ -2810,6 +2841,14 @@ export const register: Register = (on, options) => {
               {r.digest.byEffort.length > 0 && (
                 <Text dimColor>
                   {`By effort: ${r.digest.byEffort.map((x) => `${x.effort} ${m(x.usd)}`).join(", ")}`}
+                </Text>
+              )}
+              {r.digest.byBranch.length > 0 && (
+                <Text dimColor>
+                  {`By branch in ${r.digest.project ?? "this project"}: ${r.digest.byBranch
+                    .slice(0, 5)
+                    .map((x) => `${x.branch} ${m(x.usd)}`)
+                    .join(", ")}`}
                 </Text>
               )}
               {r.digest.habits.map((hb) => (

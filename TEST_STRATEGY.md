@@ -257,6 +257,13 @@ with those rows unchanged; prompt text kept when the setting is left alone;
 settings that cannot be read as a task finishes; setup left open while another
 session changes a setting it does not ask about.
 
+Added in 0.6.0, for spend by branch: the branch logged from `.git/HEAD`, and
+from a worktree's git folder; none logged outside a repository, with a commit
+checked out by its hash, or with prompts off; the week by branch in the text
+report, the pane and the exported dashboard, for the session's own project
+alone, with tasks that recorded none named beside the rest; the branch as the
+last column of `tasks.csv`.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
