@@ -366,6 +366,26 @@ async function hintOf($: EngineInterface): Promise<Hint> {
   };
 }
 
+/**
+ * The same request priced again, after what is known has changed. It keeps the
+ * reading it had and its rewrite, and counts the chat as it now stands.
+ */
+async function reoffer($: EngineInterface, o: Offer): Promise<Offer> {
+  const hint = await hintOf($);
+  const again = estimate(o.text, await loadHistory($), o.askedLimit, {
+    ...hint,
+    kind: o.kind,
+    size: o.size,
+  });
+  const alt = o.alt ? cheaperFor(again, hint.tier, hint.ctx, hint.mult) : null;
+  return {
+    ...again,
+    isVague: o.isVague ?? false,
+    ...(o.rewrite ? { rewrite: o.rewrite } : {}),
+    ...(alt ? { alt } : {}),
+  };
+}
+
 /** What the small model said of a request. */
 type Reading = { kind: TaskKind; size: Size; isVague: boolean };
 
@@ -373,10 +393,16 @@ type Reading = { kind: TaskKind; size: Size; isVague: boolean };
  * After the turn has started: size the task with the small model, sharpen its
  * estimate, and offer a saving. Hands back what the small model said, or null.
  */
-async function resize($: EngineInterface, turnId: string, text: string): Promise<Reading | null> {
+async function resize(
+  $: EngineInterface,
+  turnId: string,
+  text: string,
+  hint: Hint,
+): Promise<Reading | null> {
+  // `hint` is what was known as the task started. The small model takes a moment, and by then
+  // the task's own first request may have made the chat longer than the task found it.
   const sized = await sizeUp($, text);
   if (!sized) return null;
-  const hint = await hintOf($);
   const o = estimate(text, await loadHistory($), null, {
     ...hint,
     kind: sized.kind,
@@ -1604,7 +1630,8 @@ export const register: Register = (on, options) => {
         await update($, active, (x) => (x && x.turnId === null ? { ...x, turnId: e.turnId } : x));
       } else {
         const c = await loadConfig($);
-        const o = estimate(e.text || "continue", await loadHistory($), null, await hintOf($));
+        const hint = await hintOf($);
+        const o = estimate(e.text || "continue", await loadHistory($), null, hint);
         const limit = c.autoLimit ? autoLimitOf(o.p80) : c.taskLimit;
         const task = {
           ...taskOf(o, limit, await listNow($), await $.clock.now(), e.turnId, false),
@@ -1617,7 +1644,7 @@ export const register: Register = (on, options) => {
         if (c.sizing && e.text)
           sizing.set(
             e.turnId,
-            resize($, e.turnId, e.text)
+            resize($, e.turnId, e.text, hint)
               .catch(() => null)
               .finally(() => sizing.delete(e.turnId)),
           );
@@ -2402,13 +2429,15 @@ export const register: Register = (on, options) => {
                   await update($, panel, (x) =>
                     x && x.view === "offer" ? { ...x, askConsent: false } : x,
                   );
-                  void learn($).then(async () => {
-                    await showPane($, {
-                      view: "offer",
-                      offer: estimate(o.text, await loadHistory($), o.askedLimit),
-                      askConsent: false,
-                    });
-                  });
+                  void learn($)
+                    .then(async () => {
+                      await showPane($, {
+                        view: "offer",
+                        offer: await reoffer($, o),
+                        askConsent: false,
+                      });
+                    })
+                    .catch(() => undefined);
                 }}
               />
               <Button

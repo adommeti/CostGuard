@@ -207,7 +207,8 @@ an 80th-percentile figure (`p80`).
    added: the price of one reading, from the length of the main chat's last
    request, times the number of requests the task is likely to make. That number
    is the matched group's own where five or more of its tasks recorded one, and
-   otherwise a starter figure by size: 4, 12 or 30 (ADR-009).
+   otherwise a starter figure by size: 4, 12 or 30, with half as many again for
+   the 80% figure. The chat's length is the one the task started with (ADR-009).
 
 The suggested limit is the 80% figure plus a quarter, rounded up to the next
 $0.50, and at least $0.50.

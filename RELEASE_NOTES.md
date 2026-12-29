@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 125 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 127 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -213,6 +213,8 @@ Listed in `TEST_STRATEGY.md` section 4.
   the chat it is made in. Past tasks are taken without what they spent on it.
   Estimates also go by the last 90 days when those hold ten or more tasks, so a
   task from last year no longer counts the same as one from yesterday (ADR-009).
+- Fixed: an offer priced again after "Yes, learn from my chats" lost the small
+  model's reading, the Sonnet offer and the rewrite. It keeps them now.
 
 ### 0.5.2
 

@@ -407,8 +407,15 @@ export type Hint = {
 const RECENT_DAYS = 90;
 const RECENT_ENOUGH = 10;
 
-/** The day estimates prefer to draw from, as things stand at `nowMs`. */
-export const recentSince = (nowMs: number): string => dayOf(nowMs - RECENT_DAYS * 86_400_000);
+/**
+ * The first of the days estimates prefer to draw from: ninety dates, today among
+ * them. Counted from noon, so a change of clocks cannot move it by a day.
+ */
+export function recentSince(nowMs: number): string {
+  const noon = new Date(nowMs);
+  noon.setHours(12, 0, 0, 0);
+  return dayOf(noon.getTime() - (RECENT_DAYS - 1) * 86_400_000);
+}
 
 // How many requests the main chat makes for a task of each size, until this
 // person's own tasks say. Judgement, as the starter figures are.
@@ -502,6 +509,7 @@ export function estimate(
           .filter((n) => n > 0)
           .sort((a, b) => a - b)
       : [];
+    // With no figures of the person's own, the 80% figure allows for half as many requests again.
     const guess = STARTER_STEPS[size ?? "medium"];
     p50 += (known.length >= 5 ? quantile(known, 0.5) : guess) * perStep;
     p80 += (known.length >= 5 ? quantile(known, 0.8) : guess * 1.5) * perStep;

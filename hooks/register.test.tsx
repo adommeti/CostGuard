@@ -2427,6 +2427,9 @@ test("an estimate in a long chat counts what reading the chat again will cost", 
   await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
   const out = (await $.command.run(spend("fix the failing login test"))).text;
   expect(out).toContain("about $1.86");
+  // With no history of its own, the 80% figure allows for half as many requests again:
+  // $2.80 and eighteen at $0.08.
+  expect(out).toContain("under $4.24");
   expect(out).toContain("this chat's length counted");
 });
 
@@ -2478,10 +2481,61 @@ test("estimates go by the last ninety days when those hold enough tasks", async 
     ...Array.from({ length: 10 }, () => task(1, "2025-11-10")),
   ];
   expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $1.00");
+  // Ninety days means ninety dates, today among them: from 2025-08-27. Ten tasks on the day
+  // before that are not recent, so every task counts and the median is $10.00.
+  w.store.samples = [
+    ...Array.from({ length: 15 }, () => task(10, "2025-05-01")),
+    ...Array.from({ length: 10 }, () => task(1, "2025-08-26")),
+  ];
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $10.00");
   // With only four recent tasks there is too little to go on, and every task counts.
   w.store.samples = [
     ...Array.from({ length: 15 }, () => task(10, "2025-05-01")),
     ...Array.from({ length: 4 }, () => task(1, "2025-11-10")),
   ];
   expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $10.00");
+});
+
+test("an offer priced again after learning from past chats still counts this chat's length", async ($, on) => {
+  const w = world(on);
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", () => ({ value: [] }));
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
+  await $.command.run(spend("fix the failing login test"));
+  let ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect((await ui.find({ type: "Text", text: /Likely about/ }))?.text).toContain("$1.86");
+  await ui.press({ key: "learn" }); // "Yes, learn from my chats"
+  await ui.unmount();
+  await until(() => w.store.history !== undefined);
+  await settle();
+  ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // Nothing was found in past chats, so the figure is the one it was.
+  expect((await ui.find({ type: "Text", text: /Likely about/ }))?.text).toContain("$1.86");
+  await ui.unmount();
+});
+
+test("a task is sized for the chat as it was when the task started", async ($, on) => {
+  const w = world(on);
+  let reply: (v: any) => void = () => undefined;
+  on(
+    "model.complete",
+    () =>
+      new Promise<any>((resolve) => {
+        reply = resolve;
+      }),
+  );
+  w.store.config = { taskLimit: null };
+  // A fresh chat. The task's own first request then reads 400k tokens in.
+  await $.turn.start({ turnId: "t1", text: "fix the failing login test" });
+  w.usage = rereading(400_000);
+  await mainStep($, 0, "claude-opus-5-6");
+  // The small model's reading arrives after that request.
+  reply({ value: { isAnswered: true, text: "debug small clear", usage: USAGE } });
+  await settle();
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // A small debug task in a fresh chat: $0.90 x 0.45. Not that and four requests at $0.08.
+  expect(await ui.find({ type: "Text", text: /Estimate \$0\.41 · small debug task/ })).toBeTruthy();
+  await ui.unmount();
 });

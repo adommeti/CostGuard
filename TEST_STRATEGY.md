@@ -153,7 +153,9 @@ the main chat's next request reports no tokens.
 Added in 0.6.0, for estimates: an estimate in a long chat against the same one
 in a fresh chat; past tasks taken without their own re-reading, and the group's
 own number of requests; what a finished task records; the last 90 days used when
-they hold ten tasks, and every task when they do not.
+they hold ten tasks, and every task when they do not, with the day before the
+ninety counted as old; an offer priced again after learning; a task sized for
+the chat as it was when it started.
 
 ## 4. Known gaps in automated coverage
 

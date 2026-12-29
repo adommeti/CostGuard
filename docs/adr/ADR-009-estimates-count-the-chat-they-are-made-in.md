@@ -42,14 +42,18 @@ on another model at other prices, counts the same as yesterday's.
   percentile for the 80% figure.
 - That number comes from the matched group where five or more of its tasks
   recorded one. Otherwise it is a starter figure by size: 4 for a small task, 12
-  for a medium one or one with no size, 30 for a large one.
+  for a medium one or one with no size, 30 for a large one. With a starter
+  figure, the 80% figure allows for half as many requests again.
+- The chat's length is taken as the task starts. The small model's reading
+  arrives later, and by then the task's own first request may have lengthened
+  the chat; the estimate is refined for the chat as the task found it.
 - When anything is added, the estimate's basis says "with this chat's length
   counted".
 
 ### 3. Estimates prefer the last 90 days
 
 - Where the last 90 days hold ten or more tasks, only those are drawn on.
-  Otherwise every task is.
+  Otherwise every task is. Ninety days is ninety dates, today among them.
 - Nothing is deleted. A person who comes back after a gap still has their
   history to start from.
 
