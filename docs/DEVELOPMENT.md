@@ -92,15 +92,16 @@ test("a daily budget pauses and asks", async ($, on) => {
 
 Constants a change is likely to touch, all in `hooks/`:
 
-| Constant                     | File                                                 | Meaning                                                                      |
-| ---------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------- |
-| `DEFAULTS`                   | `config.ts`                                          | Every setting's default                                                      |
-| `STARTER`                    | `history.ts`                                         | Starter estimates by kind                                                    |
-| `SIZE_FACTOR`, `TIER_FACTOR` | `history.ts`                                         | Scaling by size and model family                                             |
-| `TABLE`, `CURRENT`           | `pricing.ts`                                         | Per-model list prices; the model that stands for each family in price ratios |
-| Sizing and rewrite prompts   | `register.tsx` (`sizeUp`, `rewriteOf`)               | What the small model is asked                                                |
-| Feedback thresholds          | `register.tsx` (`finishTask`)                        | When the question is raised                                                  |
-| Tip thresholds               | `register.tsx` (`resize`, `turn.step`, `finishTask`) | When each tip is raised                                                      |
+| Constant                                                                                  | File                                                 | Meaning                                                                                                                                        |
+| ----------------------------------------------------------------------------------------- | ---------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DEFAULTS`                                                                                | `config.ts`                                          | Every setting's default                                                                                                                        |
+| `STARTER`                                                                                 | `history.ts`                                         | Starter estimates by kind                                                                                                                      |
+| `SIZE_FACTOR`, `TIER_FACTOR`                                                              | `history.ts`                                         | Scaling by size and model family                                                                                                               |
+| `TABLE`, `CURRENT`, `LONG`                                                                | `pricing.ts`                                         | Per-model list prices; the model that stands for each family in price ratios; prices that depend on a prompt's length                          |
+| `REVIEWED`, `SMALL_TASK_EFFORT`, `ENOUGH_EFFORT`, `EFFORT_SWITCH_SHARE`, `SUBAGENT_SHARE` | `guidance.ts`                                        | The day and models the tips were written for; how much effort a task needs; when a switch is worth suggesting; when subagents are worth a word |
+| Sizing and rewrite prompts                                                                | `register.tsx` (`sizeUp`, `rewriteOf`)               | What the small model is asked                                                                                                                  |
+| Feedback thresholds                                                                       | `register.tsx` (`finishTask`)                        | When the question is raised                                                                                                                    |
+| Tip thresholds                                                                            | `register.tsx` (`resize`, `turn.step`, `finishTask`) | When each tip is raised                                                                                                                        |
 
 Changing a price in `TABLE` affects only past-transcript pricing and cache
 re-read figures. Live cost comes from Claude Code.

@@ -14,15 +14,16 @@ Code loads and calls on engine events. It runs in the engine's sandboxed hooks
 environment, with no Node and no DOM. Files, processes, the model and the
 session are reached only through the engine interface, `$`.
 
-| Component             | File                 | Role                                                                                             |
-| --------------------- | -------------------- | ------------------------------------------------------------------------------------------------ |
-| Hooks                 | `hooks/register.tsx` | Every hook, the `/spend` command, the limit gates, sizing, feedback, tips, the band and the pane |
-| Settings and totals   | `hooks/config.ts`    | Defaults, cost basis, spend by day, week and month maths, pace, bar drawing                      |
-| History and estimates | `hooks/history.ts`   | Keyword classifier, transcript scanner, estimator, scorecard, weekly digest, file helpers        |
-| Prices                | `hooks/pricing.ts`   | Per-model list prices; the cost formula for past transcripts                                     |
-| Dashboard             | `hooks/dashboard.ts` | The self-contained HTML dashboard                                                                |
-| Exports               | `hooks/export.ts`    | JSON and CSV files of tasks and daily totals                                                     |
-| State contract        | `types/index.d.ts`   | Types for session state and every stored shape                                                   |
+| Component             | File                 | Role                                                                                                                                                 |
+| --------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hooks                 | `hooks/register.tsx` | Every hook, the `/spend` command, the limit gates, sizing, feedback, tips, the band and the pane                                                     |
+| Settings and totals   | `hooks/config.ts`    | Defaults, cost basis, spend by day, week and month maths, pace, bar drawing                                                                          |
+| History and estimates | `hooks/history.ts`   | Keyword classifier, transcript scanner, estimator, scorecard, weekly digest, file helpers                                                            |
+| Prices                | `hooks/pricing.ts`   | Per-model list prices; the cost formula for past transcripts                                                                                         |
+| Guidance              | `hooks/guidance.ts`  | What the tips rest on: effort levels and how much of them a task needs, when a switch is worth suggesting, and the day and models it was written for |
+| Dashboard             | `hooks/dashboard.ts` | The self-contained HTML dashboard                                                                                                                    |
+| Exports               | `hooks/export.ts`    | JSON and CSV files of tasks and daily totals                                                                                                         |
+| State contract        | `types/index.d.ts`   | Types for session state and every stored shape                                                                                                       |
 
 ## 3. Repository layout
 
@@ -232,10 +233,16 @@ because the question it may raise is about the task's size (ADR-008).
   "Estimate was off" adds the task's sample twice more, with its size, model
   family and effort. "Limit was too low", and any limit raise at a pause, count
   toward a one-time suggestion to raise the default after three.
-- **Tips:** a Sonnet or medium-effort offer after sizing; a context note when a
-  task spent 40% or more of its cost re-reading a chat of 150K tokens or more; a
-  cache note when a request on a chat of 60K tokens or more wrote at least 60%
-  of its context to the cache.
+- **Tips:** after sizing, a Sonnet offer, or an offer of a lower effort (medium
+  for a small task above it, high for a mid-sized task above it). Both are
+  priced first: a switch makes the chat be read again, which `switchCostOf` in
+  `pricing.ts` works out from the length of the main chat's last request. The
+  Sonnet figure includes it and no offer is made where it outweighs the saving;
+  an effort offer is made only where it would be a small part of the task. The
+  levels and shares are in `guidance.ts`. Also a context note when a task spent
+  40% or more of its cost re-reading a chat of 150K tokens or more; a cache note
+  when a request on a chat of 60K tokens or more wrote at least 60% of its
+  context to the cache.
 - **Muting:** three straight dismissals turn the feedback question off; a kind
   of tip declined three times and never accepted stops appearing (ADR-004).
 

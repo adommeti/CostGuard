@@ -80,8 +80,12 @@ Team reporting is out of scope (section 8).
 ### 4.6 Suggestions
 
 - FR-17: A routine task on Opus or Fable gets an offer of Sonnet with the likely
-  saving, accepted with one press.
-- FR-18: A small task at xhigh or max effort gets an offer of medium effort.
+  saving, accepted with one press. The figure counts what reading the chat again
+  on Sonnet would cost, and no offer is made where that is more than the saving.
+- FR-18: A small task above medium effort gets an offer of medium, and a
+  mid-sized task above high gets an offer of high. A large task is left alone.
+  No offer is made where the change could cost more in re-writing the chat to
+  the prompt cache than a small part of the task.
 - FR-19: A note appears when most of a task's cost was re-reading a long chat,
   or when the prompt cache had lapsed. Each at most once a day.
 - FR-20: A vague `/spend` request gets a rewritten prompt to use, edit or

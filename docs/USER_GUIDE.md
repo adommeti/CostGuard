@@ -238,13 +238,14 @@ comes from Claude Code. The report names any model that was priced as a guess.
 
 ## Tips
 
-| Tip                    | When                                                                          | Action                                    |
-| ---------------------- | ----------------------------------------------------------------------------- | ----------------------------------------- |
-| Use Sonnet             | A routine task would run on Opus or Fable                                     | One press switches this task              |
-| Use medium effort      | A small task at xhigh or max effort                                           | One press switches this task              |
-| Re-reading a long chat | 40% or more of a task's cost went on re-reading a chat of 150K tokens or more | Run `/compact`, or start a fresh chat     |
-| Cache had lapsed       | A request re-wrote most of a long chat to the cache                           | Avoid long pauses mid-task on a long chat |
-| Tighter prompt         | A `/spend` request is vague                                                   | Use, edit or keep yours                   |
+| Tip                    | When                                                                                                      | Action                                    |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
+| Use Sonnet             | A routine task would run on Opus or Fable, and Sonnet would still be cheaper after reading the chat again | One press switches this task              |
+| Use medium effort      | A small task above medium effort                                                                          | One press switches this task              |
+| Use high effort        | A mid-sized task above high effort                                                                        | One press switches this task              |
+| Re-reading a long chat | 40% or more of a task's cost went on re-reading a chat of 150K tokens or more                             | Run `/compact`, or start a fresh chat     |
+| Cache had lapsed       | A request re-wrote most of a long chat to the cache                                                       | Avoid long pauses mid-task on a long chat |
+| Tighter prompt         | A `/spend` request is vague                                                                               | Use, edit or keep yours                   |
 
 A kind of tip you decline three times and never accept stops appearing.
 `/spend set tips off` turns all tips off.
@@ -347,6 +348,42 @@ be shares of only part of the task.
 "Keep subagents on Sonnet or Haiku" is a plugin setting, changed under
 `/plugin`.
 
+## What changes what a task costs
+
+This is what Cost Guard's tips are built on. It was written for Opus 5.6, Sonnet
+5.6, Haiku 5.5 and Fable 5.2; `/spend help` gives the date it was last gone over
+in the version you have.
+
+- **The model.** By list price Fable costs four times what Sonnet does, and Opus
+  twice. Haiku is far below all three.
+- **Effort.** Effort sets how much the model thinks, how many tools it calls and
+  how long a turn takes. Opus and Sonnet start at medium; Fable starts at high.
+  Most of what effort buys is had by high: above it the gain depends on the
+  task, and the cost always rises. A small, well-specified task seldom needs
+  more than medium. At high and above a model thinks even before a one-line
+  reply, so a chat left there pays for that on every small turn.
+- **A long chat.** Every request reads the whole chat again. Read from the
+  prompt cache that is cheap, but it is paid at every step. After a pause longer
+  than the cache lasts, five minutes by default, the chat is written to the
+  cache again at more than the full input price. `/compact`, or a fresh chat for
+  a new topic, cuts both.
+- **Switching part-way.** A change of model makes the new model read the whole
+  chat afresh, and a change of effort can cost the cache in the same way. On a
+  short chat that is small change. On a long one it can cost more than the
+  cheaper setting saves, which is why Cost Guard prices a switch before it
+  suggests one. The cheapest moment to change either is the start of a chat.
+- **Subagents.** Each subagent starts with nothing cached and builds a context
+  of its own, so a few of them can cost more than the main chat. `/spend why`
+  gives their share of a task. Cost Guard keeps them off the largest models
+  unless you turn that off.
+- **Standing instructions.** Lines in your instruction and memory files that ask
+  for more are followed closely by the current models, and paid for on every
+  task: to be thorough, to delegate, to restructure code as its owner would, to
+  report at length. Read those files now and then, and take out what no longer
+  has a reason.
+- **Asking for polish.** More polished visual work, or written work in full
+  detail, is more output. Ask for it when you want it, not as a standing rule.
+
 ## Reading the figures correctly
 
 - **Every figure is an estimate.** It comes from Claude Code's own cost figure
@@ -354,7 +391,9 @@ be shares of only part of the task.
 - **A limit is checked before each request.** The last request can take a task a
   little over.
 - **"Today" is this computer only.**
-- **A Sonnet saving does not include the switch.** The first request on the new
-  model re-reads the chat at full price.
+- **A Sonnet figure includes the switch.** The first request on the new model
+  reads the chat again at full price. From 0.6.0 the tip counts that, and is not
+  made where it would outweigh the saving. It is still an estimate: the chat's
+  length is taken from the main chat's last request.
 - **Digest savings are rough.** Treat them as a ranking of habits, not a
   forecast.

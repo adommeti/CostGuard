@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 103 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 111 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -45,10 +45,20 @@ The check runs before each model request. The last request can take a task
 slightly over its limit, and requests already in flight in parallel subagents
 all complete. Use your provider's spend limits where a hard cap is required.
 
-### Switching model mid-task has a one-time cost
+### A switch part-way is priced from the last request
 
-The new model cannot reuse the prompt cache, so its first request re-reads the
-chat at full price. The saving shown on a Sonnet offer does not subtract that.
+A new model cannot reuse the prompt cache, so its first request reads the chat
+again at full price. The Sonnet tip and the offer view count that, taking the
+chat's length from the main chat's last request; "Finish on Sonnet" at a pause
+does not. A change of effort is treated as costing the cache too. Whether it
+does in Claude Code has not been checked: if it does not, effort tips are held
+back on long chats without need.
+
+### The guidance has a date
+
+The tips and the price table were written for Opus 5.6, Sonnet 5.6, Haiku 5.5
+and Fable 5.2, on 2026-12-28. They reach you only through an update.
+`/spend help` gives the date in the version you have.
 
 ### Rewrites only for `/spend <task>`
 
@@ -175,6 +185,15 @@ Listed in `TEST_STRATEGY.md` section 4.
   it did not have Haiku 5.5's higher price for a prompt over 100,000 tokens.
   This affected estimates learned from past chats, cache figures and receipt
   shares. Live cost, which is Claude Code's own figure, was never affected.
+- Tips follow the current models. A small task above medium effort is offered
+  medium (before, only at xhigh or max), and a mid-sized task above high is
+  offered high. The week's habits say the same, and name subagents when they
+  were a large share of what tasks cost.
+- A tip that would switch model or effort is priced first. The Sonnet figure
+  counts what reading the chat again would cost, and the tip is not made where
+  that outweighs the saving, as it does on a long chat.
+- The user guide gains "What changes what a task costs", and `/spend help` says
+  which models the tips and prices were written for.
 
 ### 0.5.2
 

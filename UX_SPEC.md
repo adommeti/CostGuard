@@ -54,6 +54,9 @@ Last task paused at $5.00.  1: Limit was too low  2: Task ran away  3: Dismiss
 
 ```
 Tip: This looks routine. Sonnet would cost about $0.60 instead of $1.20.  4: Use Sonnet  5: No thanks
+Tip: This looks routine. Sonnet would cost about $0.25 instead of $0.40, counting $0.05 to re-read this chat on it.  4: Use Sonnet  5: No thanks
+Tip: This looks small, and the chat is at high effort. Medium effort would cost less.  4: Use medium effort  5: No thanks
+Tip: The chat is at max effort. Above high, more effort seldom changes the result and always costs more.  4: Use high effort  5: No thanks
 ```
 
 - A tip with an action has an accept button and "No thanks". A note has "OK".

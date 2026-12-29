@@ -135,6 +135,13 @@ Added in 0.6.0, for prices: past chats on Opus 5.6, Sonnet 5.6, Fable 5.1 and
 Haiku 5.5, the last both over and under its 100,000-token step, each priced at
 its own rate.
 
+Added in 0.6.0, for tips: the Sonnet tip's figure with the cost of reading the
+chat again, and no tip, in the band or the offer view, where that outweighs the
+saving; medium offered to a small task at high effort; high offered to a
+mid-sized task at max, and sent when taken; a large task left alone; no effort
+tip on a long chat; the week's habits for effort and for subagents; the date in
+`/spend help`.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
