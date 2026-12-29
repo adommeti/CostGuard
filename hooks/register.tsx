@@ -1025,12 +1025,6 @@ async function choose<K extends string>(
   return { id: hit?.id ?? null, typed: hit ? "" : ans };
 }
 
-/** The first amount in a text: "$1.50" is 1.5 and ".50" is 0.5. Null when there is none, or it is negative. */
-const dollarsIn = (s: string): number | null => {
-  const m = /(-?)\$?(\d+(?:\.\d+)?|\.\d+)/.exec(s);
-  return m && m[1] !== "-" ? Number(m[2]) : null;
-};
-
 /**
  * An amount typed as an answer: "3", "$2.50", "20%", "add 3". Null for anything
  * else, so a sentence that only mentions a number changes nothing.
@@ -1622,10 +1616,23 @@ function settingsLine(c: Config): string {
   return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
 }
 
-/** "off" → null, "$25" or "25" → 25; undefined when it is neither. */
+/**
+ * A number that is the whole of what was typed: "25", "$25", "25%", ".50". Null
+ * for anything else. "1,000" and "2.5k" are not read for the number they begin
+ * with: a limit a thousand times too small is worse than being asked again.
+ */
+const wholeNumber = (s: string): number | null => {
+  const m = /^\$?\s*(\d+(?:\.\d+)?|\.\d+)\s*[$%]?$/.exec(s.trim());
+  return m ? Number(m[1]) : null;
+};
+
+/**
+ * "off" → null, "$25" or "25" → 25; undefined when it is neither. A longer
+ * budget may name its period after the amount: "150 week", "$300 a month".
+ */
 function amountOf(s: string): number | null | undefined {
   if (/^(off|none|no\b)/i.test(s.trim())) return null;
-  const n = dollarsIn(s);
+  const n = wholeNumber(s.trim().replace(/\s+(?:a\s+)?(?:week|month)$/i, ""));
   return n !== null && n > 0 ? n : undefined;
 }
 
@@ -1699,15 +1706,18 @@ async function runSetup($: EngineInterface): Promise<string> {
     // Something typed here names no plan: how costs are figured stays as it was.
     const pay = plans.find((p) => p.label === said)?.id;
     if (pay === "discount") {
-      const pct = dollarsIn(
+      const pct = wholeNumber(
         await q(
           "What discount do you get off list prices? (Under Other, type a percentage.)",
           ["10%", "20%", "30%"],
           "Discount",
         ),
       );
-      c.basis = "discount";
-      c.discountPct = Math.min(95, Math.max(0, pct ?? 0));
+      // A discount that cannot be read is no discount to count at: nothing changes.
+      if (pct !== null && pct > 0) {
+        c.basis = "discount";
+        c.discountPct = Math.min(95, pct);
+      }
     } else if (pay === "subscription") c.basis = "subscription";
     else if (pay === "list") {
       // List prices were chosen: a discount on record is given up, not kept for later.
@@ -1768,7 +1778,7 @@ async function runSetup($: EngineInterface): Promise<string> {
 async function setOne($: EngineInterface, name: string, value: string): Promise<string> {
   const c = { ...(await loadConfig($)) };
   const amount = amountOf(value);
-  const need = `Give an amount or "off", for example /spend set ${name} 25.`;
+  const need = `Give an amount as a plain number, or "off", for example /spend set ${name} 25. A comma or a letter in it is not read.`;
   switch (name) {
     case "task":
       if (/^auto$/i.test(value.trim())) {
@@ -1776,7 +1786,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
         break;
       }
       if (amount === undefined)
-        return 'Give an amount, "auto" or "off", for example /spend set task 5.';
+        return 'Give an amount as a plain number, "auto" or "off", for example /spend set task 5.';
       c.taskLimit = amount;
       c.autoLimit = false;
       break;
@@ -1828,11 +1838,11 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     }
     case "alert":
       if (amount === undefined || amount === null)
-        return "Give an amount, for example /spend set alert 1.";
+        return "Give an amount as a plain number, for example /spend set alert 1.";
       c.alertUsd = amount;
       break;
     case "discount": {
-      const pct = dollarsIn(value);
+      const pct = wholeNumber(value);
       if (pct === null && amount !== null)
         return 'Give a percentage or "off", for example /spend set discount 20.';
       c.basis = pct ? "discount" : "list";

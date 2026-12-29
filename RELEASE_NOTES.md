@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 203 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 207 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -313,6 +313,12 @@ Listed in `TEST_STRATEGY.md` section 4.
   or stop. Both are off by default. The ledger and the exports record which
   limit stopped a task, as two new values of `stoppedBy`. Covered by hook tests;
   not checked in an interactive session.
+- Fixed: an amount was read for the first number in it, so
+  `/spend set daily 1,000` saved a daily budget of $1.00 and
+  `/spend set task 2.5k` a limit of $2.50. An amount is now read only when it is
+  one plain number (`25`, `$25`, `.50`, `20%`), in `/spend set` and in setup,
+  and the reply says so otherwise. In setup, a discount that cannot be read now
+  changes nothing; before, it switched to a discount of 0%.
 
 ### 0.5.2
 

@@ -228,6 +228,12 @@ the request that reached the limit is still in flight; one count changed while
 the other holds an allowance from a pause; a minute allowed a second past the
 half hour; counts written as `1,000`, `1e2` and `60 or so`.
 
+Added in 0.6.0, for amounts: `1,000`, `2.5k`, `1 000`, `10 or so` and `1,5`
+refused for each kind of setting, and a discount of `12,5`; `$25`, `7.50$`,
+`.50`, `20%` and `off` still read; in setup, a daily budget typed with a comma
+left as it was, a longer budget typed as `150 week` read, and a discount that
+cannot be read changing nothing.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -246,9 +252,10 @@ next change that touches its area.
 - HTML escaping in the exported dashboard.
 - Parallel subagents sharing one pause question.
 - The plan-limit row in the band, and reset times in the pane.
-- Whether a session with no screen reports its pane as not placed, or fails to
-  open it. Both are handled and tested against the harness; which one happens
-  has not been seen.
+- A session with no screen answers a pane's opening with "not placed", by the
+  engine's own description of the call. Both that and a failure to open are
+  handled and tested against the harness; the live run on 2026-12-29 showed the
+  text reply and not which of the two led to it.
 - `session.start` cannot be driven to its end in the harness: the prices test
   catches the error it ends in.
 - A failed write during an export.

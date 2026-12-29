@@ -3886,3 +3886,52 @@ test("a count that is not written as a whole number is not half-read", async ($,
   expect((await $.command.run(spend("set steps 60 or so"))).text).toContain("whole number");
   expect(w.store.config).toBe(undefined);
 });
+
+// ---------------------------------------------------------------- 0.6.0: amounts read whole
+
+test("an amount is read whole or not at all", async ($, on) => {
+  const w = world(on);
+  // A comma or a letter in it: not read for the number it begins with.
+  for (const typed of ["daily 1,000", "task 2.5k", "weekly 1 000", "ask 10 or so", "alert 1,5"])
+    expect((await $.command.run(spend(`set ${typed}`))).text).toContain("plain number");
+  expect((await $.command.run(spend("set discount 12,5"))).text).toContain("percentage");
+  expect(w.store.config).toBe(undefined);
+});
+
+test("amounts written the usual ways are still read", async ($, on) => {
+  const w = world(on);
+  await $.command.run(spend("set daily $25"));
+  await $.command.run(spend("set task 7.50$"));
+  await $.command.run(spend("set ask .50"));
+  await $.command.run(spend("set window 20%"));
+  await $.command.run(spend("set discount 15%"));
+  const c = w.store.config as any;
+  expect([c.dailyBudget, c.taskLimit, c.askAbove, c.windowShare, c.discountPct]).toEqual([
+    25, 7.5, 0.5, 20, 15,
+  ]);
+  await $.command.run(spend("set daily off"));
+  expect((w.store.config as any).dailyBudget).toBe(null);
+});
+
+test("in setup, an amount typed with a comma changes nothing, and a longer budget is still read", async ($, on) => {
+  const w = world(on, ["API or Enterprise at list prices", "$5", "1,000", "150 week"]);
+  w.store.config = { dailyBudget: 40 };
+  await $.command.run(spend("setup"));
+  const c = w.store.config as any;
+  expect(c.dailyBudget).toBe(40); // not $1
+  expect(c.period).toEqual({ kind: "week", usd: 150 });
+});
+
+test("in setup, a discount that cannot be read leaves how costs are figured", async ($, on) => {
+  const w = world(on, [
+    "API or Enterprise with a discount",
+    "12,5",
+    "$5",
+    "No daily budget",
+    "No longer budget",
+  ]);
+  await $.command.run(spend("setup"));
+  const c = w.store.config as any;
+  expect(c.basis).toBe("list");
+  expect(c.discountPct).toBe(0);
+});
