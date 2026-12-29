@@ -2343,8 +2343,8 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
 const FAMILIES = ["haiku", "sonnet", "opus", "fable"];
 /** A subagent in one of these states is still running, or about to. */
 const ALIVE = ["pending", "running", "waiting"];
-/** Subagents let through and not yet started. */
-let starting = 0;
+/** Where a number at once is set, subagents are let in one at a time: this is the one before. */
+let admitting: Promise<void> = Promise.resolve();
 
 // ---------------------------------------------------------------- module
 
@@ -2775,43 +2775,57 @@ export const register: Register = (on, options) => {
     return r;
   });
 
-  // Subagents: how many may run at once, and which model each kind runs on.
+  // Subagents: which model each kind runs on, and how many may run at once.
   on("agent.spawn", async ($, e, next) => {
     // A fork carries on the chat's own work on the chat's own model.
     if (e.subagentType === "fork") return next(e);
     const c = await loadConfig($);
-    // The number at once is for helpers the model starts as it goes. A workflow's agents,
-    // a teammate and an agent being resumed are someone's deliberate arrangement.
-    const isCounted = !e.workflow && !e.resume && !e.isTeammate;
-    if (isCounted && c.agentsAtOnce !== null) {
-      const running = (await $.agent.list().catch(() => [])).filter(
-        (x) => x.kind === "local_agent" && ALIVE.includes(x.status),
-      ).length;
-      // Those this hook has let through and that have not finished starting are counted
-      // too, or several asking in the same moment would each see room.
-      if (running + starting >= c.agentsAtOnce)
-        return {
-          deny: `Cost Guard: ${c.agentsAtOnce} subagents are already running, the most allowed at once. Start this one when another has finished. The number is set with /spend set agents.`,
-        };
-    }
     const asked = (e.model ?? "").toLowerCase();
     // Asking for no model, or to inherit, is asking for the parent's.
     const runsOn = !asked || asked === "inherit" ? e.parentModel.toLowerCase() : asked;
     // Keep subagents off Opus and Fable, where that is on.
     const capped = capSubagents && /opus|fable|mythos/.test(runsOn) ? "sonnet" : null;
-    // Then the model set for this kind, where it is cheaper than what that leaves.
+    // Then the model set for this kind, where it is cheaper than what that leaves. Only
+    // the two models the setting takes are acted on, whatever the stored settings hold.
     const kind = Object.keys(c.agentModels).find(
       (k) => k.toLowerCase() === e.subagentType.toLowerCase(),
     );
-    const set = kind ? c.agentModels[kind] : undefined;
+    const stored: unknown = kind ? c.agentModels[kind] : undefined;
+    const set = stored === "haiku" || stored === "sonnet" ? stored : undefined;
     const now = FAMILIES.indexOf(capped ?? tierOf(runsOn) ?? "");
     const to = set && now > FAMILIES.indexOf(set) ? set : capped;
-    if (isCounted) starting += 1;
-    try {
-      return await next(to ? { ...e, model: to } : e);
-    } finally {
-      if (isCounted) starting -= 1;
-    }
+    const go = () => next(to ? { ...e, model: to } : e);
+
+    // The number at once is for helpers the model starts as it goes. A workflow's agents,
+    // a teammate and an agent being resumed are someone's deliberate arrangement.
+    const most = c.agentsAtOnce;
+    if (most === null || e.workflow || e.resume || e.isTeammate) return go();
+    // Let in one at a time: each is counted, and started, before the next is looked at,
+    // so several asking in the same moment cannot each see the same room.
+    const turn = admitting.then(async () => {
+      const running = (await $.agent.list().catch(() => [])).filter(
+        (x) => x.kind === "local_agent" && ALIVE.includes(x.status),
+      ).length;
+      if (running >= most)
+        return {
+          deny: `Cost Guard: ${most} subagents are already running, the most allowed at once. Start this one when another has finished. The number is set with /spend set agents.`,
+        };
+      return go();
+    });
+    // The next is let in once this one has started or been refused, or after ten seconds
+    // if it does neither: one stuck subagent must not hold every other back.
+    admitting = new Promise<void>((done) => {
+      turn.then(
+        () => done(),
+        () => done(),
+      );
+      try {
+        $.clock.after(10_000, () => done());
+      } catch {
+        // No timer: wait for it to settle.
+      }
+    });
+    return turn;
   }).catch(($, e, next) => next(e));
 
   // ---------------------------------------------------------------- the band

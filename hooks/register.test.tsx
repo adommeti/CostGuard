@@ -5098,14 +5098,18 @@ test('"/spend reconcile off" with more after it is a task, and removes nothing',
 function spawns(on: any, running: object[] = []) {
   const s = {
     models: [] as (string | undefined)[],
-    running,
+    running: running as object[],
     /** While set, a subagent does not finish starting until this settles. */
     hold: null as null | Promise<void>,
   };
   on("agent.spawn", async (_: unknown, e: any) => {
     s.models.push(e.model);
+    const id = `a${s.models.length}`;
+    // As the engine does: the new one is on the list from the moment it starts to start.
+    s.running = [...s.running, { ...agent("pending", id), type: e.subagentType }];
     if (s.hold) await s.hold;
-    return { model: e.model ?? "x", agentId: `a${s.models.length}` };
+    s.running = s.running.map((x: any) => (x.id === id ? { ...x, status: "running" } : x));
+    return { model: e.model ?? "x", agentId: id };
   });
   on("agent.list", () => ({ value: s.running }));
   return s;
@@ -5169,14 +5173,14 @@ test("no more subagents are started at once than the number allowed", async ($, 
   // One is running, and one that has finished does not count: a second may start.
   const second = await spawn($, "general-purpose");
   expect(second.deny).toBe(undefined);
-  // Two running: the third is refused, and told why.
-  s.running = [agent("running", "r1"), agent("running", "r3")];
+  // Two running now: the third is refused, and told why.
   const third = await spawn($, "general-purpose");
   expect(third.deny).toContain("2 subagents are already running");
   expect(s.models.length).toBe(1);
   await $.command.run(spend("set agents off"));
   expect((await spawn($, "general-purpose")).deny).toBe(undefined);
   expect((w.store.config as any).agentsAtOnce).toBe(null);
+  expect(s.models.length).toBe(2);
 });
 
 test("subagents started in the same moment are counted against the number allowed together", async ($, on) => {
@@ -5204,4 +5208,34 @@ test("the number of subagents at once is a whole number, and a fork is never ref
   await $.command.run(spend("set agents 1"));
   // A fork carries on the chat's own work; it is not one more helper.
   expect((await spawn($, "fork")).deny).toBe(undefined);
+});
+
+test("a subagent that is still starting is counted once, not twice", async ($, on) => {
+  world(on);
+  const s = spawns(on, [agent("running")]);
+  await $.command.run(spend("set agents 3"));
+  let release = () => {};
+  s.hold = new Promise<void>((done) => (release = done));
+  // One running and room for two more: both of these may start.
+  const first = spawn($, "general-purpose");
+  await settle();
+  const second = spawn($, "general-purpose");
+  await settle();
+  release();
+  s.hold = null;
+  const got = await Promise.all([first, second]);
+  expect(got.filter((r: any) => r.deny !== undefined).length).toBe(0);
+  // And that is the three: a fourth is refused.
+  expect((await spawn($, "general-purpose")).deny).toContain("3 subagents are already running");
+});
+
+test("a model in the settings that is neither haiku nor sonnet is not used", async ($, on) => {
+  const w = world(on);
+  const s = spawns(on);
+  // Written into the settings by hand: nothing Cost Guard itself would save.
+  w.store.config = { agentModels: { Explore: "claude-opus-5-6", Plan: "gpt" } };
+  await spawn($, "Explore", undefined, "claude-opus-5-6");
+  await spawn($, "Plan");
+  // The cap on Opus still holds for the first, and the second is left alone.
+  expect(s.models).toEqual(["sonnet", undefined]);
 });

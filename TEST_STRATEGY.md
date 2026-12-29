@@ -313,7 +313,9 @@ Added after 0.7.0, for subagent controls: a kind given Haiku and another kind
 left alone, and the setting taken away; a setting that would raise a model, not
 applied; the setting's wrong forms; a subagent refused with two running, one
 that has finished not counted, and the limit turned off; two asking in the same
-moment with room for one; a number that is not whole; a fork never refused.
+moment with room for one; a number that is not whole; a fork never refused; one
+still starting, counted once; a model in the settings that is neither of the two
+the setting takes.
 
 ## 4. Known gaps in automated coverage
 
