@@ -223,7 +223,10 @@ the minutes allowed, each with its question, its options and its line in the
 ledger; carrying on in place for as many again; a subagent's requests counted; a
 typed number; time spent waiting at the question; the two settings saved, shown
 and turned off, and a count that is not a whole number; a limit set while a task
-runs; the exported dashboard's wording for each.
+runs; the exported dashboard's wording for each; a second subagent asking while
+the request that reached the limit is still in flight; one count changed while
+the other holds an allowance from a pause; a minute allowed a second past the
+half hour; counts written as `1,000`, `1e2` and `60 or so`.
 
 ## 4. Known gaps in automated coverage
 

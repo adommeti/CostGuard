@@ -59,6 +59,8 @@ function world(on: any, answers: string[] = []) {
     failSet: null as null | string,
     /** A store key that cannot be read. */
     failGet: null as null | string,
+    /** While set, a model request does not come back until this settles. */
+    hold: null as null | Promise<void>,
     /** How many times each store key has been written, as the engine's versions count. */
     versions: {} as Record<string, number>,
     /** What another session does, once, just after this one has read a store key with its version. */
@@ -145,6 +147,7 @@ function world(on: any, answers: string[] = []) {
     w.modelCalls += 1;
     w.models.push(e.model);
     w.efforts.push(e.effort);
+    if (w.hold) await w.hold;
     w.usd += w.stepUsd; // each model request costs $1.20 unless a test says otherwise
     return {
       turnId: e.turnId,
@@ -3831,4 +3834,55 @@ test("the exported dashboard says which limit a task was paused at", async ($, o
   const html = f[`${DATA}/dashboard.html`] ?? "";
   expect(html).toContain("paused at request limit");
   expect(html).toContain("paused at time limit");
+});
+
+test("a request still in flight counts toward the requests a task is allowed", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { taskLimit: null, stepLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1);
+  // Two subagents ask at once. The first is the third request, and has not come back.
+  let release = () => {};
+  w.hold = new Promise<void>((done) => (release = done));
+  const first = subStep($, "sonnet");
+  await settle();
+  const second = subStep($, "sonnet");
+  await settle();
+  release();
+  w.hold = null;
+  await Promise.all([first, second]);
+  expect(w.asked.length).toBe(1);
+  expect(w.modelCalls).toBe(3);
+});
+
+test("changing the minutes allowed leaves requests already allowed at a pause", async ($, on) => {
+  const w = world(on, ["Allow another 3 requests"]);
+  w.store.config = { taskLimit: null, stepLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // asked before the fourth: six allowed now
+  await $.command.run(spend("set minutes 30"));
+  expect(await step($, 4)).toBe("");
+  expect(w.asked.length).toBe(1);
+});
+
+test("a minute allowed at a pause is a minute, not the rest of this one and the next", async ($, on) => {
+  const w = world(on, ["1"]);
+  w.store.config = { taskLimit: null, minuteLimit: 30 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.now += 30 * MINUTE + 1000; // answered one second past the half hour
+  expect(await step($, 1)).toBe("");
+  w.now += 59_000; // 59 seconds of the minute
+  expect(await step($, 2)).toBe("");
+  w.now += 2000; // a second past it
+  expect(await step($, 3)).toContain("Cost Guard paused this task");
+});
+
+test("a count that is not written as a whole number is not half-read", async ($, on) => {
+  const w = world(on);
+  expect((await $.command.run(spend("set steps 1,000"))).text).toContain("whole number");
+  expect((await $.command.run(spend("set minutes 1e2"))).text).toContain("whole number");
+  expect((await $.command.run(spend("set steps 60 or so"))).text).toContain("whole number");
+  expect(w.store.config).toBe(undefined);
 });

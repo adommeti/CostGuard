@@ -662,6 +662,7 @@ function taskOf(
     planAllow: null,
     stepAllow: null,
     minuteAllow: null,
+    sent: 0,
     cacheRead: 0,
     cacheWrite: 0,
     fresh: 0,
@@ -973,8 +974,10 @@ async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
         };
     }
     // A loop is caught by how long a task runs, where dollars say little: on a subscription, say.
-    if (a.stepAllow !== null && a.steps >= a.stepAllow)
-      return { kind: "steps", used: a.steps, more: c.stepLimit ?? a.stepAllow };
+    // Counted as they are sent: subagents asking together must not each pass on the
+    // strength of requests that have not come back yet.
+    if (a.stepAllow !== null && a.sent >= a.stepAllow)
+      return { kind: "steps", used: a.sent, more: c.stepLimit ?? a.stepAllow };
     if (a.minuteAllow !== null) {
       const now = await $.clock.now();
       if (now - a.startedAt > a.minuteAllow * 60_000)
@@ -1167,13 +1170,14 @@ async function resolveGate(
         `Cost Guard paused the task after ${v.used} ${isSteps ? "model requests" : unit}.`,
       );
     // Counted from where the task now stands. For minutes that is the moment of the
-    // answer: time spent waiting for it is not taken out of what was just allowed.
+    // answer, to the second: time spent waiting for it is not taken out of what was
+    // just allowed, and nothing is rounded up into it.
     const now = await $.clock.now();
     await update($, active, (x) =>
       x
         ? isSteps
-          ? { ...x, stepAllow: x.steps + add }
-          : { ...x, minuteAllow: minutesOf(x, now) + add }
+          ? { ...x, stepAllow: x.sent + add }
+          : { ...x, minuteAllow: (now - x.startedAt) / 60_000 + add }
         : x,
     );
     return "go";
@@ -1812,11 +1816,14 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     case "steps":
     case "minutes": {
-      // A count: a whole number above zero, or off.
-      if (amount !== null && !(amount !== undefined && Number.isInteger(amount) && amount > 0))
+      // A count: the whole of what was typed is a whole number above zero, or it is "off".
+      // "1,000" and "1e2" are not read for the 1 they begin with.
+      const typed = value.trim();
+      const count = /^\d+$/.test(typed) ? Number(typed) : /^(off|none)$/i.test(typed) ? null : 0;
+      if (count === 0 || (count !== null && !Number.isSafeInteger(count)))
         return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "steps" ? 60 : 30}.`;
-      if (name === "steps") c.stepLimit = amount;
-      else c.minuteLimit = amount;
+      if (name === "steps") c.stepLimit = count;
+      else c.minuteLimit = count;
       break;
     }
     case "alert":
@@ -1848,9 +1855,12 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
-  // A task that is running takes the new count, from its own start.
-  if (name === "steps" || name === "minutes")
-    await update($, active, (x) => (x && !x.isStopped ? { ...x, ...runFields(c) } : x));
+  // A task that is running takes the new count, from its own start. The other count,
+  // and anything allowed on it at a pause, is left as it stands.
+  if (name === "steps")
+    await update($, active, (x) => (x && !x.isStopped ? { ...x, stepAllow: c.stepLimit } : x));
+  if (name === "minutes")
+    await update($, active, (x) => (x && !x.isStopped ? { ...x, minuteAllow: c.minuteLimit } : x));
   await refreshTotals($, c).catch(() => undefined);
   // A share of the plan limit has nothing to act on without a subscription: say so.
   const idle =
@@ -2084,6 +2094,8 @@ export const register: Register = (on, options) => {
       };
     }
 
+    // This request is going out: count it now, before it is answered.
+    await update($, active, (x) => (x ? { ...x, sent: x.sent + 1 } : x));
     let a = await read($, active);
     if (e.agentId === undefined) {
       // What the main chat runs on, for matching this task to past ones.

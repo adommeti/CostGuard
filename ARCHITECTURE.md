@@ -118,8 +118,10 @@ On a subscription, and only there, a fourth check runs after the task's own:
 Two more checks run for a task where they are set (`stepLimit`, `minuteLimit`),
 after the plan's:
 
-- **Requests:** the task has made as many model requests as it is allowed,
-  subagents' included.
+- **Requests:** the task has sent as many model requests as it is allowed,
+  subagents' included. A request is counted as it goes out, not when it comes
+  back, so subagents asking together cannot each pass on the strength of
+  requests still in flight.
 - **Minutes:** the task has run longer than it is allowed, by the clock since it
   started. An answer that allows more counts from the moment of the answer, so
   time spent waiting for it is not taken out of what was allowed.

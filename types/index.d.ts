@@ -113,8 +113,10 @@ export type Active = {
   planAllow: number | null;
   /** How many model requests the task may make before it pauses: the limit, plus what was allowed at pauses. Null for no limit. */
   stepAllow: number | null;
-  /** How many minutes from its start the task may run before it pauses. Null for no limit. */
+  /** How many minutes from its start the task may run before it pauses, which need not be whole. Null for no limit. */
   minuteAllow: number | null;
+  /** Model requests sent for the task, those not yet answered among them. `steps` counts the ones that came back. */
+  sent: number;
   /** Input tokens across every request of the task, subagents included: read from the cache, written to it, and neither. */
   cacheRead: number;
   cacheWrite: number;
