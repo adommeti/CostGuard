@@ -39,7 +39,9 @@ Team reporting is out of scope (section 8).
 - FR-2: Tasks estimated or grown to the band threshold ($1 by default) show a
   band above the prompt. Others show nothing.
 - FR-3: `/spend <task>` shows an estimate before the task starts, with start
-  options. `/spend $N <task>` sets the limit.
+  options. `/spend $N <task>` sets the limit. A task started this way applies to
+  the turn its own prompt starts and to no other; a task that is running keeps
+  its tracking.
 
 ### 4.2 Budgets
 
@@ -54,7 +56,8 @@ Team reporting is out of scope (section 8).
 - FR-7: Before each model request, if the request would pass a limit, the task
   pauses and asks.
 - FR-8: Task-limit choices: add $1, double the limit, finish on Sonnet, stop; a
-  typed amount is accepted.
+  typed amount is accepted. A typed answer that is not an amount stops the task:
+  an answer is never read for a number or a word it happens to contain.
 - FR-9: The task continues in place after an answer. Stop, or dismissing the
   question, ends the turn with a message.
 
@@ -73,7 +76,8 @@ Team reporting is out of scope (section 8).
   chat it is made in, and takes past tasks without what they spent on that. It
   goes by the last 90 days' tasks when there are at least ten of them.
 - FR-14: With consent, the last 30 days of local transcripts seed the estimates.
-  The person can undo this.
+  The person can undo this. Where there are more than are read, the chats used
+  most recently are the ones read.
 - FR-15: When an estimate was far off or a task was paused, one question is
   asked. Three dismissals in a row turn the question off.
 - FR-16: An accuracy scorecard shows the share of tasks within the 80% figure,
@@ -100,8 +104,9 @@ Team reporting is out of scope (section 8).
 
 ### 4.7 Subagents
 
-- FR-23: Subagents that would run on Opus, Fable or Mythos run on Sonnet. A
-  plugin setting turns this off.
+- FR-23: Subagents that would run on Opus, Fable or Mythos run on Sonnet,
+  whether they ask for one by name, ask for none, or ask to inherit the chat's.
+  A plugin setting turns this off.
 
 ### 4.8 Reporting
 

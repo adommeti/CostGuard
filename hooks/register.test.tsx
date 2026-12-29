@@ -57,6 +57,8 @@ function world(on: any, answers: string[] = []) {
     failSet: null as null | string,
     /** Something that happens while a question is open, before it is answered. */
     whileAsked: null as null | (() => Promise<void>),
+    /** A prompt the mod sends is refused. */
+    dropSubmit: false,
   };
   on("command.register", () => ({ value: { command: "spend" } }));
   on("ui.open", (_: unknown, e: any) => {
@@ -106,7 +108,9 @@ function world(on: any, answers: string[] = []) {
     delete w.store[e.key];
     return { value: undefined };
   });
-  on("prompt.submit", (_: unknown, e: any) => ({ text: e.text }));
+  on("prompt.submit", (_: unknown, e: any) =>
+    w.dropSubmit ? { drop: "refused" } : { text: e.text },
+  );
   on("turn.start", (_: unknown, e: any) => ({ turnId: e.turnId }));
   on("turn.complete", (_: unknown, e: any) => ({ text: e.answer }));
   on("turn.step", async function* (_: unknown, e: any) {
@@ -433,8 +437,10 @@ async function until(isDone: () => boolean): Promise<void> {
 /** A ledger kept in memory, and a home folder. */
 function disk(on: any) {
   const d = { ledger: "" };
-  on("fs.exists", () => ({ value: d.ledger !== "" }));
-  on("fs.read", () => ({ value: d.ledger }));
+  // The one file kept is the ledger. Nothing else is there to be read.
+  const isLedger = (e: any) => String(e.path).endsWith("/ledger.jsonl");
+  on("fs.exists", (_: unknown, e: any) => ({ value: isLedger(e) && d.ledger !== "" }));
+  on("fs.read", (_: unknown, e: any) => ({ value: isLedger(e) ? d.ledger : "" }));
   on("fs.stat", () => ({
     value: { kind: "file" as const, size: d.ledger.length, mtimeMs: 0, isLink: false },
   }));
@@ -1323,7 +1329,12 @@ test("/spend limit 0 is refused, and the task keeps its limit", async ($, on) =>
 });
 
 test("a default changed in /spend setup reaches a tracked task that is running", async ($, on) => {
-  const w = world(on, ["API at list prices", "$10", "No daily budget", "No longer budget"]);
+  const w = world(on, [
+    "API or Enterprise at list prices",
+    "$10",
+    "No daily budget",
+    "No longer budget",
+  ]);
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
   for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
   await $.command.run(spend("setup"));
@@ -2718,4 +2729,574 @@ test("a plan window with no reset time is noticed once a day, not once for ever"
   await $.turn.start({ turnId: "t2", text: "add a small helper" });
   await step($, 0, "t2");
   expect(said()).toBe(2);
+});
+
+// ---------------------------------------------------------------- 0.6.0: tasks, answers and past chats
+
+test("the first task of a session is estimated for the model the session is set to", async ($, on) => {
+  world(on);
+  // No request has been made yet, so only the session can say what it runs on.
+  on("session.model", () => ({ value: "claude-sonnet-5-6" }));
+  const out = await $.command.run(spend("add a small helper"));
+  // A code task starts at $1.20 on Opus; Sonnet is half of that.
+  expect(out.text).toContain("about $0.60");
+});
+
+test("past chats are read newest first, each with its subagents", async ($, on) => {
+  const w = world(on);
+  const at = (ms: number) => new Date(NOW - ms).toISOString();
+  const lines = (rows: object[]) => rows.map((r) => JSON.stringify(r)).join("\n");
+  // 100k input tokens on Opus 5.5 at $4 a million: $0.40.
+  const main = lines([
+    { type: "user", timestamp: at(9000), message: { content: "tidy the parser module" } },
+    {
+      type: "assistant",
+      timestamp: at(8000),
+      message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 100_000 } },
+    },
+  ]);
+  // 1M input tokens on Sonnet 5.5 at $2 a million: $2.00.
+  const side = lines([
+    {
+      type: "assistant",
+      timestamp: at(7000),
+      isSidechain: true,
+      message: { id: "m2", model: "claude-sonnet-5-5", usage: { input_tokens: 1_000_000 } },
+    },
+  ]);
+  const entry = (kind: "file" | "dir", name: string, size = 0, mtimeMs = 0) => ({
+    kind,
+    name,
+    size,
+    mtimeMs,
+    isLink: false,
+  });
+  // 601 chats, listed oldest first. Only the newest, listed last, holds anything.
+  const chats = Array.from({ length: 601 }, (_, i) =>
+    entry("file", `s${i}.jsonl`, i === 600 ? main.length : 1, NOW - (601 - i) * 60_000),
+  );
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.list", (_: unknown, e: any) => {
+    const p = String(e.path);
+    if (p.endsWith("/projects")) return { value: [entry("dir", "proj")] };
+    if (p.endsWith("/projects/proj")) return { value: [...chats, entry("dir", "s600")] };
+    if (p.endsWith("/s600/subagents"))
+      return { value: [entry("file", "a.jsonl", side.length, NOW - 30_000)] };
+    return { value: [] };
+  });
+  on("fs.read", (_: unknown, e: any) => {
+    const p = String(e.path);
+    return { value: p.includes("subagents") ? side : p.endsWith("/s600.jsonl") ? main : "" };
+  });
+  await $.command.run(spend("learn"));
+  // Six hundred files take longer to read than one.
+  for (let i = 0; i < 40 && w.store.history === undefined; i += 1)
+    await until(() => w.store.history !== undefined);
+  const h = w.store.history as any;
+  // The newest chat's task, with what its subagent cost: $0.40 + $2.00.
+  expect(h.samples.length).toBe(1);
+  expect(h.samples[0].usd).toBe(2.4);
+});
+
+test("a /spend task whose prompt was refused does not hand its limit to the next prompt", async ($, on) => {
+  const w = world(on);
+  w.dropSubmit = true;
+  await $.command.run(spend("$3 build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+  expect(w.toasts.some((t) => t.includes("could not be sent"))).toBe(true);
+  await $.turn.start({ turnId: "t1", text: "build a small script" });
+  // The $5 default, not the $3 that was asked for a task that never started.
+  for (let i = 0; i < 4; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("a prompt typed in place of a /spend task does not take its limit", async ($, on) => {
+  const w = world(on);
+  await $.command.run(spend("$3 build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+  // Nothing was running, so the task's own prompt should have started the next turn.
+  await $.turn.start({ turnId: "t1", text: "what does this repository do" });
+  for (let i = 0; i < 4; i += 1) expect(await step($, i)).toBe(""); // the $5 default
+  await finish($);
+  // The task is not kept waiting for a later prompt either.
+  await $.turn.start({ turnId: "t2", text: "build a small script" });
+  for (let i = 0; i < 4; i += 1) expect(await step($, i, "t2")).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("a /spend task started while another runs waits for its own turn", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  const d = disk(on);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $2.40 on the running task
+  await $.command.run(spend("$3 build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" }); // its prompt waits behind the running turn
+  await ui.unmount();
+  await step($, 2);
+  await finish($);
+  // The running task kept its tracking: all three requests are on its line.
+  expect(d.ledger).toContain('"text":"add a small helper"');
+  expect(d.ledger).toContain('"actual":3.6');
+  // A prompt typed earlier goes first. The task is still waiting after it.
+  w.stepUsd = 0.1;
+  await $.turn.start({ turnId: "tq", text: "what does this repository do" });
+  await step($, 0, "tq");
+  await finish($, "tq");
+  w.stepUsd = 1.2;
+  await $.turn.start({ turnId: "t2", text: "build a small script" });
+  // Counted from its own start: $2.40 after two requests, and a third would pass $3.
+  expect(await step($, 0, "t2")).toBe("");
+  expect(await step($, 1, "t2")).toBe("");
+  expect(await step($, 2, "t2")).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$3.00 limit");
+});
+
+test("a subagent that asks to inherit an Opus chat's model runs on Sonnet", async ($, on) => {
+  let model: string | undefined;
+  on("agent.spawn", (_, e) => {
+    model = e.model;
+    return { model: e.model ?? "x", agentId: "a1" };
+  });
+  await $.agent.spawn({
+    prompt: "look around",
+    description: "look",
+    subagentType: "general-purpose",
+    model: "inherit",
+    parentModel: "claude-opus-5-6",
+  } as never);
+  expect(model).toBe("sonnet");
+});
+
+test("a subagent that asks to inherit a Sonnet chat's model is left alone", async ($, on) => {
+  let model: string | undefined;
+  on("agent.spawn", (_, e) => {
+    model = e.model;
+    return { model: e.model ?? "x", agentId: "a1" };
+  });
+  await $.agent.spawn({
+    prompt: "look around",
+    description: "look",
+    subagentType: "general-purpose",
+    model: "inherit",
+    parentModel: "claude-sonnet-5-6",
+  } as never);
+  expect(model).toBe("inherit");
+});
+
+test("a typed answer that only mentions a number does not raise the limit", async ($, on) => {
+  const w = world(on, ["stop after 2 more steps"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
+  expect(await step($, 4)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(4);
+});
+
+test("a typed answer is not taken for a button it starts like", async ($, on) => {
+  const w = world(on, ["Double-check the plan before going on"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i);
+  expect(await step($, 4)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(4);
+});
+
+test('a typed "add 3" adds three dollars', async ($, on) => {
+  const w = world(on, ["add 3"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
+  expect(await step($, 4)).toBe(""); // $8 now: $6.00 spent
+  expect(await step($, 5)).toBe(""); // $7.20
+  // A seventh request would make $8.40. Nobody answers the second question.
+  expect(await step($, 6)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(6);
+});
+
+test("a typed answer about the plan that names none leaves how costs are figured", async ($, on) => {
+  const w = world(on, [
+    "not sure, a discount maybe",
+    "20%",
+    "$5",
+    "No daily budget",
+    "No longer budget",
+  ]);
+  w.store.config = { basis: "subscription" };
+  await $.command.run(spend("setup"));
+  expect((w.store.config as any).basis).toBe("subscription");
+});
+
+test("a /spend task is known by its words, whatever the spacing around them", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  await $.command.run(spend("$3 build a  small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+  await $.turn.start({ turnId: "t1", text: " build a small script\n" });
+  await step($, 0);
+  await step($, 1); // $2.40 of $3: the next would pass it
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$3.00 limit");
+});
+
+/** Presses "Start with a limit" on the offer that /spend has just shown. */
+async function pressStart($: any): Promise<void> {
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+}
+
+test("a prompt that only contains a waiting task's words does not take its limit", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await $.command.run(spend("$3 run the tests"));
+  await pressStart($);
+  await finish($);
+  // Sent before the task's own prompt, and not the task.
+  await $.turn.start({ turnId: "tq", text: "do not run the tests yet" });
+  for (let i = 0; i < 3; i += 1) expect(await step($, i, "tq")).toBe(""); // $3.60 of the $5 default
+  expect(w.asked.length).toBe(0);
+  await finish($, "tq");
+  await $.turn.start({ turnId: "t2", text: "run the tests" });
+  await step($, 0, "t2");
+  await step($, 1, "t2");
+  expect(await step($, 2, "t2")).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$3.00 limit");
+});
+
+test("two /spend tasks started behind a running one each keep their own limit", async ($, on) => {
+  const w = world(on, ["Stop the task", "Stop the task"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await $.command.run(spend("$3 build a small script"));
+  await pressStart($);
+  await $.command.run(spend("$2 write the changelog"));
+  await pressStart($);
+  await finish($);
+  await $.turn.start({ turnId: "t2", text: "build a small script" });
+  await step($, 0, "t2");
+  await step($, 1, "t2"); // $2.40 of $3
+  expect(await step($, 2, "t2")).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$3.00 limit");
+  await finish($, "t2");
+  await $.turn.start({ turnId: "t3", text: "write the changelog" });
+  await step($, 0, "t3"); // $1.20 of $2: the next would pass it
+  expect(await step($, 1, "t3")).toContain("Cost Guard paused");
+  expect(w.asked[1]).toContain("$2.00 limit");
+});
+
+test("/spend stop leaves a task that is waiting for its turn", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await $.command.run(spend("$3 build a small script"));
+  await pressStart($);
+  await $.command.run(spend("stop")); // stops watching the task that is running
+  await finish($);
+  await $.turn.start({ turnId: "t2", text: "build a small script" });
+  await step($, 0, "t2");
+  await step($, 1, "t2");
+  expect(await step($, 2, "t2")).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$3.00 limit");
+});
+
+test("what past chats taught is kept oldest first, so a cap drops the oldest", async ($, on) => {
+  const w = world(on);
+  const lines = (rows: object[]) => rows.map((r) => JSON.stringify(r)).join("\n");
+  // One task in each chat: 100k input tokens on Opus 5.5 is $0.40, and 200k is $0.80.
+  const chat = (id: string, agoMs: number, tokens: number) =>
+    lines([
+      {
+        type: "user",
+        timestamp: new Date(NOW - agoMs).toISOString(),
+        message: { content: "tidy the parser module" },
+      },
+      {
+        type: "assistant",
+        timestamp: new Date(NOW - agoMs + 1000).toISOString(),
+        message: { id, model: "claude-opus-5-5", usage: { input_tokens: tokens } },
+      },
+    ]);
+  const older = chat("m1", 3 * 3_600_000, 100_000);
+  const newer = chat("m2", 3_600_000, 200_000);
+  const entry = (name: string, size: number, mtimeMs: number) => ({
+    kind: "file" as const,
+    name,
+    size,
+    mtimeMs,
+    isLink: false,
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.list", (_: unknown, e: any) => {
+    const p = String(e.path);
+    if (p.endsWith("/projects"))
+      return { value: [{ kind: "dir", name: "proj", size: 0, mtimeMs: 0, isLink: false }] };
+    if (p.endsWith("/projects/proj"))
+      return {
+        value: [
+          entry("old.jsonl", older.length, NOW - 3 * 3_600_000),
+          entry("new.jsonl", newer.length, NOW - 3_600_000),
+        ],
+      };
+    return { value: [] };
+  });
+  on("fs.read", (_: unknown, e: any) => ({
+    value: String(e.path).endsWith("/new.jsonl") ? newer : older,
+  }));
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  expect((w.store.history as any).samples.map((s: any) => s.usd)).toEqual([0.4, 0.8]);
+});
+
+// ---------------------------------------------------------------- 0.6.0: the ledger kept whole
+
+/**
+ * Files that carry a version, as the engine's do, so a write can be made on the
+ * condition that nobody else has written meanwhile.
+ */
+function versioned(on: any, start: Record<string, string> = {}) {
+  let tick = 0;
+  const d = {
+    f: {} as Record<string, string>,
+    v: {} as Record<string, number>,
+    /** A path that cannot be read. */
+    failRead: null as null | string,
+    /** What another session does, once, just after this one has read a file. */
+    afterRead: null as null | (() => void),
+    /** What another session does, once, just before this one reads a file. */
+    beforeRead: null as null | (() => void),
+    /** What another session does, once, just after this one has looked at a file's size. */
+    afterStat: null as null | (() => void),
+    put(path: string, text: string) {
+      d.f[path] = text;
+      d.v[path] = tick += 1;
+    },
+  };
+  for (const [path, text] of Object.entries(start)) d.put(path, text);
+  const entry = (path: string) => ({
+    kind: "file" as const,
+    name: path.slice(path.lastIndexOf("/") + 1),
+    size: d.f[path]!.length,
+    mtimeMs: 0,
+    isLink: false,
+  });
+  on("fs.exists", (_: unknown, e: any) => ({ value: d.f[e.path] !== undefined }));
+  on("fs.read", (_: unknown, e: any) => {
+    if (e.path === d.failRead) throw new Error("the file cannot be read");
+    const first = d.beforeRead;
+    d.beforeRead = null;
+    first?.();
+    const text = d.f[e.path] ?? "";
+    const then = d.afterRead;
+    d.afterRead = null;
+    then?.();
+    return { value: text };
+  });
+  on("fs.stat", (_: unknown, e: any) => {
+    const value = { ...entry(e.path), version: d.v[e.path] };
+    const then = d.afterStat;
+    d.afterStat = null;
+    then?.();
+    return { value };
+  });
+  on("fs.write", (_: unknown, e: any) => {
+    const at = d.v[e.path] ?? 0;
+    if (e.ifVersion === undefined) {
+      d.put(e.path, String(e.text ?? ""));
+      return { value: undefined };
+    }
+    if (e.ifVersion !== at) return { value: { isSet: false, version: at } };
+    d.put(e.path, String(e.text ?? ""));
+    return { value: { isSet: true, version: d.v[e.path] } };
+  });
+  on("fs.rename", (_: unknown, e: any) => {
+    d.put(e.to, d.f[e.from]!);
+    delete d.f[e.from];
+    delete d.v[e.from];
+    return { value: undefined };
+  });
+  on("fs.list", (_: unknown, e: any) => ({
+    value: Object.keys(d.f)
+      .filter((p) => p.slice(0, p.lastIndexOf("/")) === e.path)
+      .map(entry),
+  }));
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("process.run", () => ({ value: { code: 0, stdout: "", stderr: "" } as never }));
+  return d;
+}
+const LEDGER = `${DATA}/ledger.jsonl`;
+
+/** One task from start to finish: a single request at $1.20. */
+async function oneTask($: any): Promise<void> {
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  await finish($);
+}
+
+test("a ledger that cannot be read is left as it is", async ($, on) => {
+  const w = world(on);
+  const before = `${logged({ actual: 2.4 })}\n`;
+  const d = versioned(on, { [LEDGER]: before });
+  w.store.config = { taskLimit: null };
+  d.failRead = LEDGER;
+  await oneTask($);
+  // The new task's line is lost. Every line before it is not.
+  expect(d.f[LEDGER]).toBe(before);
+});
+
+test("two sessions finishing tasks together both keep their lines", async ($, on) => {
+  const w = world(on);
+  const first = `${logged({ actual: 2.4 })}\n`;
+  const d = versioned(on, { [LEDGER]: first });
+  w.store.config = { taskLimit: null };
+  // Another session adds its line between this one's read and its write.
+  const theirs = `${logged({ actual: 7.7, text: "the other session's task" })}\n`;
+  d.afterRead = () => d.put(LEDGER, first + theirs);
+  await oneTask($);
+  const lines = d.f[LEDGER]!.trim().split("\n");
+  expect(lines.length).toBe(3);
+  expect(d.f[LEDGER]).toContain("the other session's task");
+  expect(lines[2]).toContain('"text":"fix the bug"');
+});
+
+test("a ledger past 3 MB is set aside under a name of its own, and an earlier one is kept", async ($, on) => {
+  const w = world(on);
+  const earliest = `${logged({ actual: 1, text: "from long ago" })}\n`;
+  const big = `${logged({ actual: 2, text: "x".repeat(3_000_001) })}\n`;
+  const d = versioned(on, { [`${LEDGER}.old`]: earliest, [LEDGER]: big });
+  w.store.config = { taskLimit: null };
+  await oneTask($);
+  expect(d.f[`${LEDGER}.old`]).toBe(earliest);
+  // Named for when it was set aside: 2025-11-24 at 16:00 UTC.
+  expect(d.f[`${DATA}/ledger-2025-11-24T16-00-00Z.jsonl`]).toBe(big);
+  expect(d.f[LEDGER]!.trim().split("\n").length).toBe(1);
+  expect(d.f[LEDGER]).toContain('"text":"fix the bug"');
+});
+
+test("the report and the export count tasks from ledgers that were set aside", async ($, on) => {
+  world(on);
+  const d = versioned(on, {
+    [`${LEDGER}.old`]: `${logged({ actual: 1, tier: "opus" })}\n`,
+    [`${DATA}/ledger-2025-11-20T10-00-00Z.jsonl`]: `${logged({ actual: 2, tier: "opus" })}\n`,
+    [LEDGER]: `${logged({ actual: 2.4, tier: "opus" })}\n`,
+  });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // $1.00 + $2.00 + $2.40.
+  expect(await ui.find({ type: "Text", text: /\$5\.40 over 3 tasks/ })).toBeTruthy();
+  await ui.unmount();
+  await $.command.run(spend("export json"));
+  const tasks = JSON.parse(d.f[`${DATA}/export.json`]!).tasks;
+  // Oldest first: the earliest file, then the one set aside, then the ledger.
+  expect(tasks.map((t: any) => t.actual)).toEqual([1, 2, 2.4]);
+});
+
+test("/spend why finds the last task when the ledger has just been set aside", async ($, on) => {
+  world(on);
+  versioned(on, {
+    [`${DATA}/ledger-2025-11-20T10-00-00Z.jsonl`]: `${logged({ actual: 2, text: "the task before the move" })}\n`,
+  });
+  const out = (await $.command.run(spend("why"))).text;
+  expect(out).toContain("the task before the move");
+});
+
+test("two sessions setting a large ledger aside in the same second keep all of it", async ($, on) => {
+  const w = world(on);
+  const big = `${logged({ actual: 2, text: "x".repeat(3_000_001) })}\n`;
+  const d = versioned(on, { [LEDGER]: big });
+  w.store.config = { taskLimit: null };
+  const aside = `${DATA}/ledger-2025-11-24T16-00-00Z.jsonl`;
+  const theirs = `${logged({ actual: 7.7, text: "the other session's task" })}\n`;
+  // Both sessions saw the ledger was large. The other one moves it first and starts a fresh one.
+  d.afterStat = () => {
+    d.put(aside, big);
+    d.put(LEDGER, theirs);
+  };
+  await oneTask($);
+  expect(d.f[aside]).toBe(big);
+  expect(d.f[LEDGER]).toContain("the other session's task");
+  expect(d.f[LEDGER]).toContain('"text":"fix the bug"');
+});
+
+test("a line that keeps losing to other writers is given up, not written over theirs", async ($, on) => {
+  const w = world(on);
+  const d = versioned(on, { [LEDGER]: `${logged({ actual: 2.4 })}\n` });
+  w.store.config = { taskLimit: null };
+  // Another session adds a line after every read this one makes.
+  let theirs = 0;
+  const busy = () => {
+    theirs += 1;
+    d.put(LEDGER, `${d.f[LEDGER]}${logged({ actual: theirs, text: `their task ${theirs}` })}\n`);
+    d.afterRead = busy;
+  };
+  d.afterRead = busy;
+  await oneTask($);
+  d.afterRead = null;
+  // Every line they wrote is there. This session's own is not.
+  for (let i = 1; i <= theirs; i += 1) expect(d.f[LEDGER]).toContain(`their task ${i}"`);
+  expect(d.f[LEDGER]).not.toContain('"text":"fix the bug"');
+});
+
+test("a file that only looks like a ledger set aside is not counted", async ($, on) => {
+  world(on);
+  versioned(on, {
+    [`${DATA}/ledger-backup.jsonl`]: `${logged({ actual: 9, tier: "opus" })}\n`,
+    [LEDGER]: `${logged({ actual: 2.4, tier: "opus" })}\n`,
+  });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /\$2\.40 over 1 tasks/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a ledger set aside while a report is being read is still counted", async ($, on) => {
+  world(on);
+  const earlier = `${logged({ actual: 2, tier: "opus" })}\n`;
+  const d = versioned(on, { [LEDGER]: earlier });
+  // Another session sets the ledger aside after the folder was listed, before the ledger is read.
+  d.beforeRead = () => {
+    d.put(`${DATA}/ledger-2025-11-24T16-00-00Z.jsonl`, earlier);
+    d.put(LEDGER, `${logged({ actual: 2.4, tier: "opus" })}\n`);
+  };
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // $2.00 in the file set aside and $2.40 in the fresh ledger.
+  expect(await ui.find({ type: "Text", text: /\$4\.40 over 2 tasks/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a task that could not be written to the ledger is said so", async ($, on) => {
+  const w = world(on);
+  const d = versioned(on, { [LEDGER]: `${logged({ actual: 2.4 })}\n` });
+  w.store.config = { taskLimit: null };
+  d.failRead = LEDGER;
+  await oneTask($);
+  expect(w.toasts.some((t) => t.includes("could not add that task to its ledger"))).toBe(true);
+});
+
+// ---------------------------------------------------------------- 0.6.0: what is shown agrees with what is written
+
+test("on a subscription the exported dashboard and the week's habits mark dollars as approximate", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription" };
+  // $3.00 of a $4.00 week went on re-reading long chats: 75%.
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${logged({ actual: 4, reread: 3 })}\n` });
+  await $.command.run(spend("export"));
+  const html = f[`${DATA}/dashboard.html`] ?? "";
+  expect(html).toContain("<title>Cost Guard dashboard</title>");
+  expect(html).toContain("<h1>Cost Guard dashboard</h1>");
+  expect(html).toContain("≈$4.00 over 1 tasks");
+  expect(html).toContain("≈$3.00 (75% of the week)");
+  // No dollar figure anywhere on the page goes without the mark.
+  expect(html).not.toMatch(/[^≈]\$\d/);
+});
+
+test("/spend help says how old the price table is", async ($, on) => {
+  world(on);
+  const out = (await $.command.run(spend("help"))).text;
+  expect(out).toMatch(/Prices are from \d{4}-\d\d-\d\d\./);
 });

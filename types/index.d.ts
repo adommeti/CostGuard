@@ -214,6 +214,25 @@ export type Totals = {
   plan: PlanLimit | null;
 };
 
+/**
+ * A task started from the offer view, waiting for the turn its own prompt
+ * starts. It is known by its text, which is all a starting turn says of itself.
+ * Several can wait at once, in the order they were started.
+ */
+export type Pending = {
+  text: string;
+  kind: TaskKind;
+  p50: number;
+  p80: number;
+  size: Size | null;
+  isVague: boolean;
+  limit: number | null;
+  /** The model it is to start on, where that was chosen, or null. */
+  model: string | null;
+  /** A turn was running when it was started, so prompts sent before its own go first. */
+  isBehind: boolean;
+};
+
 /** Today's answers to budget questions. */
 export type Gate = {
   day: string;
@@ -316,6 +335,7 @@ declare module "claude-code" {
     "cost-guard": {
       panel: Shaped<Panel | null>;
       active: Shaped<Active | null>;
+      pending: Shaped<Pending[] | null>;
       totals: Shaped<Totals | null>;
       gate: Shaped<Gate | null>;
       last: Shaped<Last | null>;

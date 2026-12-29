@@ -50,6 +50,9 @@ Defined in `types/index.d.ts`.
   80% figure (`p80`), its basis, and any Sonnet offer or rewrite.
 - `Active`: the task being watched: estimate, limit, baseline cost, spend, model
   family, effort, largest context seen, and cache re-read cost.
+- `Pending`: a task started from the offer view, waiting for the turn its own
+  prompt starts. A turn says nothing of where its prompt came from, so the task
+  is known by its text.
 - `LedgerRow`: one finished task as logged.
 - `Totals`, `Gate`: today's and the period's spend; today's budget answers and
   which notices have been shown.
@@ -63,10 +66,10 @@ Defined in `types/index.d.ts`.
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session.start`           | Reads `prices.json`, registers `/spend`, counts the session's spend into today, shows a one-time welcome toast, and once a week says what last week cost                |
 | `command.run` (`spend`)   | Home pane, setup, single settings, the running task's limit, the last task's receipt, report, export, learn, forget, stop, or an estimate for a task                    |
-| `turn.start`              | Starts tracking the turn as a task, or binds it to a `/spend` task; starts small-model sizing without waiting for it                                                    |
+| `turn.start`              | Starts tracking the turn as a task, or as the waiting `/spend` task when the turn's text is that task's; starts small-model sizing without waiting for it               |
 | `turn.step`               | Runs the limit gates and the pause question before the request; applies a model or effort switch; afterwards updates spend, totals, context size and cache re-read cost |
 | `turn.complete`           | Finishes the task: ledger row, history sample, calibration, feedback question, context tip                                                                              |
-| `agent.spawn`             | Rewrites Opus, Fable or Mythos subagents to Sonnet                                                                                                                      |
+| `agent.spawn`             | Rewrites to Sonnet a subagent that asks for Opus, Fable or Mythos, or that asks for no model or `inherit` under a parent on one of them                                 |
 | `session.end`             | Counts the session's remaining spend into today                                                                                                                         |
 | `ui.render` (AbovePrompt) | Draws the band                                                                                                                                                          |
 | `ui.render` (Pane)        | Draws the pane's views                                                                                                                                                  |
@@ -258,18 +261,18 @@ because the question it may raise is about the task's size (ADR-008).
 
 ## 12. State and storage
 
-| Store                                                                                 | Holds                                                                                                                                                                                         | Lifetime                               |
-| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Session state (`$.state`)                                                             | Pane view, active task, totals, today's budget answers, last model and effort, pending question and tip                                                                                       | One session; survives mod reloads      |
-| Plugin store `config`                                                                 | Settings                                                                                                                                                                                      | Across sessions                        |
-| Plugin store `spend`                                                                  | Spend by day (120 days); what each recent session had cost when last counted (40 sessions)                                                                                                    | Across sessions                        |
-| Plugin store `history`                                                                | What the last scan of past chats found: kind, model family, cost and day of each task, and cost by day; no prompt text. Deleted by `/spend forget`                                            | Across sessions                        |
-| Plugin store `samples`                                                                | Kind, size, model family, effort, cost and day of up to 3,000 tasks Cost Guard tracked itself; no prompt text                                                                                 | Across sessions                        |
-| Plugin store `calib`, `tally`, `tips`, `consent`, `welcomed`, `digestSaid`, `noticed` | Calibration ratios; feedback counts; tips accepted and declined; consent; welcome shown; the week whose notice was last shown; the budget period and plan windows an 80% notice was given for | Across sessions                        |
-| `~/.claude/cost-guard/ledger.jsonl`                                                   | One row per task, with the first 160 characters of the prompt                                                                                                                                 | Permanent; rotates to `.old` past 3 MB |
-| `~/.claude/cost-guard/dashboard.html`                                                 | Last exported dashboard                                                                                                                                                                       | Overwritten on export                  |
-| `~/.claude/cost-guard/export.json`, `tasks.csv`, `days.csv`                           | Last export                                                                                                                                                                                   | Overwritten on export                  |
-| `~/.claude/cost-guard/prices.json`                                                    | The person's own prices; written by the person, only read by Cost Guard                                                                                                                       | Until they delete it                   |
+| Store                                                                                 | Holds                                                                                                                                                                                         | Lifetime                                                                       |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| Session state (`$.state`)                                                             | Pane view, active task, a `/spend` task waiting for its turn, totals, today's budget answers, last model and effort, pending question and tip                                                 | One session; survives mod reloads                                              |
+| Plugin store `config`                                                                 | Settings                                                                                                                                                                                      | Across sessions                                                                |
+| Plugin store `spend`                                                                  | Spend by day (120 days); what each recent session had cost when last counted (40 sessions)                                                                                                    | Across sessions                                                                |
+| Plugin store `history`                                                                | What the last scan of past chats found: kind, model family, cost and day of each task, and cost by day; no prompt text. Deleted by `/spend forget`                                            | Across sessions                                                                |
+| Plugin store `samples`                                                                | Kind, size, model family, effort, cost and day of up to 3,000 tasks Cost Guard tracked itself; no prompt text                                                                                 | Across sessions                                                                |
+| Plugin store `calib`, `tally`, `tips`, `consent`, `welcomed`, `digestSaid`, `noticed` | Calibration ratios; feedback counts; tips accepted and declined; consent; welcome shown; the week whose notice was last shown; the budget period and plan windows an 80% notice was given for | Across sessions                                                                |
+| `~/.claude/cost-guard/ledger.jsonl`                                                   | One row per task, with the first 160 characters of the prompt                                                                                                                                 | Permanent; past 3 MB set aside as `ledger-<time>.jsonl`, which readers include |
+| `~/.claude/cost-guard/dashboard.html`                                                 | Last exported dashboard                                                                                                                                                                       | Overwritten on export                                                          |
+| `~/.claude/cost-guard/export.json`, `tasks.csv`, `days.csv`                           | Last export                                                                                                                                                                                   | Overwritten on export                                                          |
+| `~/.claude/cost-guard/prices.json`                                                    | The person's own prices; written by the person, only read by Cost Guard                                                                                                                       | Until they delete it                                                           |
 
 Each session-state atom carries a `shape` version. A shape change makes a reload
 start that value afresh, so new code never reads an old value's layout.
@@ -279,6 +282,12 @@ start that value afresh, so new code never reads an old value's layout.
 - The `agent.spawn` hook has a `.catch` that passes the event through unchanged.
 - Store and file writes are wrapped so a failed write never throws into a hook.
   A setting that could not be saved is reported in the command's reply.
+- The ledger is added to by reading it and writing it back, as there is no write
+  that appends. The write is conditional on the file's version, so a second
+  session's line is not written over; a miss is tried again, six times in all. A
+  ledger that cannot be read, or that other writers win every time, is not
+  written: that task's line is lost and a toast says so. Setting a large ledger
+  aside starts by creating the new name, which one session alone can do.
 - A failed or slow small-model call returns null and the keyword classifier's
   result stands.
 - A hook whose drawing fails is skipped by the engine alone; other plugins still

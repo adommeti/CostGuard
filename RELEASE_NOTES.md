@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 138 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 166 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -228,6 +228,59 @@ Listed in `TEST_STRATEGY.md` section 4.
   - The home pane lost its seven-day line once a `/spend` task started.
   - Around a change of clocks, the day lists could miss a day or count one
     twice.
+- Fixed, five more:
+  - A task started from the `/spend` pane was given to whatever prompt started
+    next, with its limit and any "Start on Sonnet" choice, and starting one
+    while another task ran took that task's tracking away. A started task now
+    waits for the turn its own prompt starts, known by its words, and the task
+    that is running is left alone. Several can wait at once. If the prompt
+    cannot be sent, a notice says so and nothing is started. Covered by hook
+    tests; whether a turn reports the prompt's words exactly as they were sent
+    has not been checked in an interactive session.
+  - At a pause, a typed answer that only mentioned a number ("stop after 2 more
+    steps") added that many dollars, and one that began like a button
+    ("Double-check first") was taken for the button. An answer is now a button
+    only when it is that button, and a typed answer adds an amount only when it
+    is an amount: `3`, `$2.50`, `add 3`. Anything else stops the task, as
+    closing the question does. In setup, a typed answer to "how do you pay" that
+    names no plan now leaves the plan as it was.
+  - The first estimate of a session assumed Opus whatever the session ran on. It
+    now goes by the model the session is set to.
+  - A subagent asking to `inherit` the model of a chat on Opus, Fable or Mythos
+    was not moved to Sonnet. It is now.
+  - With more than 600 chat files in the last 30 days, `/spend learn` read
+    whichever 600 the folder listed first. It now reads the chats used most
+    recently, each with its subagents' files, and keeps what it finds oldest
+    first.
+- Fixed: the ledger could lose tasks in three ways.
+  - Two sessions finishing tasks at the same moment could each write the ledger
+    back without the other's line. A line is now written only if nobody else has
+    written the file meanwhile, and tried again if somebody has. A line that
+    loses every try is given up, so nothing already written is written over.
+  - A ledger that could not be read at the moment a task finished was written
+    back holding only that task. It is now left as it is, and that one task is
+    not logged. A notice says so whenever a task could not be logged.
+  - Past 3 MB the ledger was copied over `ledger.jsonl.old`, replacing what was
+    there, so the oldest tasks were lost for good. It is now set aside as
+    `ledger-<date and time>.jsonl` and nothing is replaced, including when two
+    sessions set it aside at once. The report, the exports, the weekly notice
+    and `/spend why` read the ledger and every file set aside, where before they
+    read the ledger alone and said too little just after it had been set aside.
+
+  The ledger is still read and written whole for each finished task: Claude Code
+  offers a mod no way to add to the end of a file. Covered by hook tests; two
+  live sessions writing together has not been tried.
+
+- Fixed: on a subscription the exported dashboard, and the habits in the week's
+  digest, wrote dollars without the `≈` that marks them as approximate.
+- The exported dashboard is titled "Cost Guard dashboard". It carried an earlier
+  name.
+- `/spend help` says the date of the price table as well as when the tips were
+  last gone over.
+- Documents brought into line with the mod: the band's bar is eight cells, the
+  pause question's header names the limit in the way, the pane's plain-text view
+  is used by `/spend learn` alone, `/spend dashboard` is another name for
+  `/spend report`, and one manual check has been recorded as passed.
 
 ### 0.5.2
 

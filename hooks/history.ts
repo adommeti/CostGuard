@@ -28,24 +28,81 @@ export async function dataDir($: EngineInterface): Promise<string> {
   return `${await homeOf($)}/.claude/cost-guard`;
 }
 
-/** Appends one line to a text file, starting a fresh file past 3 MB. */
+/** Past this size a file that is added to is set aside and a fresh one started. */
+const ROTATE_BYTES = 3_000_000;
+
+/** How many times a line is tried against other writers before it is given up. */
+const APPEND_TRIES = 6;
+
+/**
+ * Adds one line to a text file. The engine has no write that appends, so the
+ * file is read and written back whole, on the condition that nobody has written
+ * it meanwhile: two sessions finishing tasks together both keep their lines.
+ * Past 3 MB the file is set aside under a name of its own, which says when, and
+ * a fresh one is started. Nothing already written is put at risk for the sake
+ * of the new line: where the file cannot be read, or other writers win every
+ * try, the line is lost and this rejects.
+ */
 export async function appendLine($: EngineInterface, path: string, line: string): Promise<void> {
-  let old = "";
-  if (await $.fs.exists(path).catch(() => false)) {
-    const st = await $.fs.stat(path).catch(() => undefined);
-    if (st && st.size > 3_000_000) {
-      old = String(await $.fs.read(path).catch(() => ""));
-      await $.fs.write(`${path}.old`, old);
-      old = "";
-    } else {
-      old = String(await $.fs.read(path).catch(() => ""));
+  let canSetAside = true;
+  for (let tries = 0; tries < APPEND_TRIES; tries += 1) {
+    const has = await $.fs.exists(path).catch(() => false);
+    const st = has ? await $.fs.stat(path).catch(() => undefined) : undefined;
+    if (st && st.size > ROTATE_BYTES && canSetAside) {
+      // Tried once. If the file cannot be moved, it is added to where it is.
+      canSetAside = false;
+      const at = new Date(await $.clock.now()).toISOString().slice(0, 19).replace(/:/g, "-");
+      const aside = path.replace(/(\.[a-z]+)?$/, `-${at}Z$1`);
+      // Another session may be setting the same file aside this second. The name is
+      // claimed first, which only one of them can do, so neither moves a fresh file
+      // over the one just set aside.
+      const claim = await $.fs.write(aside, "", { ifVersion: 0 }).catch(() => undefined);
+      if (claim?.isSet) await $.fs.rename(path, aside).catch(() => undefined);
+      continue;
     }
+    const old = has ? String(await $.fs.read(path)) : "";
+    const sep = old && !old.endsWith("\n") ? "\n" : "";
+    const text = `${old}${sep}${line}\n`;
+    const version = has ? st?.version : 0;
+    if (version === undefined) {
+      // The file reports no version, so there is nothing to make the write conditional on.
+      await $.fs.write(path, text);
+      return;
+    }
+    if ((await $.fs.write(path, text, { ifVersion: version })).isSet) return;
   }
-  const sep = old && !old.endsWith("\n") ? "\n" : "";
-  await $.fs.write(path, `${old}${sep}${line}\n`);
+  throw new Error("the file kept changing, so the line was not added");
 }
 
-export async function readJsonLines<T>($: EngineInterface, path: string): Promise<T[]> {
+/** A ledger that was set aside, as `appendLine` names it. */
+const ASIDE = /^ledger-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ\.jsonl$/;
+
+/**
+ * Every task on record, oldest first: the ledger, and before it the files it
+ * was set aside as when it grew large. `ledger.jsonl.old` is where releases
+ * before 0.6.0 put the one earlier file they kept.
+ */
+export async function readLedger<T>($: EngineInterface): Promise<T[]> {
+  const dir = await dataDir($);
+  const asideNow = async () =>
+    (await $.fs.list(dir).catch(() => []))
+      .filter((f) => f.kind === "file" && ASIDE.test(f.name))
+      .map((f) => f.name)
+      .sort();
+  let aside = await asideNow();
+  for (let tries = 0; ; tries += 1) {
+    const rows: T[] = [];
+    for (const name of ["ledger.jsonl.old", ...aside, "ledger.jsonl"])
+      rows.push(...(await readJsonLines<T>($, `${dir}/${name}`)));
+    // Another session may have set the ledger aside while this was reading: its tasks
+    // are then in a file that was not on the list. Read again if so.
+    const after = await asideNow();
+    if (after.join() === aside.join() || tries >= 2) return rows;
+    aside = after;
+  }
+}
+
+async function readJsonLines<T>($: EngineInterface, path: string): Promise<T[]> {
   if (!(await $.fs.exists(path).catch(() => false))) return [];
   const text = String(await $.fs.read(path).catch(() => ""));
   const rows: T[] = [];
@@ -253,6 +310,9 @@ async function readTail($: EngineInterface, path: string, size: number): Promise
   return offset > 0 ? text.slice(text.indexOf("\n") + 1) : text;
 }
 
+/** The most chat files one reading of past chats opens. */
+const MAX_FILES = 600;
+
 /**
  * Reads this computer's Claude Code transcripts from the last `daysBack` days:
  * the cost of each task (a typed prompt and everything until the next one,
@@ -267,7 +327,7 @@ export async function scanTranscripts(
   const root = `${home}/.claude/projects`;
   const cutoff = (await $.clock.now()) - daysBack * 86_400_000;
   // `chat` names the main chat a file belongs to: a subagent's file sits in a folder named after it.
-  const files: { path: string; size: number; isSub: boolean; chat: string }[] = [];
+  const files: { path: string; size: number; at: number; isSub: boolean; chat: string }[] = [];
 
   for (const proj of await $.fs.list(root).catch(() => [])) {
     if (proj.kind !== "dir") continue;
@@ -277,6 +337,7 @@ export async function scanTranscripts(
         files.push({
           path: `${dir}/${f.name}`,
           size: f.size,
+          at: f.mtimeMs,
           isSub: false,
           chat: `${dir}/${f.name.slice(0, -".jsonl".length)}`,
         });
@@ -287,6 +348,7 @@ export async function scanTranscripts(
             files.push({
               path: `${sub}/${s.name}`,
               size: s.size,
+              at: s.mtimeMs,
               isSub: true,
               chat: `${dir}/${f.name}`,
             });
@@ -294,8 +356,19 @@ export async function scanTranscripts(
       }
     }
   }
-  files.sort((a, b) => Number(a.isSub) - Number(b.isSub));
-  const chosen = files.slice(0, 600);
+  // Where there are more files than are read, the chats used most recently are the ones
+  // read, each with its subagents' files beside it.
+  const usedAt = new Map<string, number>();
+  for (const f of files) usedAt.set(f.chat, Math.max(usedAt.get(f.chat) ?? 0, f.at));
+  files.sort(
+    (a, b) =>
+      usedAt.get(b.chat)! - usedAt.get(a.chat)! ||
+      a.chat.localeCompare(b.chat) ||
+      Number(a.isSub) - Number(b.isSub) ||
+      b.at - a.at,
+  );
+  // Main chats are read before subagents' files, which add to the tasks found in them.
+  const chosen = files.slice(0, MAX_FILES).sort((a, b) => Number(a.isSub) - Number(b.isSub));
 
   type Task = { startMs: number; kind: TaskKind; usd: number; day: string; tier?: string };
   // Main chats are read first, so a subagent's file finds its chat's tasks here.
@@ -350,16 +423,18 @@ export async function scanTranscripts(
     }
   }
 
-  const samples: Sample[] = [];
-  for (const tasks of chats.values())
-    for (const t of tasks)
-      if (t.usd > 0.0005)
-        samples.push({
-          kind: t.kind,
-          usd: Math.round(t.usd * 10_000) / 10_000,
-          day: t.day,
-          ...(t.tier ? { tier: t.tier } : {}),
-        });
+  // Oldest first, whatever order the chats were read in: where only so many are kept,
+  // it is the oldest that go.
+  const samples: Sample[] = [...chats.values()]
+    .flat()
+    .filter((t) => t.usd > 0.0005)
+    .sort((a, b) => a.startMs - b.startMs)
+    .map((t) => ({
+      kind: t.kind,
+      usd: Math.round(t.usd * 10_000) / 10_000,
+      day: t.day,
+      ...(t.tier ? { tier: t.tier } : {}),
+    }));
 
   for (const d of Object.keys(days)) days[d] = Math.round(days[d]! * 100) / 100;
   return {
@@ -612,9 +687,14 @@ export function effortOf(r: LedgerRow): string {
 
 /**
  * Where the money went over the seven days that end on the day of `nowMs`, and
- * the habits that would save the most. Savings are rough.
+ * the habits that would save the most. Savings are rough. `usd` writes a dollar
+ * figure as the person's settings have it, which marks subscription dollars.
  */
-export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
+export function digestOf(
+  rows: readonly LedgerRow[],
+  nowMs: number,
+  usd: (n: number) => string,
+): Digest {
   const from = dayBefore(nowMs, 6);
   const to = dayOf(nowMs);
   const week = rows.filter((r) => r.day >= from && r.day <= to && r.actual > 0);
@@ -622,7 +702,6 @@ export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
   const total = sum(week);
   const kinds = [...new Set(week.map((r) => r.kind))];
   const habits: { text: string; saves: number }[] = [];
-  const usd = (n: number) => `$${n.toFixed(2)}`;
   // The week's cost under each value of some property of a task, costliest first.
   const split = (of: (r: LedgerRow) => string) =>
     [...new Set(week.map(of))]

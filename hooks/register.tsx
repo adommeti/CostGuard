@@ -15,6 +15,7 @@ import type {
   Nudge,
   Offer,
   Panel,
+  Pending,
   Report,
   Size,
   StopCause,
@@ -69,7 +70,7 @@ import {
   lastDays,
   loadHistory,
   loadTracked,
-  readJsonLines,
+  readLedger,
   recentSince,
   saveHistory,
   scanTranscripts,
@@ -79,13 +80,25 @@ import {
   tierOf,
 } from "./history";
 import { digestOf, isRoutine } from "./history";
-import { costOf, isCustom, isKnown, loadPrices, priceOf, ratioOf, switchCostOf } from "./pricing";
+import {
+  costOf,
+  isCustom,
+  isKnown,
+  loadPrices,
+  priceOf,
+  ratioOf,
+  switchCostOf,
+  TABLE_DATE,
+} from "./pricing";
 import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-6" });
 const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-13" });
+const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
+  shape: "pending-1",
+});
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-2" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
@@ -115,7 +128,7 @@ const HELP = [
   "  /spend learn | forget     use, or stop using, your past chats for estimates",
   "  /spend stop               stop watching the current task",
   "All figures are estimates; your bill is the authority.",
-  `Tips and prices were last gone over on ${REVIEWED.date}, for ${reviewedFor()}.`,
+  `Prices are from ${TABLE_DATE}. Tips were last gone over on ${REVIEWED.date}, for ${reviewedFor()}.`,
 ].join("\n");
 
 /** Writes one value to the store, and says whether it was written. */
@@ -365,8 +378,11 @@ const rereadOf = (model: string, tokens: number, c: Config): number =>
 async function hintOf($: EngineInterface): Promise<Hint> {
   const l = await read($, last);
   const c = await loadConfig($);
+  // Before the session's first request nothing has gone out on any model: the session
+  // says what it is set to.
+  const model = l?.model ?? (await $.session.model().catch(() => ""));
   return {
-    tier: tierOf(l?.model) ?? null,
+    tier: tierOf(model) ?? null,
     effort: l?.effort ?? null,
     bias: await biasOf($),
     ctx: l?.ctx ?? 0,
@@ -531,7 +547,7 @@ async function spentOf($: EngineInterface, c: Config, a: Active): Promise<number
 }
 
 function taskOf(
-  o: Offer,
+  o: Pick<Offer, "text" | "kind" | "p50" | "p80" | "size" | "isVague">,
   limit: number | null,
   startUsd: number,
   startedAt: number,
@@ -611,23 +627,52 @@ async function tell($: EngineInterface, c: Config, text: string): Promise<void> 
   if (c.notify) await $.ui.notify(text, { title: TITLE, key: "cost-guard" }).catch(() => undefined);
 }
 
-/** Starts a task the person asked for with /spend. */
+/**
+ * Starts a task the person asked for with /spend. Its prompt is sent, and the
+ * task waits for the turn that prompt starts: a turn that is running keeps its
+ * own tracking, and no other prompt takes this task's limit.
+ */
 async function startTask(
   $: EngineInterface,
   o: Offer,
   limit: number | null,
   model: string | null = null,
 ): Promise<void> {
-  const a = {
-    ...taskOf(o, limit, await listNow($), await $.clock.now(), null, true),
+  const p: Pending = {
+    text: o.text,
+    kind: o.kind,
+    p50: o.p50,
+    p80: o.p80,
+    size: o.size,
+    isVague: o.isVague ?? false,
+    limit,
     model,
-    project: await projectOf($),
-    ...(await planFields($, await loadConfig($))),
+    // Behind a turn that is running, or behind another task that is waiting.
+    isBehind:
+      Boolean((await read($, active))?.turnId) || ((await read($, pending)) ?? []).length > 0,
   };
-  await update($, active, () => a);
+  await update($, pending, (q) => [...(q ?? []), p]);
   const days = await recentDays($, 7).catch(() => []);
   await update($, panel, (): Panel => ({ view: "home", days }));
-  await $.prompt.submit({ text: o.text, asUser: true });
+  const sent = await $.prompt.submit({ text: o.text, asUser: true }).catch(() => null);
+  if (sent && sent.drop === undefined) return;
+  // The prompt did not go in, so there is no turn for the task to wait for.
+  await update($, pending, (q) => {
+    const i = (q ?? []).findLastIndex((x) => x.text === p.text);
+    return i < 0 ? q : q!.filter((_, at) => at !== i);
+  });
+  $.ui.toast("Cost Guard: that task could not be sent, so nothing was started.");
+}
+
+/**
+ * Whether a turn that is starting is the one a waiting /spend task's prompt
+ * started. The turn's text is all there is to go by: it is the task's own
+ * words and no others, whatever the spacing. A prompt that only contains them
+ * is another prompt.
+ */
+function isOwnTurn(p: Pending, text: string): boolean {
+  const words = (s: string) => s.trim().replace(/\s+/g, " ");
+  return words(text) === words(p.text);
 }
 
 /**
@@ -711,8 +756,11 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
       ? { subShare: round2(a.subRough / a.rough), topShare: round2(a.topRough / a.rough) }
       : {}),
   };
-  await appendLine($, `${await dataDir($)}/ledger.jsonl`, JSON.stringify(row)).catch(
-    () => undefined,
+  await appendLine($, `${await dataDir($)}/ledger.jsonl`, JSON.stringify(row)).catch(() =>
+    // Reports are built from the ledger, so a task missing from it is said, not hidden.
+    $.ui.toast(
+      `Cost Guard could not add that task to its ledger, so reports will not show it (about ${m(actual)}).`,
+    ),
   );
   // A task is learned under the model and effort it ran on. One that changed
   // part-way cost what neither would have, so it is learned under neither.
@@ -845,23 +893,44 @@ async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
   return { kind: "ok" };
 }
 
-async function ask(
+/** One answer a question offers: what it means, and how it is worded. */
+type Choice<K extends string> = { id: K; label: string };
+
+/**
+ * Asks, and says which answer was picked by what it means, never by how it is
+ * worded. `typed` is what the person wrote under Other. Null when the question
+ * was dismissed, or there was nobody to ask.
+ */
+async function choose<K extends string>(
   $: EngineInterface,
   question: string,
-  options: string[],
+  choices: Choice<K>[],
   header: string,
-): Promise<string> {
+): Promise<{ id: K | null; typed: string } | null> {
+  let ans: string;
   try {
-    return await $.ui.ask(question, { options, header });
+    ans = await $.ui.ask(question, { options: choices.map((c) => c.label), header });
   } catch {
-    return "Stop"; // dismissed, or nobody to ask
+    return null;
   }
+  const hit = choices.find((c) => c.label === ans);
+  return { id: hit?.id ?? null, typed: hit ? "" : ans };
 }
 
 /** The first amount in a text: "$1.50" is 1.5 and ".50" is 0.5. Null when there is none, or it is negative. */
 const dollarsIn = (s: string): number | null => {
   const m = /(-?)\$?(\d+(?:\.\d+)?|\.\d+)/.exec(s);
   return m && m[1] !== "-" ? Number(m[2]) : null;
+};
+
+/**
+ * An amount typed as an answer: "3", "$2.50", "20%", "add 3". Null for anything
+ * else, so a sentence that only mentions a number changes nothing.
+ */
+const typedAmount = (s: string): number | null => {
+  const m = /^(?:add|allow(?:\s+another)?)?\s*\+?\$?(\d+(?:\.\d+)?|\.\d+)[$%]?$/i.exec(s.trim());
+  const n = m ? Number(m[1]) : 0;
+  return n > 0 ? n : null;
 };
 
 /**
@@ -897,23 +966,36 @@ async function resolveGate(
     await update($, active, (x) => (x ? { ...x, isAutoLimit: false, limit: v.limit } : x));
     const isCheap = await isOnCheapModel($, model);
     const bump = Math.max(0.5, round2(v.limit * 0.5));
-    const third = isCheap ? "Add $5" : `Finish on Sonnet (+${m(bump)})`;
     void tell($, c, `Cost Guard: a task is waiting at its ${m(v.limit)} limit.`);
-    const ans = await ask(
+    const ans = await choose(
       $,
       `Cost Guard: this task has used about ${m(v.spent)} of its ${m(v.limit)} limit, and the next step would pass it. How should it continue? (Under Other, type a dollar amount to add.)`,
-      ["Add $1", "Double the limit", third, "Stop the task"],
+      [
+        { id: "add1", label: "Add $1" },
+        { id: "double", label: "Double the limit" },
+        isCheap
+          ? { id: "add5", label: "Add $5" }
+          : { id: "sonnet", label: `Finish on Sonnet (+${m(bump)})` },
+        { id: "stop", label: "Stop the task" },
+      ],
       "Cost limit",
     );
-    if (ans.startsWith("Double")) {
+    const add =
+      ans?.id === "add1"
+        ? 1
+        : ans?.id === "add5"
+          ? 5
+          : ans?.id === null
+            ? typedAmount(ans.typed)
+            : null;
+    if (ans?.id === "double") {
       await update($, active, (x) => (x ? { ...x, limit: round2((x.limit ?? v.limit) * 2) } : x));
       await noteLowLimit($).catch(() => undefined);
-    } else if (ans.startsWith("Finish on Sonnet")) {
+    } else if (ans?.id === "sonnet") {
       await update($, active, (x) =>
         x ? { ...x, limit: round2((x.limit ?? v.limit) + bump), model: "sonnet" } : x,
       );
-    } else if (!ans.startsWith("Stop") && dollarsIn(ans) !== null && dollarsIn(ans)! > 0) {
-      const add = dollarsIn(ans)!;
+    } else if (add !== null) {
       await update($, active, (x) => (x ? { ...x, limit: round2((x.limit ?? v.limit) + add) } : x));
       await noteLowLimit($).catch(() => undefined);
     } else {
@@ -926,26 +1008,29 @@ async function resolveGate(
     const isCheap = await isOnCheapModel($, model);
     // Each answer allows the share again, as "Add $1" adds a fixed amount.
     const step = v.share;
-    const more = `Allow another ${step}%`;
     void tell(
       $,
       c,
       `Cost Guard: a task is waiting, having used ${v.used}% of the 5-hour plan limit.`,
     );
-    const ans = await ask(
+    const ans = await choose(
       $,
       `Cost Guard: this task has used about ${v.used}% of your 5-hour plan limit, past the ${v.allow}% allowed for one task. The limit is now ${v.percent}% used${when ? ` and resets ${when}` : ""}. How should it continue? (Under Other, type a percentage to allow.)`,
-      isCheap ? [more, "Stop the task"] : [more, "Finish on Sonnet", "Stop the task"],
+      [
+        { id: "more" as const, label: `Allow another ${step}%` },
+        ...(isCheap ? [] : [{ id: "sonnet" as const, label: "Finish on Sonnet" }]),
+        { id: "stop" as const, label: "Stop the task" },
+      ],
       "Plan limit",
     );
-    if (ans.startsWith("Finish on Sonnet")) {
+    const add = ans?.id === "more" ? step : ans?.id === null ? typedAmount(ans.typed) : null;
+    if (ans?.id === "sonnet") {
       // A hand-off with no headroom would pause again at once.
       const room = Math.max(1, Math.round(step / 2));
       await update($, active, (x) =>
         x ? { ...x, planAllow: v.allow + room, model: "sonnet" } : x,
       );
-    } else if (!ans.startsWith("Stop") && dollarsIn(ans) !== null && dollarsIn(ans)! > 0) {
-      const add = dollarsIn(ans)!;
+    } else if (add !== null) {
       await update($, active, (x) => (x ? { ...x, planAllow: v.allow + add } : x));
     } else {
       return stop(
@@ -956,17 +1041,22 @@ async function resolveGate(
   }
   if (v.kind === "day") {
     void tell($, c, `Cost Guard: a task is waiting at the ${m(v.budget)} daily budget.`);
-    const ans = await ask(
+    const ans = await choose(
       $,
       `Cost Guard: today's spend is about ${m(v.today)}, at the ${m(v.budget)} daily budget. What now? (Under Other, type a dollar amount to add for today.)`,
-      ["Add $5 to today", "Ignore the budget today", "Stop"],
+      [
+        { id: "add5", label: "Add $5 to today" },
+        { id: "ignore", label: "Ignore the budget today" },
+        { id: "stop", label: "Stop" },
+      ],
       "Daily budget",
     );
+    const add = ans?.id === "add5" ? 5 : ans?.id === null ? typedAmount(ans.typed) : null;
     const g = await gateOf($);
-    if (ans.startsWith("Ignore")) await update($, gate, () => ({ ...g, isDayIgnored: true }));
-    else if (!ans.startsWith("Stop") && dollarsIn(ans) !== null && dollarsIn(ans)! > 0) {
+    if (ans?.id === "ignore") await update($, gate, () => ({ ...g, isDayIgnored: true }));
+    else if (add !== null) {
       // Enough to clear the budget even where today already ran past it.
-      const extra = g.dayExtra + Math.max(dollarsIn(ans)!, v.today - v.budget + dollarsIn(ans)!);
+      const extra = g.dayExtra + Math.max(add, v.today - v.budget + add);
       await update($, gate, () => ({ ...g, dayExtra: round2(extra) }));
     } else return stop(`Cost Guard paused: the daily budget of ${m(v.budget)} is reached.`);
     return "go";
@@ -974,13 +1064,16 @@ async function resolveGate(
   if (v.kind === "period") {
     const name = c.period?.kind === "week" ? "weekly" : "monthly";
     void tell($, c, `Cost Guard: a task is waiting at the ${m(v.budget)} ${name} budget.`);
-    const ans = await ask(
+    const ans = await choose(
       $,
       `Cost Guard: spend this ${c.period?.kind ?? "period"} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget. Carry on today? (Change the budget with /spend set ${name} <amount>.)`,
-      ["Carry on today", "Stop"],
+      [
+        { id: "carry", label: "Carry on today" },
+        { id: "stop", label: "Stop" },
+      ],
       "Budget",
     );
-    if (!ans.startsWith("Carry"))
+    if (ans?.id !== "carry")
       return stop(`Cost Guard paused: the ${name} budget of ${m(v.budget)} is reached.`);
     const g = await gateOf($);
     await update($, gate, () => ({ ...g, isPeriodIgnored: true }));
@@ -1054,19 +1147,26 @@ async function askFirst(
     c.tips && !(await isMuted($, "model")) ? cheaperFor(a, tierOf(model), chat, multOf(c)) : null;
   // The question makes the Sonnet offer itself: the band must not make it a second time.
   await update($, tip, (t) => (t && t.turnId === turnId && t.kind === "model" ? null : t));
-  const onSonnet = alt ? `Start on Sonnet, about ${m(alt.p50)} (${m(limit)} limit)` : null;
   void tell($, c, `Cost Guard: a task estimated at ${m(a.p50)} is waiting to start.`);
-  const ans = await ask(
+  const ans = await choose(
     $,
     `Cost Guard: this looks like a ${a.size ? `${a.size} ` : ""}${a.kind} task, likely about ${m(a.p50)}; 80% of similar tasks cost under ${m(a.p80)}. Start it? (Under Other, type a dollar limit.)`,
     [
-      `Start with a ${m(limit)} limit`,
-      ...(onSonnet ? [onSonnet] : []),
-      "Start with no limit",
-      "Cancel",
+      { id: "limit" as const, label: `Start with a ${m(limit)} limit` },
+      ...(alt
+        ? [
+            {
+              id: "sonnet" as const,
+              label: `Start on Sonnet, about ${m(alt.p50)} (${m(limit)} limit)`,
+            },
+          ]
+        : []),
+      { id: "nolimit" as const, label: "Start with no limit" },
+      { id: "cancel" as const, label: "Cancel" },
     ],
     "Before it starts",
   );
+  const typed = ans?.id === null ? typedAmount(ans.typed) : null;
   // What the person chose is theirs: the limit no longer follows the estimate.
   const start = (chosen: number | null, to: string | null = null) =>
     update($, active, (x) =>
@@ -1074,14 +1174,14 @@ async function askFirst(
         ? { ...x, limit: chosen, isAutoLimit: false, ...(to ? { model: to } : {}) }
         : x,
     );
-  if (ans.startsWith("Start on Sonnet")) {
+  if (ans?.id === "sonnet") {
     await tipTally($, "model", true);
     await start(limit, "sonnet");
-  } else if (ans.startsWith("Start with no limit")) await start(null);
-  else if (ans.startsWith("Start with a")) {
+  } else if (ans?.id === "nolimit") await start(null);
+  else if (ans?.id === "limit") {
     if (alt) await tipTally($, "model", false);
     await start(limit);
-  } else if (!/^(stop|cancel)/i.test(ans) && (dollarsIn(ans) ?? 0) > 0) await start(dollarsIn(ans));
+  } else if (typed !== null) await start(typed);
   else {
     await update($, active, (x) =>
       x && x.turnId === turnId ? { ...x, isStopped: true, stoppedBy: "cancelled" as const } : x,
@@ -1176,12 +1276,13 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
 
 // ---------------------------------------------------------------- report
 
-async function buildReport($: EngineInterface): Promise<Report> {
+/** `c` is given by a caller that goes on to write the report's figures, so both use one reading of the settings. */
+async function buildReport($: EngineInterface, given?: Config): Promise<Report> {
   const now = await $.clock.now();
-  const c = await loadConfig($);
+  const c = given ?? (await loadConfig($));
   await refreshTotals($, c).catch(() => undefined);
   const days = await mergedDays($);
-  const rows = await readJsonLines<LedgerRow>($, `${await dataDir($)}/ledger.jsonl`);
+  const rows = await readLedger<LedgerRow>($);
   const tasks = rows.slice(-50);
   const judged = tasks.filter((t) => !t.isStopped);
   const within = judged.filter((t) => t.actual <= t.p80).length;
@@ -1200,7 +1301,7 @@ async function buildReport($: EngineInterface): Promise<Report> {
     tasks,
     withinP80: judged.length ? within / judged.length : 0,
     score: scoreOf(rows),
-    digest: digestOf(rows, now),
+    digest: digestOf(rows, now, fmt(c)),
     cache: cacheOf(rows, now),
     unpriced,
   };
@@ -1209,7 +1310,7 @@ async function buildReport($: EngineInterface): Promise<Report> {
 /** Saves tasks and daily totals as JSON or CSV, and says where. */
 async function exportData($: EngineInterface, kind: "json" | "csv"): Promise<string> {
   const dir = await dataDir($);
-  const rows = await readJsonLines<LedgerRow>($, `${dir}/ledger.jsonl`);
+  const rows = await readLedger<LedgerRow>($);
   const days = Object.entries(await mergedDays($))
     .sort(([a], [b]) => (a < b ? -1 : 1))
     .map(([day, usd]) => ({ day, usd: round2(usd) }));
@@ -1231,9 +1332,10 @@ async function exportData($: EngineInterface, kind: "json" | "csv"): Promise<str
 }
 
 async function exportDashboard($: EngineInterface): Promise<string> {
-  const r = await buildReport($);
+  const c = await loadConfig($);
+  const r = await buildReport($, c);
   const path = `${await dataDir($)}/dashboard.html`;
-  await $.fs.write(path, dashboardHtml(r, new Date(await $.clock.now()).toLocaleString()));
+  await $.fs.write(path, dashboardHtml(r, new Date(await $.clock.now()).toLocaleString(), fmt(c)));
   const isWin = (await $.env.get("OS").catch(() => undefined)) === "Windows_NT";
   if (isWin)
     await $.process.run(["explorer.exe", path.replace(/\//g, "\\")]).catch(() => undefined);
@@ -1257,9 +1359,9 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
     () => false,
   );
   if (!isMarked) return;
-  const rows = await readJsonLines<LedgerRow>($, `${await dataDir($)}/ledger.jsonl`);
+  const rows = await readLedger<LedgerRow>($);
   // The seven days that ended on Sunday.
-  const d = digestOf(rows, week.startMs - 86_400_000);
+  const d = digestOf(rows, week.startMs - 86_400_000, fmt(c));
   if (d.tasks === 0) return;
   const m = fmt(c);
   // The habit is named here, not left to the report: the report covers the last seven days, not last week.
@@ -1275,7 +1377,7 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
 /** Where the last finished task's money went, in a few lines. */
 async function whyLast($: EngineInterface): Promise<string> {
   const m = fmt(await loadConfig($));
-  const r = (await readJsonLines<LedgerRow>($, `${await dataDir($)}/ledger.jsonl`)).at(-1);
+  const r = (await readLedger<LedgerRow>($)).at(-1);
   if (!r) return "No finished task to explain yet.";
   const lines = [`Last task: ${short(r.text, 80)}`];
   if (!r.steps) {
@@ -1390,16 +1492,19 @@ async function runSetup($: EngineInterface): Promise<string> {
   const q = (question: string, options: string[], header: string) =>
     $.ui.ask(question, { options, header });
   try {
-    const pay = await q(
+    const plans: Choice<"subscription" | "list" | "discount">[] = [
+      { id: "subscription", label: "Subscription plan" },
+      { id: "list", label: "API or Enterprise at list prices" },
+      { id: "discount", label: "API or Enterprise with a discount" },
+    ];
+    const said = await q(
       "Cost Guard setup, 1 of 4: how do you pay for Claude Code? A subscription has 5-hour and weekly usage limits. API and Enterprise use is paid by the token and has none.",
-      [
-        "Subscription plan",
-        "API or Enterprise at list prices",
-        "API or Enterprise with a discount",
-      ],
+      plans.map((p) => p.label),
       "Plan",
     );
-    if (/discount/i.test(pay)) {
+    // Something typed here names no plan: how costs are figured stays as it was.
+    const pay = plans.find((p) => p.label === said)?.id;
+    if (pay === "discount") {
       const pct = dollarsIn(
         await q(
           "What discount do you get off list prices? (Under Other, type a percentage.)",
@@ -1409,8 +1514,8 @@ async function runSetup($: EngineInterface): Promise<string> {
       );
       c.basis = "discount";
       c.discountPct = Math.min(95, Math.max(0, pct ?? 0));
-    } else if (pay.startsWith("Subscription")) c.basis = "subscription";
-    else {
+    } else if (pay === "subscription") c.basis = "subscription";
+    else if (pay === "list") {
       // List prices were chosen: a discount on record is given up, not kept for later.
       c.basis = "list";
       c.discountPct = 0;
@@ -1683,11 +1788,26 @@ export const register: Register = (on, options) => {
   // Every main-chat turn is a task: one started with /spend, or tracked quietly.
   on("turn.start", async ($, e, next) => {
     if (e.agentId === undefined) {
-      const a = await read($, active);
-      if (a && a.turnId === null) {
-        await update($, active, (x) => (x && x.turnId === null ? { ...x, turnId: e.turnId } : x));
+      const c = await loadConfig($);
+      const waiting = (await read($, pending)) ?? [];
+      const own = waiting.findIndex((x) => isOwnTurn(x, e.text));
+      const p = waiting[own];
+      // The task whose turn this is stops waiting. With another prompt's turn, a task is
+      // given up if this turn should have been its own; one started behind a running
+      // turn stays, as prompts sent before it go first.
+      const still = waiting.filter((x, i) => (p ? i !== own : x.isBehind));
+      if (still.length !== waiting.length) await update($, pending, () => still);
+      if (p) {
+        // Counted from here, not from when the button was pressed: a turn that was
+        // running then has spent since.
+        const task = {
+          ...taskOf(p, p.limit, await listNow($), await $.clock.now(), e.turnId, true),
+          model: p.model,
+          project: await projectOf($),
+          ...(await planFields($, c)),
+        };
+        await update($, active, () => task);
       } else {
-        const c = await loadConfig($);
         const hint = await hintOf($);
         const o = estimate(e.text || "continue", await loadHistory($), null, hint);
         const limit = c.autoLimit ? autoLimitOf(o.p80) : c.taskLimit;
@@ -1907,10 +2027,9 @@ export const register: Register = (on, options) => {
   on("agent.spawn", async ($, e, next) => {
     if (!capSubagents || e.subagentType === "fork") return next(e);
     const asked = (e.model ?? "").toLowerCase();
-    const isPricey = (id: string) => /opus|fable|mythos/.test(id);
-    if (asked ? isPricey(asked) : isPricey(e.parentModel.toLowerCase()))
-      return next({ ...e, model: "sonnet" });
-    return next(e);
+    // Asking for no model, or to inherit, is asking for the parent's.
+    const runsOn = !asked || asked === "inherit" ? e.parentModel.toLowerCase() : asked;
+    return next(/opus|fable|mythos/.test(runsOn) ? { ...e, model: "sonnet" } : e);
   }).catch(($, e, next) => next(e));
 
   // ---------------------------------------------------------------- the band

@@ -36,7 +36,7 @@ One line above the prompt, shown for a task estimated at $1 or more, or one that
 has grown to $1.
 
 ```
-▰▰▰▱▱▱▱▱▱▱ $1.84 of $5.00 · est $1.20 · today $6.10
+▰▰▰▱▱▱▱▱ $1.84 of $5.00 · est $1.20 · today $6.10
 ```
 
 - The bar is spend against the limit. It is green, turns amber at 75%, and red
@@ -64,8 +64,9 @@ Before a model request that would pass the limit, the task pauses and asks.
 | Stop the task    | The turn ends with a note of what was spent                      |
 | Other            | Type an amount to add, such as `3`                               |
 
-Closing the question without answering stops the task. After a stop, your next
-message starts a new task with a fresh limit.
+Under Other, type the amount and nothing else: `3`, `$2.50` or `add 3`. Anything
+else typed there stops the task. Closing the question without answering stops
+the task. After a stop, your next message starts a new task with a fresh limit.
 
 Raising limits often is a sign the default is low. After three raises Cost Guard
 suggests a higher default once.
@@ -230,9 +231,9 @@ comes from Claude Code. The report names any model that was priced as a guess.
   says so ("with this chat's length counted"). A fresh chat, or `/compact`,
   brings it down.
 - **Past chats.** `/spend learn` asks permission, then reads your last 30 days
-  of Claude Code chats on this computer to seed the history. `/spend forget`
-  deletes what it learned from them, and keeps what it learned from tasks it
-  tracked itself.
+  of Claude Code chats on this computer to seed the history: at most 600 files,
+  the most recently used first. `/spend forget` deletes what it learned from
+  them, and keeps what it learned from tasks it tracked itself.
 - **Feedback.** When a task cost far more or less than estimated, or was paused,
   the band asks one question.
 
@@ -330,12 +331,12 @@ be shares of only part of the task.
 | `/spend setup`               | How you pay, default task limit, daily and longer budgets      |
 | `/spend set <name> <value>`  | Change one setting                                             |
 | `/spend why`                 | Where the last finished task's money went                      |
-| `/spend report`              | The report in the pane                                         |
+| `/spend report`              | The report in the pane; `/spend dashboard` does the same       |
 | `/spend export`              | The report as an HTML page                                     |
 | `/spend export json` / `csv` | Tasks and daily totals as files for other tools                |
 | `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates              |
 | `/spend stop`                | Stop watching the current task                                 |
-| `/spend help`                | List the commands                                              |
+| `/spend help`                | List the commands, and say how old the prices and tips are     |
 
 ## Settings
 
