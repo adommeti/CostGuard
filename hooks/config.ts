@@ -1,6 +1,6 @@
 import type { EngineInterface } from "claude-code";
 
-import type { Config, PlanLimit, Spend, Totals } from "../types";
+import type { Config, PeriodTotal, PlanLimit, Spend, Totals } from "../types";
 import { dayBefore, dayOf } from "./history";
 
 // ---------------------------------------------------------------- settings
@@ -12,7 +12,9 @@ export const DEFAULTS: Config = {
   autoLimit: false,
   askAbove: null,
   dailyBudget: null,
-  period: null,
+  weekly: null,
+  monthly: null,
+  warnAt: [80],
   windowShare: null,
   stepLimit: null,
   minuteLimit: null,
@@ -26,10 +28,29 @@ export const DEFAULTS: Config = {
   prompts: true,
 };
 
+/** How settings stored before a weekly and a monthly budget could both be set held the one there was. */
+type OldPeriod = { period?: { kind?: unknown; usd?: unknown } | null };
+
 export async function loadConfig($: EngineInterface): Promise<Config> {
   const v = await $.store.get("config").catch(() => undefined);
-  return { ...DEFAULTS, ...(v && typeof v === "object" ? (v as Partial<Config>) : {}) };
+  const { period, ...stored } = (v && typeof v === "object" ? v : {}) as Partial<Config> &
+    OldPeriod;
+  const c = { ...DEFAULTS, ...stored };
+  // The one longer budget of earlier settings becomes the weekly or the monthly one.
+  const usd = typeof period?.usd === "number" && period.usd > 0 ? period.usd : null;
+  if (usd !== null && stored.weekly === undefined && stored.monthly === undefined) {
+    if (period?.kind === "month") c.monthly = usd;
+    else c.weekly = usd;
+  }
+  if (!Array.isArray(c.warnAt)) c.warnAt = DEFAULTS.warnAt;
+  return c;
 }
+
+/** The longer budgets that are set: the week's before the month's. */
+export const budgetsOf = (c: Config): { kind: "week" | "month"; usd: number }[] => [
+  ...(c.weekly !== null ? [{ kind: "week" as const, usd: c.weekly }] : []),
+  ...(c.monthly !== null ? [{ kind: "month" as const, usd: c.monthly }] : []),
+];
 
 /** Saves the settings. False when they could not be saved: a failed write never throws into a hook. */
 export function saveConfig($: EngineInterface, c: Config): Promise<boolean> {
@@ -230,21 +251,34 @@ export function totalsOf(
   const day = dayOf(nowMs);
   const today = s.days[day] ?? 0;
   const usualDay = usualDayOf(s, nowMs);
-  if (!c.period)
-    return { day, today, period: 0, projected: 0, hitDay: null, plan, safeToday: null, usualDay };
-  const p = periodDays(c.period.kind, nowMs);
-  const period = p.days.reduce((sum, d) => sum + (s.days[d] ?? 0), 0);
-  // Taken as the day began, so the figure holds still while today's spend moves against it.
-  const left = c.period.usd - (period - today);
-  const safeToday = left > 0 ? left / (p.length - p.days.length + 1) : null;
-  const perDay = period / Math.max(1, p.days.length);
-  const projected = perDay * p.length;
-  let hitDay: string | null = null;
-  if (perDay > 0 && projected > c.period.usd) {
-    const idx = Math.ceil(c.period.usd / perDay);
-    hitDay = dayOf(p.startMs + (Math.min(idx, p.length) - 1) * 86_400_000);
-  }
-  return { day, today, period, projected, hitDay, plan, safeToday, usualDay };
+  const periods = budgetsOf(c).map(({ kind, usd }): PeriodTotal => {
+    const p = periodDays(kind, nowMs);
+    const spent = p.days.reduce((sum, d) => sum + (s.days[d] ?? 0), 0);
+    // Taken as the day began, so the figure holds still while today's spend moves against it.
+    const left = usd - (spent - today);
+    const perDay = spent / Math.max(1, p.days.length);
+    const projected = perDay * p.length;
+    let hitDay: string | null = null;
+    if (perDay > 0 && projected > usd) {
+      const idx = Math.ceil(usd / perDay);
+      hitDay = dayOf(p.startMs + (Math.min(idx, p.length) - 1) * 86_400_000);
+    }
+    return {
+      kind,
+      budget: usd,
+      spent,
+      projected,
+      hitDay,
+      safeToday: left > 0 ? left / (p.length - p.days.length + 1) : null,
+    };
+  });
+  // Today must fit every budget, so it is the least of what they leave. One with none
+  // left leaves nothing.
+  const safeToday =
+    periods.length > 0 && periods.every((p) => p.safeToday !== null)
+      ? Math.min(...periods.map((p) => p.safeToday ?? 0))
+      : null;
+  return { day, today, periods, plan, safeToday, usualDay };
 }
 
 /** Too few days with any spend say nothing about what is usual. */
@@ -273,14 +307,12 @@ export function safeLine(t: Totals, c: Config): string {
 }
 
 /** "This week $31.40 of $100 · on pace for $62" */
-export function paceLine(t: Totals, c: Config): string {
-  if (!c.period) return "";
+export function paceLine(p: PeriodTotal, c: Config): string {
   const m = fmt(c);
-  const name = c.period.kind === "week" ? "This week" : "This month";
-  const head = `${name} ${m(t.period)} of ${m(c.period.usd)}`;
-  if (t.period >= c.period.usd) return `${head} · budget reached`;
-  if (t.hitDay) return `${head} · at this pace the budget runs out on ${t.hitDay.slice(5)}`;
-  return `${head} · on pace for ${m(t.projected)}`;
+  const head = `${p.kind === "week" ? "This week" : "This month"} ${m(p.spent)} of ${m(p.budget)}`;
+  if (p.spent >= p.budget) return `${head} · budget reached`;
+  if (p.hitDay) return `${head} · at this pace the budget runs out on ${p.hitDay.slice(5)}`;
+  return `${head} · on pace for ${m(p.projected)}`;
 }
 
 // ---------------------------------------------------------------- small drawings

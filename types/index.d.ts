@@ -19,7 +19,11 @@ export type Config = {
   /** A prompt estimated at or above this is asked about before its first request; null for never. */
   askAbove: number | null;
   dailyBudget: number | null;
-  period: { kind: "week" | "month"; usd: number } | null;
+  /** The weekly budget and the monthly one; either, both or neither. */
+  weekly: number | null;
+  monthly: number | null;
+  /** The shares of a daily or longer budget, in percent and rising, at which a notice is given. None for no notices. */
+  warnAt: number[];
   /**
    * On a subscription: how much of the plan's 5-hour limit one task may use
    * before it pauses, in percentage points; null for no pause. API and
@@ -230,22 +234,31 @@ export type Spend = {
 /** One of a subscription plan's rate-limit windows. */
 export type PlanLimit = { kind: string; percent: number; resetsAt: string | null };
 
+/** Where one longer budget stands. */
+export type PeriodTotal = {
+  kind: "week" | "month";
+  budget: number;
+  /** Spend in the current week or month. */
+  spent: number;
+  /** Where the period is heading at this pace. */
+  projected: number;
+  /** The day the budget is reached at this pace, or null. */
+  hitDay: string | null;
+  /** What was left of the budget as the day began, over the days left, today among them. Null with none left. */
+  safeToday: number | null;
+};
+
 /** Running totals for the band and the gates. */
 export type Totals = {
   day: string;
   today: number;
-  /** Spend in the current week or month; 0 with no longer budget. */
-  period: number;
-  /** Where the period is heading at this pace. */
-  projected: number;
-  /** The day the period budget is reached at this pace, or null. */
-  hitDay: string | null;
+  /** Each longer budget that is set: the week's before the month's. */
+  periods: PeriodTotal[];
   /** The fullest plan window, on a subscription basis; null otherwise. */
   plan: PlanLimit | null;
   /**
-   * What today can bear and still keep the longer budget: what was left of it as
-   * the day began, over the days left, today among them. Null with no longer
-   * budget, or with none of it left.
+   * What today can bear and still keep every longer budget: the least of what
+   * each leaves for today. Null with no longer budget, or with none left of one.
    */
   safeToday: number | null;
   /** What a usual day costs: the middle of the days with any spend among the fourteen before today. Null with fewer than five. */
@@ -276,7 +289,8 @@ export type Gate = {
   day: string;
   dayExtra: number;
   isDayIgnored: boolean;
-  isPeriodIgnored: boolean;
+  /** The longer budgets the person chose to carry on past today. */
+  carriedOn: ("week" | "month")[];
   warned: string[];
 };
 

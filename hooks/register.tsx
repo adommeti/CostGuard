@@ -30,6 +30,7 @@ import {
   flushSpend,
   fmt,
   listNow,
+  budgetsOf,
   loadConfig,
   loadSpend,
   markOf,
@@ -106,8 +107,8 @@ const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-2" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
-const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-3" });
-const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-1" });
+const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-4" });
+const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-2" });
 
 const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -120,6 +121,7 @@ const HELP = [
   "  /spend setup              how you pay, default task limit, daily and longer budgets",
   "  /spend set <name> <value> one setting: task (dollars, auto or off),",
   "                            daily, weekly, monthly (dollars or off),",
+  "                            warn (shares of a budget to be told at, such as 50,80, or off),",
   "                            plan (subscription or api), window (percent or off),",
   "                            ask (dollars or off),",
   "                            steps, minutes (a count for one task, or off),",
@@ -188,7 +190,7 @@ async function gateOf($: EngineInterface): Promise<Gate> {
   const g = await read($, gate);
   return g && g.day === day
     ? g
-    : { day, dayExtra: 0, isDayIgnored: false, isPeriodIgnored: false, warned: [] };
+    : { day, dayExtra: 0, isDayIgnored: false, carriedOn: [], warned: [] };
 }
 
 async function recentDays($: EngineInterface, count: number): Promise<DayCost[]> {
@@ -987,7 +989,7 @@ type Verdict =
   | { kind: "stopped" }
   | { kind: "task"; spent: number; limit: number }
   | { kind: "day"; today: number; budget: number }
-  | { kind: "period"; total: number; budget: number }
+  | { kind: "period"; which: "week" | "month"; total: number; budget: number }
   | {
       kind: "plan";
       used: number;
@@ -1057,8 +1059,9 @@ async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promis
     if (c.dailyBudget !== null && !g.isDayIgnored && t.today >= c.dailyBudget + g.dayExtra) {
       return { kind: "day", today: t.today, budget: c.dailyBudget + g.dayExtra };
     }
-    if (c.period && !g.isPeriodIgnored && t.period >= c.period.usd)
-      return { kind: "period", total: t.period, budget: c.period.usd };
+    // Each longer budget is its own limit: carrying on past the week's leaves the month's.
+    const over = t.periods.find((p) => !g.carriedOn.includes(p.kind) && p.spent >= p.budget);
+    if (over) return { kind: "period", which: over.kind, total: over.spent, budget: over.budget };
   }
   return { kind: "ok" };
 }
@@ -1345,12 +1348,12 @@ async function resolveGate(
     return "go";
   }
   if (v.kind === "period") {
-    const name = c.period?.kind === "week" ? "weekly" : "monthly";
+    const name = v.which === "week" ? "weekly" : "monthly";
     void tell($, c, `Cost Guard: a task is waiting at the ${m(v.budget)} ${name} budget.`);
     const ans = await choose(
       $,
       c,
-      `Cost Guard: spend this ${c.period?.kind ?? "period"} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget. Carry on today? (Change the budget with /spend set ${name} <amount>.)`,
+      `Cost Guard: spend this ${v.which} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget. Carry on today? (Change the budget with /spend set ${name} <amount>.)`,
       [
         { id: "carry", label: "Carry on today" },
         { id: "stop", label: "Stop" },
@@ -1360,7 +1363,7 @@ async function resolveGate(
     if (ans?.id !== "carry")
       return stop(`Cost Guard paused: the ${name} budget of ${m(v.budget)} is reached.`);
     const g = await gateOf($);
-    await update($, gate, () => ({ ...g, isPeriodIgnored: true }));
+    await update($, gate, () => ({ ...g, carriedOn: [...g.carriedOn, v.which] }));
     return "go";
   }
   return "go";
@@ -1492,13 +1495,23 @@ const UNUSUAL_DAY = 2;
 
 /** The longer budget's period, and the plan windows, that an 80% notice has been given for, and the day last called unusual. */
 type Noticed = {
+  /** How a longer budget's one notice was marked before shares could be chosen: "week:2025-11-24". */
   period?: string;
+  /** For each longer budget, the period a notice was last given in and the highest share it was given at. */
+  periods?: Partial<Record<"week" | "month", { start: string; pct: number }>>;
   plans?: Record<string, string>;
-  /** The day the daily budget's 80% notice was last given. */
+  /** The day the daily budget's notice was last given, and the highest share it was given at: 80 where none is recorded. */
   day?: string;
+  dayPct?: number;
   /** The day last called unusual. */
   unusual?: string;
 };
+
+/** The highest of the chosen shares a budget has reached, while it is still short of the budget; 0 for none. */
+function shareReached(c: Config, spent: number, budget: number): number {
+  if (budget <= 0 || spent >= budget) return 0;
+  return Math.max(0, ...c.warnAt.filter((pct) => spent >= (budget * pct) / 100));
+}
 
 /** Whether two reset times name one plan window. The time can be reported a little differently each read. */
 function isSameWindow(a: string, b: string): boolean {
@@ -1545,14 +1558,15 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
     void tell($, c, text);
   };
   const { day } = t;
+  // One notice at each chosen share of a budget, and one where several are passed together.
+  const dayPct = c.dailyBudget === null ? 0 : shareReached(c, t.today, c.dailyBudget);
   if (
     c.dailyBudget !== null &&
-    t.today >= c.dailyBudget * 0.8 &&
-    t.today < c.dailyBudget &&
+    dayPct > 0 &&
     (await claimNotice(
       $,
-      (n) => n.day !== day,
-      (n) => ({ ...n, day }),
+      (n) => n.day !== day || (n.dayPct ?? 80) < dayPct,
+      (n) => ({ ...n, day, dayPct }),
     ))
   )
     say(`Cost Guard: today is at ${m(t.today)} of the ${m(c.dailyBudget)} daily budget.`);
@@ -1574,16 +1588,24 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
     );
 
   const now = await $.clock.now();
-  if (c.period && t.period >= c.period.usd * 0.8 && t.period < c.period.usd) {
-    const period = `${c.period.kind}:${periodDays(c.period.kind, now).days[0] ?? ""}`;
+  for (const p of t.periods) {
+    const pct = shareReached(c, p.spent, p.budget);
+    if (pct === 0) continue;
+    const start = periodDays(p.kind, now).days[0] ?? "";
+    // Before shares could be chosen, the one notice was marked as "week:<its first day>".
+    const given = (n: Noticed): number => {
+      const was = n.periods?.[p.kind];
+      if (was?.start === start) return was.pct;
+      return n.period === `${p.kind}:${start}` ? 80 : 0;
+    };
     if (
       await claimNotice(
         $,
-        (n) => n.period !== period,
-        (n) => ({ ...n, period }),
+        (n) => given(n) < pct,
+        (n) => ({ ...n, periods: { ...n.periods, [p.kind]: { start, pct } } }),
       )
     )
-      say(`Cost Guard: ${paceLine(t, c)}.`);
+      say(`Cost Guard: ${paceLine(p, c)}.`);
   }
 
   // A plan window nearly used up: once for each window.
@@ -1793,7 +1815,15 @@ const UNSAVED = "That could not be saved, so nothing was changed.";
 function settingsLine(c: Config): string {
   const m = fmt(c);
   const off = (n: number | null) => (n === null ? "off" : m(n));
-  const longer = c.period ? `${m(c.period.usd)} a ${c.period.kind}` : "off";
+  const set = budgetsOf(c).map((b) => `${m(b.usd)} a ${b.kind}`);
+  const longer = set.length > 1 ? `s ${set.join(" and ")}` : ` ${set[0] ?? "off"}`;
+  // Said only where it is not the one notice at 80% that everyone starts with.
+  const shares =
+    c.warnAt.length === 0
+      ? " · no notices as a budget fills"
+      : c.warnAt.join() === "80"
+        ? ""
+        : ` · notices at ${c.warnAt.map((n) => `${n}%`).join(" and ")}`;
   const share =
     c.basis === "subscription" && c.windowShare !== null
       ? ` · a task may use ${c.windowShare}% of the 5-hour plan limit`
@@ -1806,7 +1836,7 @@ function settingsLine(c: Config): string {
       ? ` · an unanswered question stops a task after ${c.unattendedMin} minutes`
       : "") +
     (c.prompts ? "" : " · no prompt text is kept");
-  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
+  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget${longer}${shares} · band from ${m(c.alertUsd)}.`;
 }
 
 /**
@@ -1955,8 +1985,14 @@ async function runSetup($: EngineInterface): Promise<string> {
     );
     // Here, and only here, a period may follow the amount: "150 week", "$300 a month".
     const usd = amountOf(longer.trim().replace(/\s+(?:a\s+)?(?:week|month)$/i, ""));
-    if (usd === null) c.period = null;
-    else if (usd !== undefined) c.period = { kind: /month/i.test(longer) ? "month" : "week", usd };
+    // "No longer budget" is no weekly and no monthly one. An amount sets the one it names.
+    if (usd === null) {
+      c.weekly = null;
+      c.monthly = null;
+    } else if (usd !== undefined) {
+      if (/month/i.test(longer)) c.monthly = usd;
+      else c.weekly = usd;
+    }
   } catch {
     return "Setup cancelled; nothing was changed.";
   }
@@ -1971,7 +2007,8 @@ async function runSetup($: EngineInterface): Promise<string> {
     "taskLimit",
     "autoLimit",
     "dailyBudget",
-    "period",
+    "weekly",
+    "monthly",
   ] as const;
   const next = {
     ...now,
@@ -2008,13 +2045,21 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     case "weekly":
     case "monthly": {
       if (amount === undefined) return need;
-      const kind = name === "weekly" ? "week" : "month";
-      if (amount !== null) c.period = { kind, usd: amount };
-      else if (c.period && c.period.kind !== kind) {
-        // The two share one setting: turning off the one that is not set must leave the other.
-        const other = kind === "week" ? "monthly" : "weekly";
-        return `No ${name} budget is set. The ${other} budget of ${fmt(c)(c.period.usd)} stands; remove it with /spend set ${other} off.`;
-      } else c.period = null;
+      const other = name === "weekly" ? "monthly" : "weekly";
+      // Nothing to turn off: say so, and say what the other one is, in case it was the one meant.
+      if (amount === null && c[name] === null)
+        return `No ${name} budget is set.${c[other] !== null ? ` The ${other} budget of ${fmt(c)(c[other])} stands; remove it with /spend set ${other} off.` : ""}`;
+      c[name] = amount;
+      break;
+    }
+    case "warn": {
+      // Whole shares of a budget, in percent: "50,80", "50 80", or "off" for no notices.
+      const typed = value.trim();
+      const parts = typed.split(/[\s,]+/).map((x) => x.replace(/%$/, ""));
+      const isOff = /^(off|none)$/i.test(typed);
+      if (!isOff && !parts.every((x) => /^\d{1,2}$/.test(x) && Number(x) >= 1))
+        return 'Give the shares of a budget at which to be told, as whole numbers from 1 to 99, for example /spend set warn 50,80. "off" gives no notices.';
+      c.warnAt = isOff ? [] : [...new Set(parts.map(Number))].sort((a, b) => a - b);
       break;
     }
     case "plan": {
@@ -2075,7 +2120,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, steps, minutes, unattended, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, unattended, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
@@ -2511,7 +2556,11 @@ export const register: Register = (on, options) => {
     const rows: JSX.Element[] = [];
 
     const dayRatio = c.dailyBudget !== null && t ? t.today / c.dailyBudget : 0;
-    const periodRatio = c.period && t ? t.period / c.period.usd : 0;
+    // The longer budget that is fullest: the one worth a line when no task has one.
+    const fullest = [...(t?.periods ?? [])].sort(
+      (x, y) => y.spent / y.budget - x.spent / x.budget,
+    )[0];
+    const periodRatio = fullest ? fullest.spent / fullest.budget : 0;
     const todayText = t
       ? `today ${m(t.today)}${c.dailyBudget !== null ? `/${m(c.dailyBudget)}` : ""}`
       : "";
@@ -2555,7 +2604,9 @@ export const register: Register = (on, options) => {
           <Text dimColor>
             {isDay
               ? `Today ${m(t.today)} of ${m(c.dailyBudget ?? 0)} daily budget`
-              : paceLine(t, c)}
+              : fullest
+                ? paceLine(fullest, c)
+                : ""}
           </Text>
         </Box>,
       );
@@ -2714,7 +2765,6 @@ export const register: Register = (on, options) => {
     if (p.view === "home") {
       const taskRatio = a ? (a.limit ? a.spent / a.limit : a.spent / Math.max(a.p80, 0.01)) : 0;
       const dayRatio = c.dailyBudget !== null && t ? t.today / c.dailyBudget : 0;
-      const periodRatio = c.period && t ? t.period / c.period.usd : 0;
       const plan = c.basis === "subscription" ? await planLine($) : "";
       return (
         <Box flexDirection="column" gap={1}>
@@ -2752,12 +2802,12 @@ export const register: Register = (on, options) => {
                 </Text>
               )}
             </Text>
-            {c.period && t && (
+            {(t?.periods ?? []).map((x) => (
               <Text>
-                {markOf(c, periodRatio)}
-                {paceLine(t, c)}
+                {markOf(c, x.spent / x.budget)}
+                {paceLine(x, c)}
               </Text>
-            )}
+            ))}
             {t && safeLine(t, c) && <Text dimColor>{safeLine(t, c)}</Text>}
             {p.days.length > 0 && (
               <Text>

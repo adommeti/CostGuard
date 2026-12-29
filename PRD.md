@@ -45,15 +45,19 @@ Team reporting is out of scope (section 8).
 
 ### 4.2 Budgets
 
-- FR-4: Four budgets: default task limit ($5), per-task limit, daily, and weekly
-  or monthly.
-- FR-5: The weekly or monthly budget shows pace: the projected spend and the day
-  the budget runs out. It also shows what is safe to spend today: what was left
-  of the budget as the day began, over the days left, today among them.
-- FR-6: Daily and longer budgets raise one notice at 80%. A day that costs more
-  than twice a usual one raises one notice, with or without a budget; a usual
-  day is the middle of the days with any spend among the last fourteen, and
-  nothing is said with fewer than five of them. It is off with `tips` off.
+- FR-4: Five budgets: default task limit ($5), per-task limit, daily, weekly and
+  monthly. The weekly and the monthly one can both be set, and a task pauses at
+  each.
+- FR-5: Each weekly or monthly budget shows pace: the projected spend and the
+  day the budget runs out. It also shows what is safe to spend today: what was
+  left of the budget as the day began, over the days left, today among them.
+- FR-6: Daily and longer budgets raise one notice at 80%.
+  `/spend set warn 50,80` chooses other shares, with one notice at each and one
+  where several are passed together; `off` gives none. With two longer budgets,
+  what is safe to spend today is the lesser of what each leaves. A day that
+  costs more than twice a usual one raises one notice, with or without a budget;
+  a usual day is the middle of the days with any spend among the last fourteen,
+  and nothing is said with fewer than five of them. It is off with `tips` off.
 
 ### 4.3 Limits
 

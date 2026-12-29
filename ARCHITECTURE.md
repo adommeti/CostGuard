@@ -105,7 +105,9 @@ It applies to the main chat and to every subagent.
 - **Task:** spend so far plus the last request's cost (at least $0.005) reaches
   the task limit.
 - **Day:** today's spend reaches the daily budget.
-- **Period:** this week's or month's spend reaches the longer budget.
+- **Period:** this week's spend reaches the weekly budget, or this month's the
+  monthly one. Each is checked by itself: carrying on past one for the day
+  leaves the other in force.
 
 On a subscription, and only there, a fourth check runs after the task's own:
 

@@ -276,12 +276,20 @@ number of days too large to count back to a date; a line with a day that is no
 task; files that carry no version, left whole; a ledger that cannot be read,
 with nothing asked.
 
+Added in 0.6.0, for a weekly and a monthly budget together: both set, shown and
+turned off singly; a pause at the weekly one with room in the month, and at the
+monthly one with room in the week; carrying on past one and stopping at the
+other; a longer budget stored the old way loaded and stored the new way; both
+pace lines in the pane, with the lesser allowance for today; notices at chosen
+shares, one where two are passed together, and none with `warn off`; shares
+given out of order, with a percent sign, and wrongly.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
 next change that touches its area.
 
-- Weekly and monthly budgets: the gate, pace line and 80% notice.
+- The monthly budget's pace line, and its notice.
 - Discount and subscription cost bases.
 - `/spend setup`, `/spend learn`, `/spend forget`, `/spend stop`,
   `/spend export`.

@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 246 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 255 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -368,6 +368,16 @@ Listed in `TEST_STRATEGY.md` section 4.
   file cannot be read, nothing is asked and nothing removed; a file that cannot
   be changed safely is left whole and the reply says so. Covered by hook tests;
   not run against a real ledger.
+- A weekly and a monthly budget can both be set: `/spend set weekly 100` and
+  `/spend set monthly 400`. Before, they shared one setting and setting one
+  replaced the other. A task pauses at whichever is reached, and carrying on
+  past one for the day leaves the other in force. The pane shows the pace of
+  each, and what is safe to spend today is the lesser of what they leave.
+  Settings stored before this still load, and are stored the new way from the
+  next change.
+- `/spend set warn 50,80` chooses the shares of a daily or longer budget at
+  which a notice is given, in place of the one at 80%. `off` gives none. Covered
+  by hook tests; not checked in an interactive session.
 
 ### 0.5.2
 

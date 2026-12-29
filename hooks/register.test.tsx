@@ -1138,9 +1138,9 @@ test("turning off the longer budget that is not set leaves the other alone", asy
   await $.command.run(spend("set monthly 400"));
   const out = await $.command.run(spend("set weekly off"));
   expect(out.text).toContain("No weekly budget is set");
-  expect((w.store.config as any).period).toEqual({ kind: "month", usd: 400 });
+  expect((w.store.config as any).monthly).toBe(400);
   await $.command.run(spend("set monthly off"));
-  expect((w.store.config as any).period).toBe(null);
+  expect((w.store.config as any).monthly).toBe(null);
 });
 
 test("an on/off setting takes only on or off", async ($, on) => {
@@ -3788,7 +3788,11 @@ test("a notice marked while another session marks a different one keeps both mar
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
   await step($, 0);
   expect(dailyNotices(w).length).toBe(1);
-  expect(w.store.noticed).toEqual({ period: "week:2025-11-24", day: "2025-11-24" });
+  expect(w.store.noticed).toEqual({
+    period: "week:2025-11-24",
+    day: "2025-11-24",
+    dayPct: 80,
+  });
 });
 
 const MINUTE = 60_000;
@@ -3990,7 +3994,7 @@ test("in setup, an amount typed with a comma changes nothing, and a longer budge
   await $.command.run(spend("setup"));
   const c = w.store.config as any;
   expect(c.dailyBudget).toBe(40); // not $1
-  expect(c.period).toEqual({ kind: "week", usd: 150 });
+  expect(c.weekly).toBe(150);
 });
 
 test("in setup, a discount that cannot be read leaves how costs are figured", async ($, on) => {
@@ -4593,4 +4597,129 @@ test("with a ledger that cannot be read, nothing is asked and nothing is removed
   expect(out).toContain("nothing was removed");
   expect(w.asked.length).toBe(0);
   expect(d.f).toEqual(mixedLedgers());
+});
+
+// ---------------------------------------------------------------- 0.6.0: a weekly and a monthly budget together
+
+/** Wednesday 26 November, with $49 spent this week and $149 this month. */
+function midWeek(w: any): void {
+  w.now += 2 * DAY;
+  w.store.spend = {
+    days: { "2025-11-10": 100, "2025-11-24": 30, "2025-11-25": 19 },
+    sess: { s1: 0 },
+  };
+}
+
+test("a weekly and a monthly budget can both be set, and the settings show both", async ($, on) => {
+  const w = world(on);
+  await $.command.run(spend("set weekly 50"));
+  const out = (await $.command.run(spend("set monthly 400"))).text;
+  expect(out).toContain("$50.00 a week and $400.00 a month");
+  const c = w.store.config as any;
+  expect([c.weekly, c.monthly]).toEqual([50, 400]);
+  // Turning one off leaves the other.
+  await $.command.run(spend("set weekly off"));
+  expect([(w.store.config as any).weekly, (w.store.config as any).monthly]).toEqual([null, 400]);
+});
+
+test("a task pauses at the weekly budget while the monthly one has room", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 50, monthly: 400 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $50.20 this week
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("spend this week is about $50.20, at the $50.00 weekly budget");
+});
+
+test("a task pauses at the monthly budget while the weekly one has room", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 500, monthly: 150 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $150.20 this month
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("spend this month is about $150.20, at the $150.00 monthly budget");
+});
+
+test("carrying on past the weekly budget still stops at the monthly one", async ($, on) => {
+  const w = world(on, ["Carry on today", "Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 50, monthly: 150 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(2);
+  expect(w.asked[0]).toContain("weekly budget");
+  expect(w.asked[1]).toContain("monthly budget");
+});
+
+test("a longer budget stored before both could be set still loads, and is stored the new way", async ($, on) => {
+  const w = world(on);
+  w.store.config = { period: { kind: "month", usd: 400 } };
+  const out = (await $.command.run(spend("set weekly 50"))).text;
+  expect(out).toContain("$50.00 a week and $400.00 a month");
+  const c = w.store.config as any;
+  expect([c.weekly, c.monthly]).toEqual([50, 400]);
+  expect("period" in c).toBe(false);
+});
+
+test("the home pane shows each longer budget, and the tighter of what they leave for today", async ($, on) => {
+  const w = world(on);
+  w.now += 2 * DAY;
+  w.store.config = { weekly: 70, monthly: 400 };
+  w.store.spend = { days: { "2025-11-24": 20, "2025-11-25": 10 }, sess: { s1: 0 } };
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /This week \$30\.00 of \$70\.00/ })).toBeTruthy();
+  expect(await ui.find({ type: "Text", text: /This month \$30\.00 of \$400\.00/ })).toBeTruthy();
+  // The week leaves $40 for five days, $8.00 a day. The month leaves $370 for the same five, $74.00.
+  expect(await ui.find({ type: "Text", text: /Safe to spend today: \$8\.00/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+const budgetNotices = (w: any) => w.toasts.filter((t: string) => t.includes("daily budget"));
+
+test("/spend set warn chooses the shares of a budget at which a notice is given", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10 };
+  expect((await $.command.run(spend("set warn 50,80"))).text).toContain("notices at 50% and 80%");
+  expect((w.store.config as any).warnAt).toEqual([50, 80]);
+  w.stepUsd = 3;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $3.00: 30%
+  expect(budgetNotices(w).length).toBe(0);
+  await step($, 1); // $6.00: past 50%
+  expect(budgetNotices(w).length).toBe(1);
+  await step($, 2); // $9.00: past 80%
+  expect(budgetNotices(w).length).toBe(2);
+  expect((w.store.noticed as any).dayPct).toBe(80);
+});
+
+test("a budget that passes two shares at once gives one notice, and warn off gives none", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10, warnAt: [50, 80] };
+  w.stepUsd = 9;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $9.00 in one request: past both
+  expect(budgetNotices(w).length).toBe(1);
+  await finish($);
+  w.now += DAY;
+  expect((await $.command.run(spend("set warn off"))).text).toContain("no notices");
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(budgetNotices(w).length).toBe(1);
+});
+
+test("/spend set warn takes whole shares between 1 and 99", async ($, on) => {
+  const w = world(on);
+  for (const typed of ["warn 150", "warn half", "warn 0", "warn 12.5", "warn 100"])
+    expect((await $.command.run(spend(`set ${typed}`))).text).toContain("shares");
+  expect(w.store.config).toBe(undefined);
+  // Given in any order, with spaces or commas.
+  await $.command.run(spend("set warn 90 50, 75"));
+  expect((w.store.config as any).warnAt).toEqual([50, 75, 90]);
+  // And with the sign people write a share with.
+  await $.command.run(spend("set warn 50%, 80%"));
+  expect((w.store.config as any).warnAt).toEqual([50, 80]);
 });
