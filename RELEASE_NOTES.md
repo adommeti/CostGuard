@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 227 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 229 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -343,7 +343,11 @@ Listed in `TEST_STRATEGY.md` section 4.
   logged by its kind and size, and its project by the folder's own name, so the
   ledger, the dashboard and the exports can be shared or backed up without
   reading them first. It does not reach back to rows already written, and the
-  reply says how to clear those. On by default, as before.
+  reply says how to clear those. On by default, as before. If the settings
+  cannot be read when a task finishes, no prompt text is kept.
+- Fixed: `/spend setup` wrote back every setting as it stood when setup began,
+  so a setting changed in another session while setup was open was undone. Setup
+  now changes only what it asks about.
 
 ### 0.5.2
 

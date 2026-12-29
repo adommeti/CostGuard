@@ -253,7 +253,9 @@ the task they were asked about has ended and another has started.
 Added in 0.6.0, for keeping no prompt text: a ledger line with no word of the
 prompt and no part of the folder's path; a sized task logged by size and kind,
 and named so in the receipt; the reply that says rows already written are left,
-with those rows unchanged; prompt text kept when the setting is left alone.
+with those rows unchanged; prompt text kept when the setting is left alone;
+settings that cannot be read as a task finishes; setup left open while another
+session changes a setting it does not ask about.
 
 ## 4. Known gaps in automated coverage
 

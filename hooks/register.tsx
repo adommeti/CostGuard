@@ -805,6 +805,17 @@ async function compactNote(
   await update($, tip, (): Tip => ({ kind: "compact", text, turnId, isInfo: true }));
 }
 
+/**
+ * Whether the ledger may keep prompt text and folder paths. Settings that cannot
+ * be read fall back to the defaults everywhere else. Here that would keep what
+ * the person may have asked not to be kept, so an unreadable setting keeps none.
+ */
+const keepsPrompts = ($: EngineInterface): Promise<boolean> =>
+  $.store.get("config").then(
+    (v) => !(v && typeof v === "object" && (v as Partial<Config>).prompts === false),
+    () => false,
+  );
+
 async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Promise<void> {
   const c = await loadConfig($);
   const m = fmt(c);
@@ -814,11 +825,12 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   if (actual < 0.0005) return;
   const now = await $.clock.now();
   const session = await $.session.id().catch(() => "");
+  const keeps = await keepsPrompts($);
   const row: LedgerRow = {
     at: new Date(now).toISOString(),
     day: dayOf(now),
     // With prompts off, what the task was stands in for what was asked.
-    text: c.prompts ? short(a.text, 160) : `${a.size ? `${a.size} ` : ""}${a.kind} task`,
+    text: keeps ? short(a.text, 160) : `${a.size ? `${a.size} ` : ""}${a.kind} task`,
     kind: a.kind,
     p50: a.p50,
     p80: a.p80,
@@ -838,7 +850,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.model ? { handed: a.model } : {}),
     ...(a.effortTo ? { effortTo: a.effortTo } : {}),
     // A path can name a client or an employer. The folder's own name is what reports show anyway.
-    ...(a.project ? { project: c.prompts ? a.project : projectName(a.project) } : {}),
+    ...(a.project ? { project: keeps ? a.project : projectName(a.project) } : {}),
     ...(session ? { session } : {}),
     ...(a.cacheRead ? { cacheRead: a.cacheRead } : {}),
     ...(a.cacheWrite ? { cacheWrite: a.cacheWrite } : {}),
@@ -1866,11 +1878,30 @@ async function runSetup($: EngineInterface): Promise<string> {
   } catch {
     return "Setup cancelled; nothing was changed.";
   }
-  if (!(await saveConfig($, c))) return UNSAVED;
+  // Setup can sit open for a long time, and a setting may be changed elsewhere meanwhile.
+  // What it asked about and changed is laid over the settings as they now stand, so
+  // nothing it did not ask about is put back to what it was when setup began.
+  const now = { ...(await loadConfig($)) };
+  const asked = [
+    "basis",
+    "discountPct",
+    "windowShare",
+    "taskLimit",
+    "autoLimit",
+    "dailyBudget",
+    "period",
+  ] as const;
+  const next = {
+    ...now,
+    ...Object.fromEntries(
+      asked.filter((k) => JSON.stringify(c[k]) !== JSON.stringify(was[k])).map((k) => [k, c[k]]),
+    ),
+  } as Config;
+  if (!(await saveConfig($, next))) return UNSAVED;
   // Only a default that changed is passed on: the same answer again must not undo a limit raised at a pause.
-  if (c.taskLimit !== was.taskLimit || c.autoLimit !== was.autoLimit) await relimitTracked($, c);
-  await refreshTotals($, c).catch(() => undefined);
-  return `Saved. ${settingsLine(c)}`;
+  if (c.taskLimit !== was.taskLimit || c.autoLimit !== was.autoLimit) await relimitTracked($, next);
+  await refreshTotals($, next).catch(() => undefined);
+  return `Saved. ${settingsLine(next)}`;
 }
 
 async function setOne($: EngineInterface, name: string, value: string): Promise<string> {

@@ -4271,3 +4271,38 @@ test("prompt text is kept unless it is turned off", async ($, on) => {
   expect(d.ledger).toContain('"text":"fix the login bug"');
   expect(d.ledger).toContain('"project":"/Users/me/work/billing"');
 });
+
+test("where the settings cannot be read, no prompt text is kept", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, prompts: false };
+  await $.turn.start({ turnId: "t1", text: "fix the login bug for the Acme contract" });
+  await step($, 0);
+  // The person turned prompts off. Whether they did cannot be seen just now.
+  w.failGet = "config";
+  await finish($);
+  expect(d.ledger).toContain('"actual":1.2');
+  expect(d.ledger).not.toContain("Acme");
+  expect(d.ledger).not.toContain("/Users/me");
+});
+
+test("setup changes what it asks about, and leaves a setting changed while it was open", async ($, on) => {
+  const w = world(on, [
+    "API or Enterprise at list prices",
+    "$10",
+    "No daily budget",
+    "No longer budget",
+  ]);
+  w.store.config = { alertUsd: 2 };
+  // While setup's first question is open, another session turns prompts off.
+  let isFirst = true;
+  w.whileAsked = async () => {
+    if (isFirst) w.put("config", { alertUsd: 2, prompts: false });
+    isFirst = false;
+  };
+  await $.command.run(spend("setup"));
+  const c = w.store.config as any;
+  expect(c.taskLimit).toBe(10); // what setup was asked to change
+  expect(c.prompts).toBe(false); // what it was not
+  expect(c.alertUsd).toBe(2);
+});
