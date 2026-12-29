@@ -541,6 +541,12 @@ export function isRoutine(kind: TaskKind, size: Size | null | undefined): boolea
   return size === "small" || (size === "medium" && kind !== "code" && kind !== "debug");
 }
 
+/** The model family a logged task ran on: "mixed" where it changed part-way, "unknown" where none was logged. */
+export function modelOf(r: LedgerRow): string {
+  if (!r.tier) return "unknown";
+  return r.handed && tierOf(r.handed) !== r.tier ? "mixed" : r.tier;
+}
+
 /** Where the last seven days' money went, and the habits that would save the most. Savings are rough. */
 export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
   const from = dayOf(nowMs - 6 * 86_400_000);
@@ -550,6 +556,11 @@ export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
   const kinds = [...new Set(week.map((r) => r.kind))];
   const habits: { text: string; saves: number }[] = [];
   const usd = (n: number) => `$${n.toFixed(2)}`;
+  // The week's cost under each value of some property of a task, costliest first.
+  const split = (of: (r: LedgerRow) => string) =>
+    [...new Set(week.map(of))]
+      .map((name) => ({ name, usd: round2(sum(week.filter((r) => of(r) === name))) }))
+      .sort((a, b) => b.usd - a.usd);
 
   const reread = week.reduce((s, r) => s + (r.reread ?? 0), 0);
   if (total > 0 && reread >= total * 0.15) {
@@ -608,6 +619,15 @@ export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
             usd: round2(sum(week.filter((r) => projectName(r.project) === project))),
           }))
           .sort((a, b) => b.usd - a.usd)
+      : [],
+    byModel: week.some((r) => r.tier)
+      ? split(modelOf).map(({ name, usd: cost }) => ({ model: name, usd: cost }))
+      : [],
+    byEffort: week.some((r) => r.effort)
+      ? split((r) => r.effort ?? "unknown").map(({ name, usd: cost }) => ({
+          effort: name,
+          usd: cost,
+        }))
       : [],
     top: [...week]
       .sort((a, b) => b.actual - a.actual)

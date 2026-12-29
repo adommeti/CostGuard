@@ -484,6 +484,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   await refreshTotals($, c).catch(() => undefined);
   if (actual < 0.0005) return;
   const now = await $.clock.now();
+  const session = await $.session.id().catch(() => "");
   const row: LedgerRow = {
     at: new Date(now).toISOString(),
     day: dayOf(now),
@@ -505,6 +506,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.reread ? { reread: Math.round(a.reread * 10_000) / 10_000 } : {}),
     ...(a.model ? { handed: a.model } : {}),
     ...(a.project ? { project: a.project } : {}),
+    ...(session ? { session } : {}),
     ...(a.cacheRead ? { cacheRead: a.cacheRead } : {}),
     ...(a.cacheWrite ? { cacheWrite: a.cacheWrite } : {}),
     ...(a.fresh ? { fresh: a.fresh } : {}),
@@ -1685,6 +1687,16 @@ export const register: Register = (on, options) => {
                     .slice(0, 4)
                     .map((p) => `${p.project} ${m(p.usd)}`)
                     .join(", ")}`}
+                </Text>
+              )}
+              {r.digest.byModel.length > 0 && (
+                <Text dimColor>
+                  {`By model: ${r.digest.byModel.map((x) => `${x.model} ${m(x.usd)}`).join(", ")}`}
+                </Text>
+              )}
+              {r.digest.byEffort.length > 0 && (
+                <Text dimColor>
+                  {`By effort: ${r.digest.byEffort.map((x) => `${x.effort} ${m(x.usd)}`).join(", ")}`}
                 </Text>
               )}
               {r.digest.habits.map((hb) => (

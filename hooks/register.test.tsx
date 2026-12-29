@@ -1319,3 +1319,81 @@ test("a default changed in /spend setup reaches a tracked task that is running",
   expect(await step($, 4)).toBe(""); // would have been asked about $5
   expect(w.modelCalls).toBe(5);
 });
+
+// ---------------------------------------------------------------- 0.6.0: the week by model and effort
+
+/** A ledger line for today, with whatever the test says about it. */
+const logged = (more: object) =>
+  JSON.stringify({
+    at: "2025-11-24T10:00:00.000Z",
+    day: "2025-11-24",
+    text: "tidy the parser",
+    kind: "code",
+    p50: 1.2,
+    p80: 3.5,
+    limit: 5,
+    isStopped: false,
+    ...more,
+  });
+
+const WEEK = [
+  logged({ actual: 2.4, tier: "opus", effort: "high" }),
+  logged({ actual: 1.2, tier: "sonnet", effort: "medium" }),
+  // Started on Opus and finished on Sonnet: it belongs to neither.
+  logged({ actual: 3.6, tier: "opus", handed: "sonnet", effort: "high" }),
+  // Logged before model and effort were recorded.
+  logged({ actual: 0.6 }),
+].join("\n");
+
+test("the report shows the week by model and by effort", async ($, on) => {
+  world(on);
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${WEEK}\n` });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({
+      type: "Text",
+      text: /By model: mixed \$3\.60, opus \$2\.40, sonnet \$1\.20, unknown \$0\.60/,
+    }),
+  ).toBeTruthy();
+  // High effort: $2.40 + $3.60.
+  expect(
+    await ui.find({
+      type: "Text",
+      text: /By effort: high \$6\.00, medium \$1\.20, unknown \$0\.60/,
+    }),
+  ).toBeTruthy();
+  await ui.unmount();
+});
+
+test("the exported dashboard shows the week by model and by effort", async ($, on) => {
+  world(on);
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${WEEK}\n` });
+  await $.command.run(spend("export"));
+  const html = f[`${DATA}/dashboard.html`] ?? "";
+  expect(html).toContain("By model: mixed $3.60, opus $2.40, sonnet $1.20, unknown $0.60.");
+  expect(html).toContain("By effort: high $6.00, medium $1.20, unknown $0.60.");
+});
+
+test("a week of tasks logged without a model shows no split by model", async ($, on) => {
+  world(on);
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${logged({ actual: 0.6 })}\n` });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /This week/ })).toBeTruthy();
+  expect(await ui.find({ type: "Text", text: /By model/ })).toBeFalsy();
+  expect(await ui.find({ type: "Text", text: /By effort/ })).toBeFalsy();
+  await ui.unmount();
+});
+
+test("a task is logged with the session it ran in", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  await finish($);
+  expect(f[`${DATA}/ledger.jsonl`]).toContain('"session":"s1"');
+  await $.command.run(spend("export json"));
+  expect(JSON.parse(f[`${DATA}/export.json`] ?? "{}").tasks[0].session).toBe("s1");
+});

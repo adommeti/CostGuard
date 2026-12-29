@@ -91,6 +91,8 @@ ${
   r.digest.tasks
     ? `<p style="margin:0 0 8px">${usd(r.digest.total)} over ${r.digest.tasks} tasks. By kind: ${r.digest.byKind.map((k) => `${esc(k.kind)} ${usd(k.usd)}`).join(", ")}.</p>
 ${r.digest.byProject.length ? `<p style="margin:0 0 8px">By project: ${r.digest.byProject.map((p) => `${esc(p.project)} ${usd(p.usd)}`).join(", ")}.</p>` : ""}
+${r.digest.byModel.length ? `<p style="margin:0 0 8px">By model: ${r.digest.byModel.map((x) => `${esc(x.model)} ${usd(x.usd)}`).join(", ")}.</p>` : ""}
+${r.digest.byEffort.length ? `<p style="margin:0 0 8px">By effort: ${r.digest.byEffort.map((x) => `${esc(x.effort)} ${usd(x.usd)}`).join(", ")}.</p>` : ""}
 <p style="margin:0 0 4px"><b>Costliest tasks</b></p><ul style="margin:0 0 8px;padding-left:20px">${r.digest.top.map((t) => `<li>${usd(t.usd)}: ${esc(t.text)}${t.project ? ` <span style="color:var(--dim)">(${esc(t.project)})</span>` : ""}</li>`).join("")}</ul>
 ${r.digest.habits.length ? `<p style="margin:0 0 4px"><b>Habits that would save the most</b> (rough figures)</p><ul style="margin:0;padding-left:20px">${r.digest.habits.map((h) => `<li>${esc(h.text)}${h.saves > 0 ? ` Could save about ${usd(h.saves)} a week.` : ""}</li>`).join("")}</ul>` : '<p style="margin:0">No costly habits stood out this week.</p>'}`
     : '<p style="margin:0">No tasks recorded in the last seven days.</p>'
