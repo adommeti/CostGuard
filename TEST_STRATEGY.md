@@ -203,6 +203,11 @@ worked from the sample week and no pane opened; `/spend` and `/spend report`
 where the pane is not placed, and where it cannot be opened; the mark on a
 subscription; nothing on record.
 
+Added in 0.6.0, for the day's allowance: what is safe to spend on a Wednesday
+with $40 of the week left, as today's spend moves under it and past it; nothing
+said with no longer budget, or with it spent; a day past twice a usual one,
+noticed once; nothing said with four days to go by, or with `tips` off.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

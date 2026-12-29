@@ -17,7 +17,7 @@ session are reached only through the engine interface, `$`.
 | Component             | File                 | Role                                                                                                                                                 |
 | --------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Hooks                 | `hooks/register.tsx` | Every hook, the `/spend` command, the limit gates, sizing, feedback, tips, the band and the pane                                                     |
-| Settings and totals   | `hooks/config.ts`    | Defaults, cost basis, spend by day, week and month maths, pace, bar drawing                                                                          |
+| Settings and totals   | `hooks/config.ts`    | Defaults, cost basis, spend by day, week and month maths, pace, the day's allowance, what a usual day costs, bar drawing                             |
 | History and estimates | `hooks/history.ts`   | Keyword classifier, transcript scanner, estimator, scorecard, weekly digest, file helpers                                                            |
 | Prices                | `hooks/pricing.ts`   | Per-model list prices; the cost formula for past transcripts                                                                                         |
 | Guidance              | `hooks/guidance.ts`  | What the tips rest on: effort levels and how much of them a task needs, when a switch is worth suggesting, and the day and models it was written for |

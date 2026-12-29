@@ -3519,3 +3519,86 @@ test("the report as text says so when nothing is on record", async ($, on) => {
   expect(out).toContain("Today $0.00");
   expect(out).toContain("No tasks recorded in the last seven days.");
 });
+
+// ---------------------------------------------------------------- 0.6.0: safe to spend today
+
+/** The home pane's line about what today can bear, or nothing. */
+async function safeLine($: any): Promise<string> {
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const line = (await ui.find({ type: "Text", text: /Safe to spend today/ }))?.text ?? "";
+  await ui.unmount();
+  return line;
+}
+
+test("the home pane says what can be spent today and still keep the longer budget", async ($, on) => {
+  const w = world(on);
+  // Wednesday. $30 of a $70 week went on Monday and Tuesday.
+  w.now += 2 * DAY;
+  w.store.config = { taskLimit: null, period: { kind: "week", usd: 70 } };
+  w.store.spend = { days: { "2025-11-24": 20, "2025-11-25": 10 }, sess: { s1: 0 } };
+  // $40 is left for five days, today among them: $8.00 a day.
+  expect(await safeLine($)).toContain("Safe to spend today: $8.00");
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $2.40 today
+  expect(await safeLine($)).toContain("Safe to spend today: $8.00, $5.60 of it left");
+  for (let i = 2; i < 7; i += 1) await step($, i); // $8.40 today
+  expect(await safeLine($)).toContain("Safe to spend today: $8.00, passed by $0.40");
+});
+
+test("nothing is said to be safe once the longer budget is spent, or where there is none", async ($, on) => {
+  const w = world(on);
+  w.now += 2 * DAY;
+  w.store.spend = { days: { "2025-11-24": 50, "2025-11-25": 30 }, sess: { s1: 0 } };
+  expect(await safeLine($)).toBe("");
+  w.store.config = { period: { kind: "week", usd: 70 } };
+  expect(await safeLine($)).toBe("");
+});
+
+/** Spend on six of the fourteen days before today: $2, $4, $6, $8, $10 and $12. The middle is $7. */
+const USUAL_DAYS = {
+  "2025-11-12": 2,
+  "2025-11-14": 4,
+  "2025-11-17": 6,
+  "2025-11-19": 8,
+  "2025-11-21": 10,
+  "2025-11-23": 12,
+};
+const unusual = (w: any) => w.toasts.filter((t: string) => t.includes("usual day"));
+
+test("a day that passes twice a usual one is noticed, once", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.store.spend = { days: { ...USUAL_DAYS }, sess: { s1: 0 } };
+  w.stepUsd = 5;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $10: not yet twice $7
+  expect(unusual(w).length).toBe(0);
+  await step($, 2); // $15
+  expect(unusual(w)).toEqual([
+    "Cost Guard: today is at about $15.00, more than twice a usual day for you (about $7.00).",
+  ]);
+  await step($, 3);
+  expect(unusual(w).length).toBe(1);
+});
+
+test("with few days to go by, or tips off, no day is called unusual", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  // Four days with spend are too few to say what is usual.
+  const { "2025-11-12": _a, "2025-11-14": _b, ...four } = USUAL_DAYS;
+  w.store.spend = { days: { ...four }, sess: { s1: 0 } };
+  w.stepUsd = 50;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(unusual(w).length).toBe(0);
+  await finish($);
+  // Six days, and the notices turned off.
+  w.store.spend = { ...(w.store.spend as any), days: { ...USUAL_DAYS, "2025-11-24": 50 } };
+  w.store.config = { taskLimit: null, tips: false };
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(unusual(w).length).toBe(0);
+});

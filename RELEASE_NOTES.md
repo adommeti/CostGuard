@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 181 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 185 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -292,6 +292,12 @@ Listed in `TEST_STRATEGY.md` section 4.
   instead of saying a pane had opened. The text holds no prompt text. Covered by
   hook tests, and run once in a session with no screen (`claude -p`, the mod
   loaded from its folder) on 2026-12-29, where `/spend report` answered in text.
+- With a weekly or monthly budget, the pane says what is safe to spend today:
+  what was left of the budget as the day began, over the days left.
+- One notice on a day that has cost more than twice a usual day for you, with or
+  without a budget. A usual day is the middle of the days with any spend among
+  the last fourteen; nothing is said with fewer than five. Off with `tips` off.
+  Covered by hook tests; not checked in an interactive session.
 
 ### 0.5.2
 

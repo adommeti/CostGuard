@@ -126,6 +126,17 @@ alternatives; setting one replaces the other. The pane shows pace for the longer
 budget: projected spend, and the day the budget runs out at the current rate.
 Daily and longer budgets give one notice at 80%.
 
+With a weekly or monthly budget the pane also says what is safe to spend today:
+"Safe to spend today: $8.00, $5.60 of it left". It is what was left of the
+budget when the day began, shared evenly over the days left, today among them.
+Spend more and tomorrow's figure is lower; spend less and it is higher.
+
+Whether or not you set a budget, one notice comes on a day that has cost more
+than twice a usual day for you. A usual day is the middle one of the days you
+spent anything on among the last fourteen, so weekends off do not count. Nothing
+is said until there are five such days, or below the band's $1 threshold, or
+with `tips` off.
+
 ### A limit that follows the estimate
 
 `/spend set task auto` gives each task a limit from its own estimate, in place

@@ -40,6 +40,7 @@ import {
   planLine,
   planName,
   planOf,
+  safeLine,
   saveConfig,
   spark,
   toneOf,
@@ -102,7 +103,7 @@ const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-2" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
-const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-2" });
+const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-3" });
 const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-1" });
 
 const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -1277,6 +1278,9 @@ function askOnce(fn: () => Promise<"go" | "stop">): Promise<"go" | "stop"> {
   return asking;
 }
 
+/** A day is unusual once it has cost this many times a usual one. */
+const UNUSUAL_DAY = 2;
+
 /** The longer budget's period, and the plan windows, that an 80% notice has been given for. */
 type Noticed = { period?: string; plans?: Record<string, string> };
 
@@ -1299,6 +1303,19 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
   ) {
     said.push("day");
     const text = `Cost Guard: today is at ${m(t.today)} of the ${m(c.dailyBudget)} daily budget.`;
+    $.ui.toast(text);
+    void tell($, c, text);
+  }
+  // A day running well past what is usual for this person: said once, with or without a budget.
+  if (
+    c.tips &&
+    t.usualDay !== null &&
+    t.today >= c.alertUsd &&
+    t.today > t.usualDay * UNUSUAL_DAY &&
+    !said.includes("unusual")
+  ) {
+    said.push("unusual");
+    const text = `Cost Guard: today is at about ${m(t.today)}, more than twice a usual day for you (about ${m(t.usualDay)}).`;
     $.ui.toast(text);
     void tell($, c, text);
   }
@@ -2376,6 +2393,7 @@ export const register: Register = (on, options) => {
                 {paceLine(t, c)}
               </Text>
             )}
+            {t && safeLine(t, c) && <Text dimColor>{safeLine(t, c)}</Text>}
             {p.days.length > 0 && (
               <Text>
                 <Text color="suggestion">{spark(p.days.map((d) => d.usd))}</Text>

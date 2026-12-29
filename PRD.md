@@ -48,8 +48,12 @@ Team reporting is out of scope (section 8).
 - FR-4: Four budgets: default task limit ($5), per-task limit, daily, and weekly
   or monthly.
 - FR-5: The weekly or monthly budget shows pace: the projected spend and the day
-  the budget runs out.
-- FR-6: Daily and longer budgets raise one notice at 80%.
+  the budget runs out. It also shows what is safe to spend today: what was left
+  of the budget as the day began, over the days left, today among them.
+- FR-6: Daily and longer budgets raise one notice at 80%. A day that costs more
+  than twice a usual one raises one notice, with or without a budget; a usual
+  day is the middle of the days with any spend among the last fourteen, and
+  nothing is said with fewer than five of them. It is off with `tips` off.
 
 ### 4.3 Limits
 

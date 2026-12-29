@@ -1,7 +1,7 @@
 import type { EngineInterface } from "claude-code";
 
 import type { Config, PlanLimit, Spend, Totals } from "../types";
-import { dayOf } from "./history";
+import { dayBefore, dayOf } from "./history";
 
 // ---------------------------------------------------------------- settings
 
@@ -221,9 +221,14 @@ export function totalsOf(
 ): Totals {
   const day = dayOf(nowMs);
   const today = s.days[day] ?? 0;
-  if (!c.period) return { day, today, period: 0, projected: 0, hitDay: null, plan };
+  const usualDay = usualDayOf(s, nowMs);
+  if (!c.period)
+    return { day, today, period: 0, projected: 0, hitDay: null, plan, safeToday: null, usualDay };
   const p = periodDays(c.period.kind, nowMs);
   const period = p.days.reduce((sum, d) => sum + (s.days[d] ?? 0), 0);
+  // Taken as the day began, so the figure holds still while today's spend moves against it.
+  const left = c.period.usd - (period - today);
+  const safeToday = left > 0 ? left / (p.length - p.days.length + 1) : null;
   const perDay = period / Math.max(1, p.days.length);
   const projected = perDay * p.length;
   let hitDay: string | null = null;
@@ -231,7 +236,32 @@ export function totalsOf(
     const idx = Math.ceil(c.period.usd / perDay);
     hitDay = dayOf(p.startMs + (Math.min(idx, p.length) - 1) * 86_400_000);
   }
-  return { day, today, period, projected, hitDay, plan };
+  return { day, today, period, projected, hitDay, plan, safeToday, usualDay };
+}
+
+/** Too few days with any spend say nothing about what is usual. */
+const USUAL_DAYS_NEEDED = 5;
+
+/**
+ * What a usual day costs: the middle of the days with any spend among the
+ * fourteen before today. Days with none are left out, or someone who works five
+ * days in seven would have their weekends count as usual.
+ */
+function usualDayOf(s: Spend, nowMs: number): number | null {
+  const spent = Array.from({ length: 14 }, (_, i) => s.days[dayBefore(nowMs, i + 1)] ?? 0)
+    .filter((n) => n > 0)
+    .sort((a, b) => a - b);
+  if (spent.length < USUAL_DAYS_NEEDED) return null;
+  const mid = Math.floor(spent.length / 2);
+  return spent.length % 2 ? spent[mid]! : (spent[mid - 1]! + spent[mid]!) / 2;
+}
+
+/** "Safe to spend today: $8.00, $5.60 of it left" */
+export function safeLine(t: Totals, c: Config): string {
+  if (t.safeToday === null) return "";
+  const m = fmt(c);
+  const left = t.safeToday - t.today;
+  return `Safe to spend today: ${m(t.safeToday)}, ${left >= 0 ? `${m(left)} of it left` : `passed by ${m(-left)}`}`;
 }
 
 /** "This week $31.40 of $100 · on pace for $62" */
