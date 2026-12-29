@@ -34,6 +34,7 @@ import {
   markOf,
   multOf,
   paceLine,
+  paceOf,
   periodDays,
   planLine,
   planName,
@@ -862,8 +863,10 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
   const planKey = plan ? `plan:${plan.kind}:${plan.resetsAt ?? ""}` : "";
   if (plan && plan.percent >= 80 && plan.percent < 100 && !said.includes(planKey)) {
     said.push(planKey);
-    const when = whenOf(plan.resetsAt, await $.clock.now());
-    const text = `Cost Guard: the ${planName(plan.kind)} plan limit is ${plan.percent}% used${when ? `, and resets ${when}` : ""}.`;
+    const now = await $.clock.now();
+    const when = whenOf(plan.resetsAt, now);
+    const pace = paceOf(plan, now);
+    const text = `Cost Guard: the ${planName(plan.kind)} plan limit is ${plan.percent}% used${pace ? `, ${pace}` : ""}${when ? `, and resets ${when}` : ""}.`;
     $.ui.toast(text);
     void tell($, c, text);
   }
@@ -1550,7 +1553,9 @@ export const register: Register = (on, options) => {
     } else if (t?.plan && t.plan.percent >= 80) {
       // On a subscription, a plan window nearly used up.
       const ratio = t.plan.percent / 100;
-      const when = whenOf(t.plan.resetsAt, await $.clock.now());
+      const now = await $.clock.now();
+      const when = whenOf(t.plan.resetsAt, now);
+      const pace = paceOf(t.plan, now);
       rows.push(
         <Box>
           <Text color={toneOf(ratio)}>
@@ -1559,6 +1564,7 @@ export const register: Register = (on, options) => {
           </Text>
           <Text dimColor>
             {planName(t.plan.kind)} plan limit {t.plan.percent}% used
+            {pace ? ` · ${pace}` : ""}
             {when ? ` · resets ${when}` : ""}
           </Text>
         </Box>,

@@ -1710,3 +1710,65 @@ test("the same holds at a plan pause", async ($, on) => {
   await subStep($, "opus");
   expect(w.options[0]).toEqual(["Allow another 20%", "Stop the task"]);
 });
+
+// ---------------------------------------------------------------- 0.6.0: when a plan limit will be full
+
+// The clock stands at 16:00 UTC. A 5-hour window that resets at 18:00 began at 13:00,
+// so three of its five hours have gone.
+
+/** A time as the mod prints one for today: hours and minutes on this computer's clock. */
+const clockTime = (iso: string) => {
+  const d = new Date(iso);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+};
+
+test("the pane says when the 5-hour limit will be full at the pace so far", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription" };
+  // 80% in three hours is full in 3h45m: 16:45, before the reset at 18:00.
+  w.rateLimits = fiveHour(80);
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const line = (await ui.find({ type: "Text", text: /Plan limits used/ }))?.text ?? "";
+  expect(line).toContain(`full about ${clockTime("2025-11-24T16:45:00.000Z")} at this pace`);
+  await ui.unmount();
+});
+
+test("nothing is said about pace when the limit will last until it resets", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription" };
+  // 40% in three hours would take seven and a half: the window resets first.
+  w.rateLimits = fiveHour(40);
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const line = (await ui.find({ type: "Text", text: /Plan limits used/ }))?.text ?? "";
+  expect(line).toContain("5-hour 40%");
+  expect(line).not.toContain("at this pace");
+  await ui.unmount();
+});
+
+test("nothing is said about pace in the first tenth of a window", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription" };
+  // Ten minutes into a window that resets at 20:50: 30% so far says little about the rest.
+  w.rateLimits = [{ kind: "five_hour", percentUsed: 30, resetsAt: "2025-11-24T20:50:00.000Z" }];
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const line = (await ui.find({ type: "Text", text: /Plan limits used/ }))?.text ?? "";
+  expect(line).not.toContain("at this pace");
+  await ui.unmount();
+});
+
+test("the weekly limit gets a forecast too, and the 80% notice carries it", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription" };
+  w.stepUsd = 0.1;
+  // Half the week gone and 85% used: full well before the reset on 11-28.
+  w.rateLimits = [{ kind: "seven_day", percentUsed: 85, resetsAt: "2025-11-28T04:00:00.000Z" }];
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  const said = w.toasts.find((t) => t.includes("plan limit")) ?? "";
+  expect(said).toContain("weekly plan limit is 85% used");
+  expect(said).toContain("at this pace");
+});
