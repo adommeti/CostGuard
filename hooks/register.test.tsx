@@ -3277,3 +3277,26 @@ test("a task that could not be written to the ledger is said so", async ($, on) 
   await oneTask($);
   expect(w.toasts.some((t) => t.includes("could not add that task to its ledger"))).toBe(true);
 });
+
+// ---------------------------------------------------------------- 0.6.0: what is shown agrees with what is written
+
+test("on a subscription the exported dashboard and the week's habits mark dollars as approximate", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription" };
+  // $3.00 of a $4.00 week went on re-reading long chats: 75%.
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${logged({ actual: 4, reread: 3 })}\n` });
+  await $.command.run(spend("export"));
+  const html = f[`${DATA}/dashboard.html`] ?? "";
+  expect(html).toContain("<title>Cost Guard dashboard</title>");
+  expect(html).toContain("<h1>Cost Guard dashboard</h1>");
+  expect(html).toContain("≈$4.00 over 1 tasks");
+  expect(html).toContain("≈$3.00 (75% of the week)");
+  // No dollar figure anywhere on the page goes without the mark.
+  expect(html).not.toMatch(/[^≈]\$\d/);
+});
+
+test("/spend help says how old the price table is", async ($, on) => {
+  world(on);
+  const out = (await $.command.run(spend("help"))).text;
+  expect(out).toMatch(/Prices are from \d{4}-\d\d-\d\d\./);
+});

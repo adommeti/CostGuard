@@ -80,7 +80,16 @@ import {
   tierOf,
 } from "./history";
 import { digestOf, isRoutine } from "./history";
-import { costOf, isCustom, isKnown, loadPrices, priceOf, ratioOf, switchCostOf } from "./pricing";
+import {
+  costOf,
+  isCustom,
+  isKnown,
+  loadPrices,
+  priceOf,
+  ratioOf,
+  switchCostOf,
+  TABLE_DATE,
+} from "./pricing";
 import type { Hint } from "./history";
 
 const PANE = "cost-guard";
@@ -119,7 +128,7 @@ const HELP = [
   "  /spend learn | forget     use, or stop using, your past chats for estimates",
   "  /spend stop               stop watching the current task",
   "All figures are estimates; your bill is the authority.",
-  `Tips and prices were last gone over on ${REVIEWED.date}, for ${reviewedFor()}.`,
+  `Prices are from ${TABLE_DATE}. Tips were last gone over on ${REVIEWED.date}, for ${reviewedFor()}.`,
 ].join("\n");
 
 /** Writes one value to the store, and says whether it was written. */
@@ -1291,7 +1300,7 @@ async function buildReport($: EngineInterface): Promise<Report> {
     tasks,
     withinP80: judged.length ? within / judged.length : 0,
     score: scoreOf(rows),
-    digest: digestOf(rows, now),
+    digest: digestOf(rows, now, fmt(c)),
     cache: cacheOf(rows, now),
     unpriced,
   };
@@ -1324,7 +1333,10 @@ async function exportData($: EngineInterface, kind: "json" | "csv"): Promise<str
 async function exportDashboard($: EngineInterface): Promise<string> {
   const r = await buildReport($);
   const path = `${await dataDir($)}/dashboard.html`;
-  await $.fs.write(path, dashboardHtml(r, new Date(await $.clock.now()).toLocaleString()));
+  await $.fs.write(
+    path,
+    dashboardHtml(r, new Date(await $.clock.now()).toLocaleString(), fmt(await loadConfig($))),
+  );
   const isWin = (await $.env.get("OS").catch(() => undefined)) === "Windows_NT";
   if (isWin)
     await $.process.run(["explorer.exe", path.replace(/\//g, "\\")]).catch(() => undefined);
@@ -1350,7 +1362,7 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
   if (!isMarked) return;
   const rows = await readLedger<LedgerRow>($);
   // The seven days that ended on Sunday.
-  const d = digestOf(rows, week.startMs - 86_400_000);
+  const d = digestOf(rows, week.startMs - 86_400_000, fmt(c));
   if (d.tasks === 0) return;
   const m = fmt(c);
   // The habit is named here, not left to the report: the report covers the last seven days, not last week.

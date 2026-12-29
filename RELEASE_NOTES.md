@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 164 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 166 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -270,6 +270,17 @@ Listed in `TEST_STRATEGY.md` section 4.
   The ledger is still read and written whole for each finished task: Claude Code
   offers a mod no way to add to the end of a file. Covered by hook tests; two
   live sessions writing together has not been tried.
+
+- Fixed: on a subscription the exported dashboard, and the habits in the week's
+  digest, wrote dollars without the `≈` that marks them as approximate.
+- The exported dashboard is titled "Cost Guard dashboard". It carried an earlier
+  name.
+- `/spend help` says the date of the price table as well as when the tips were
+  last gone over.
+- Documents brought into line with the mod: the band's bar is eight cells, the
+  pause question's header names the limit in the way, the pane's plain-text view
+  is used by `/spend learn` alone, `/spend dashboard` is another name for
+  `/spend report`, and one manual check has been recorded as passed.
 
 ### 0.5.2
 

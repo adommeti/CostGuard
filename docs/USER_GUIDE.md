@@ -36,7 +36,7 @@ One line above the prompt, shown for a task estimated at $1 or more, or one that
 has grown to $1.
 
 ```
-▰▰▰▱▱▱▱▱▱▱ $1.84 of $5.00 · est $1.20 · today $6.10
+▰▰▰▱▱▱▱▱ $1.84 of $5.00 · est $1.20 · today $6.10
 ```
 
 - The bar is spend against the limit. It is green, turns amber at 75%, and red
@@ -331,12 +331,12 @@ be shares of only part of the task.
 | `/spend setup`               | How you pay, default task limit, daily and longer budgets      |
 | `/spend set <name> <value>`  | Change one setting                                             |
 | `/spend why`                 | Where the last finished task's money went                      |
-| `/spend report`              | The report in the pane                                         |
+| `/spend report`              | The report in the pane; `/spend dashboard` does the same       |
 | `/spend export`              | The report as an HTML page                                     |
 | `/spend export json` / `csv` | Tasks and daily totals as files for other tools                |
 | `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates              |
 | `/spend stop`                | Stop watching the current task                                 |
-| `/spend help`                | List the commands                                              |
+| `/spend help`                | List the commands, and say how old the prices and tips are     |
 
 ## Settings
 

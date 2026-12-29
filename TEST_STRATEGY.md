@@ -186,6 +186,10 @@ other writers winning every try; a file that only looks like one set aside; a
 ledger set aside while a report is being read; the notice when a task could not
 be logged. These use files that carry a version, as the engine's do.
 
+Added in 0.6.0, for what is shown: on a subscription, every dollar figure in the
+exported dashboard carries its mark, the week's habits included, and the page is
+named for Cost Guard; `/spend help` gives the price table's date.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -230,8 +234,9 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
     one started while another task runs waits and then does the same. This shows
     that a turn reports the prompt's words as they were sent.
 
-As of 0.4.0 none of these has been recorded as passed in an interactive session.
-A headless run on 2026-11-25 (`claude -p`, mod installed from the repository)
+One has been recorded as passed in an interactive session: the pane's keys, on
+macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A
+headless run on 2026-11-25 (`claude -p`, mod installed from the repository)
 confirmed the parts that need no screen: tracking and the ledger row, live
 sizing, the gate stopping a task at a one-cent limit, and the subagent cap.
 `RELEASE_NOTES.md` lists the rest as a release blocker.

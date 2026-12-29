@@ -687,9 +687,14 @@ export function effortOf(r: LedgerRow): string {
 
 /**
  * Where the money went over the seven days that end on the day of `nowMs`, and
- * the habits that would save the most. Savings are rough.
+ * the habits that would save the most. Savings are rough. `usd` writes a dollar
+ * figure as the person's settings have it, which marks subscription dollars.
  */
-export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
+export function digestOf(
+  rows: readonly LedgerRow[],
+  nowMs: number,
+  usd: (n: number) => string,
+): Digest {
   const from = dayBefore(nowMs, 6);
   const to = dayOf(nowMs);
   const week = rows.filter((r) => r.day >= from && r.day <= to && r.actual > 0);
@@ -697,7 +702,6 @@ export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
   const total = sum(week);
   const kinds = [...new Set(week.map((r) => r.kind))];
   const habits: { text: string; saves: number }[] = [];
-  const usd = (n: number) => `$${n.toFixed(2)}`;
   // The week's cost under each value of some property of a task, costliest first.
   const split = (of: (r: LedgerRow) => string) =>
     [...new Set(week.map(of))]

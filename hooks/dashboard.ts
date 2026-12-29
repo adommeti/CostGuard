@@ -2,7 +2,9 @@ import type { Report } from "../types";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
-const usd = (n: number) => `$${n.toFixed(2)}`;
+
+/** How a dollar figure is written: what `fmt` gives, which marks subscription dollars as approximate. */
+type Money = (n: number) => string;
 
 export function resultOf(t: Report["tasks"][number]): string {
   if (t.isStopped && t.stoppedBy === "cancelled") return "not started";
@@ -17,7 +19,7 @@ export function resultOf(t: Report["tasks"][number]): string {
   return t.isAborted ? "cut short" : "finished";
 }
 
-function bars(r: Report): string {
+function bars(r: Report, usd: Money): string {
   const w = 720;
   const h = 220;
   const pad = 28;
@@ -40,7 +42,7 @@ ${parts.join("\n")}
 </svg>`;
 }
 
-function cacheHtml(r: Report): string {
+function cacheHtml(r: Report, usd: Money): string {
   const c = r.cache;
   const all = c.read + c.write + c.fresh;
   if (all === 0) return '<p style="margin:0">No cache use recorded yet.</p>';
@@ -51,7 +53,7 @@ function cacheHtml(r: Report): string {
 }
 
 /** A self-contained HTML page of the report: no scripts, no network. */
-export function dashboardHtml(r: Report, generatedAt: string): string {
+export function dashboardHtml(r: Report, generatedAt: string, usd: Money): string {
   const rows = r.tasks
     .slice()
     .reverse()
@@ -62,7 +64,7 @@ export function dashboardHtml(r: Report, generatedAt: string): string {
     .join("\n");
   return `<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Claude Cost Dashboard</title>
+<title>Cost Guard dashboard</title>
 <style>
 :root{--bg:#f7f7f5;--card:#fff;--ink:#1d1d1b;--dim:#6b6b66;--bar:#3b6fd8;--line:#ddd}
 @media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#222220;--ink:#eeeeea;--dim:#a3a39c;--bar:#7aa2f7;--line:#3a3a37}}
@@ -77,7 +79,7 @@ table{width:100%;border-collapse:collapse;font-size:13px}th,td{text-align:left;p
 .num{text-align:right;font-variant-numeric:tabular-nums}.wrap{overflow-x:auto}
 footer{color:var(--dim);font-size:12px;margin-top:20px}
 </style></head><body><main>
-<h1>Claude Code cost dashboard</h1>
+<h1>Cost Guard dashboard</h1>
 <p class="sub">Generated ${esc(generatedAt)} · daily figures from ${esc(r.source)}</p>
 <div class="tiles">
 <div class="tile"><span>Today</span><b>${usd(r.today)}</b></div>
@@ -85,7 +87,7 @@ footer{color:var(--dim);font-size:12px;margin-top:20px}
 <div class="tile"><span>Last 30 days</span><b>${usd(r.last30)}</b></div>
 <div class="tile"><span>Tasks within the estimate range</span><b>${r.score.n ? `${Math.round(r.score.within * 100)}%` : "—"}</b></div>
 </div>
-<div class="card"><h2 style="font-size:16px;margin:0 0 8px">Daily cost, last ${r.days.length} days</h2>${bars(r)}</div>
+<div class="card"><h2 style="font-size:16px;margin:0 0 8px">Daily cost, last ${r.days.length} days</h2>${bars(r, usd)}</div>
 <div class="card" style="margin-top:12px"><h2 style="font-size:16px;margin:0 0 8px">Recent tasks: estimate vs actual</h2>
 <div class="wrap"><table><thead><tr><th>Day</th><th>Task</th><th>Kind</th><th class="num">Estimate</th><th class="num">Actual</th><th class="num">Limit</th><th>Result</th></tr></thead>
 <tbody>${rows || '<tr><td colspan="7">No tasks recorded yet.</td></tr>'}</tbody></table></div></div>
@@ -101,7 +103,7 @@ ${r.digest.habits.length ? `<p style="margin:0 0 4px"><b>Habits that would save 
     : '<p style="margin:0">No tasks recorded in the last seven days.</p>'
 }</div>
 <div class="card" style="margin-top:12px"><h2 style="font-size:16px;margin:0 0 8px">Prompt cache, last seven days</h2>
-${cacheHtml(r)}</div>
+${cacheHtml(r, usd)}</div>
 <div class="card" style="margin-top:12px"><h2 style="font-size:16px;margin:0 0 8px">Estimate accuracy</h2>
 ${
   r.score.n

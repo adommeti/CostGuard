@@ -133,7 +133,8 @@ then `claude plugin update cost-guard`.
 
 ```
 .claude-plugin/     plugin.json, marketplace.json
-.github/workflows/  ci.yml
+.github/            dependabot.yml
+.github/workflows/  ci.yml, release.yml
 hooks/              the mod: register.tsx and its helpers; the tests
 types/              the state contract
 docs/               guides

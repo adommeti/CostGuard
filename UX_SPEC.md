@@ -21,11 +21,11 @@ Shown when the task is a `/spend` task, or its estimate or spend has reached the
 band threshold.
 
 ```
-▰▰▰▱▱▱▱▱▱▱ $1.84 of $5.00 · est $1.20 · today $6.10/$25.00 · on sonnet
+▰▰▰▱▱▱▱▱ $1.84 of $5.00 · est $1.20 · today $6.10/$25.00 · on sonnet
 ```
 
-- The bar and its colour show spend against the limit: `success` below 75%,
-  `warning` from 75%, `error` at the limit.
+- The bar is eight cells wide. It and its colour show spend against the limit:
+  `success` below 75%, `warning` from 75%, `error` at the limit.
 - Without a limit, the ratio is spend against the 80% figure.
 - Suffixes appear only when true: `on <model>`, `<level> effort`,
   `re-reading the chat costs about $0.36 a step`, `paused`. The re-reading
@@ -74,13 +74,13 @@ Tip: The chat is at max effort. Above high, more effort seldom changes the resul
 
 ## 3. The pane
 
-| View   | Opened by              | Contents                                                                          |
-| ------ | ---------------------- | --------------------------------------------------------------------------------- |
-| Home   | `/spend`               | Today, budgets with bars, pace, 7-day sparkline, current task, settings line      |
-| Offer  | `/spend <task>`        | Estimate (likely and 80% figure), its basis, Sonnet offer, start buttons, rewrite |
-| Done   | End of a `/spend` task | Estimate against actual                                                           |
-| Report | `/spend report`        | 14-day bars, recent tasks, weekly digest, scorecard                               |
-| Note   | Help, settings changes | Plain text                                                                        |
+| View   | Opened by                              | Contents                                                                          |
+| ------ | -------------------------------------- | --------------------------------------------------------------------------------- |
+| Home   | `/spend`                               | Today, budgets with bars, pace, 7-day sparkline, current task, settings line      |
+| Offer  | `/spend <task>`                        | Estimate (likely and 80% figure), its basis, Sonnet offer, start buttons, rewrite |
+| Done   | End of a `/spend` task                 | Estimate against actual                                                           |
+| Report | `/spend report`, or `/spend dashboard` | 14-day bars, recent tasks, weekly digest, scorecard                               |
+| Note   | `/spend learn`                         | Plain text: that past chats are being read, then what was learned                 |
 
 The pane asks for the keyboard when it opens. Every button has a one-letter key,
 named in its label ("Close (c)"), because a terminal shows no key on a bracketed
@@ -120,11 +120,13 @@ Only a project folder's own name is shown, never its path.
 
 ## 4. The pause question
 
-Header "Cost Guard". At most four options, as the question dialog allows; a
-typed amount goes under Other. An answer counts as an option only when it is
-that option's label exactly. Anything else was typed, and is acted on only when
-it is an amount and nothing more: `3`, `$2.50`, `20%`, `add 3`. Any other typed
-answer stops the task, as dismissing the question does.
+The header names the limit in the way: "Cost limit" for a task's limit, "Plan
+limit", "Daily budget", and "Budget" for the weekly or monthly one. The question
+itself begins "Cost Guard:". At most four options, as the question dialog
+allows; a typed amount goes under Other. An answer counts as an option only when
+it is that option's label exactly. Anything else was typed, and is acted on only
+when it is an amount and nothing more: `3`, `$2.50`, `20%`, `add 3`. Any other
+typed answer stops the task, as dismissing the question does.
 
 | Limit                                   | Options                                                                        |
 | --------------------------------------- | ------------------------------------------------------------------------------ |
@@ -171,7 +173,8 @@ limit." It holds amounts and the limit's name, never prompt text.
 
 ## 5. Wording
 
-- Money is always `$0.00`, two decimals. On a subscription basis it is `≈$0.00`.
+- Money is always `$0.00`, two decimals. On a subscription basis it is `≈$0.00`,
+  in the exported dashboard and the week's habits as everywhere else.
 - "Estimate" or "est" for the likely figure; "80% figure" for the upper one. The
   words p50 and p80 appear in documentation, not in the interface.
 - Figures are estimates, and the `/spend help` text says so. No surface presents
