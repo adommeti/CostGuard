@@ -1060,8 +1060,13 @@ async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promis
       return { kind: "day", today: t.today, budget: c.dailyBudget + g.dayExtra };
     }
     // Each longer budget is its own limit: carrying on past the week's leaves the month's.
-    const over = t.periods.find((p) => !g.carriedOn.includes(p.kind) && p.spent >= p.budget);
-    if (over) return { kind: "period", which: over.kind, total: over.spent, budget: over.budget };
+    // The amount is the setting as it stands now, which another session may have changed
+    // since the totals were last worked out; the spend is from those totals.
+    for (const b of budgetsOf(c)) {
+      const spent = t.periods.find((p) => p.kind === b.kind)?.spent;
+      if (spent !== undefined && !g.carriedOn.includes(b.kind) && spent >= b.usd)
+        return { kind: "period", which: b.kind, total: spent, budget: b.usd };
+    }
   }
   return { kind: "ok" };
 }
@@ -1510,7 +1515,9 @@ type Noticed = {
 /** The highest of the chosen shares a budget has reached, while it is still short of the budget; 0 for none. */
 function shareReached(c: Config, spent: number, budget: number): number {
   if (budget <= 0 || spent >= budget) return 0;
-  return Math.max(0, ...c.warnAt.filter((pct) => spent >= (budget * pct) / 100));
+  // In hundredths of a cent, as spend is kept: 90% of $1.10 must be reached by $0.99.
+  const at = Math.round(spent * 10_000);
+  return Math.max(0, ...c.warnAt.filter((pct) => at >= Math.round(budget * pct * 100)));
 }
 
 /** Whether two reset times name one plan window. The time can be reported a little differently each read. */

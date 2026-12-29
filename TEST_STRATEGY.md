@@ -282,7 +282,8 @@ monthly one with room in the week; carrying on past one and stopping at the
 other; a longer budget stored the old way loaded and stored the new way; both
 pace lines in the pane, with the lesser allowance for today; notices at chosen
 shares, one where two are passed together, and none with `warn off`; shares
-given out of order, with a percent sign, and wrongly.
+given out of order, with a percent sign, and wrongly; a budget lowered in
+another session before the next request; spend that lands exactly on a share.
 
 ## 4. Known gaps in automated coverage
 

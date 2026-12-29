@@ -4723,3 +4723,25 @@ test("/spend set warn takes whole shares between 1 and 99", async ($, on) => {
   await $.command.run(spend("set warn 50%, 80%"));
   expect((w.store.config as any).warnAt).toEqual([50, 80]);
 });
+
+test("a weekly budget lowered in another session is the one the next request is held to", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 100 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $50.20 this week, of $100
+  // Another session halves the budget.
+  w.put("config", { taskLimit: null, weekly: 50 });
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("at the $50.00 weekly budget");
+});
+
+test("a notice is given when spend lands exactly on a chosen share", async ($, on) => {
+  const w = world(on);
+  // 90% of $1.10 is $0.99, which a computer works out as a hair more.
+  w.store.config = { taskLimit: null, dailyBudget: 1.1, warnAt: [90] };
+  w.stepUsd = 0.99;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(w.toasts.filter((t) => t.includes("daily budget")).length).toBe(1);
+});
