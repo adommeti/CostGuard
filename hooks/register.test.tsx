@@ -1893,3 +1893,60 @@ test("/spend set ask sets the amount, and off removes it", async ($, on) => {
   await $.command.run(spend("set ask off"));
   expect((w.store.config as any).askAbove).toBe(null);
 });
+
+test("the ask-first estimate is for the model the request is on, not the last one used", async ($, on) => {
+  const w = world(on, ["Cancel"]);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  // The last request this chat made was on Sonnet. The person has since moved to Opus.
+  const earlier = { turnId: "t0", index: 0, model: "sonnet", messageCount: 1 };
+  for await (const c of $.turn.step(earlier as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await mainStep($, 0, "opus");
+  // On Sonnet this task is likely $1.44, under the $2 asked from. On Opus it is $2.88.
+  expect(w.asked.length).toBe(1);
+  expect(w.asked[0]).toContain("about $2.88");
+});
+
+test("turning ask-first on during a task does not ask whether to start it", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code large clear");
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await settle();
+  await step($, 0); // the task has started, and spent $1.20
+  await $.command.run(spend("set ask 2"));
+  expect(await step($, 1)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("a typed amount that starts with a point is cents, and a negative one is not an amount", async ($, on) => {
+  const w = world(on, [".50", "-5"]);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await step($, 0);
+  let band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /of \$0\.50/ })).toBeTruthy(); // not $50.00
+  await band.unmount();
+  await finish($);
+  await $.turn.start({ turnId: "t2", text: "rework the billing module end to end" });
+  // "-5" is no limit to start with: the task is not started.
+  expect(await step($, 0, "t2")).toContain("did not start this task");
+  expect((await $.command.run(spend("set ask .50"))).text).toContain("asks first from $0.50");
+});
+
+test("a Sonnet offer answered at the ask-first question is not offered again in the band", async ($, on) => {
+  const w = world(on, ["Start on Sonnet, about $0.20 ($1.50 limit)"]);
+  sizedAs(on, "docs medium clear");
+  // Low enough that the band's own Sonnet tip would be raised for this task too.
+  w.store.config = { askAbove: 0.3, alertUsd: 0.3 };
+  const first = { turnId: "t0", index: 0, model: "opus", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("sonnet");
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-yes" })).toBeFalsy();
+  await band.unmount();
+  expect((w.store.tips as any).model).toEqual({ yes: 1, no: 0 });
+});

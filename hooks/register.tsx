@@ -296,10 +296,16 @@ async function hintOf($: EngineInterface): Promise<Hint> {
   return { tier: tierOf(l?.model) ?? null, effort: l?.effort ?? null, bias: await biasOf($) };
 }
 
-/** After the turn has started: size the task with the small model, sharpen its estimate, and offer a saving. */
-async function resize($: EngineInterface, turnId: string, text: string): Promise<void> {
+/** What the small model said of a request. */
+type Reading = { kind: TaskKind; size: Size; isVague: boolean };
+
+/**
+ * After the turn has started: size the task with the small model, sharpen its
+ * estimate, and offer a saving. Hands back what the small model said, or null.
+ */
+async function resize($: EngineInterface, turnId: string, text: string): Promise<Reading | null> {
   const sized = await sizeUp($, text);
-  if (!sized) return;
+  if (!sized) return null;
   const hint = await hintOf($);
   const o = estimate(text, await loadHistory($), null, {
     ...hint,
@@ -322,7 +328,7 @@ async function resize($: EngineInterface, turnId: string, text: string): Promise
   );
 
   const c = await loadConfig($);
-  if (!c.tips || o.p50 < c.alertUsd) return;
+  if (!c.tips || o.p50 < c.alertUsd) return sized;
   const m = fmt(c);
   const alt = cheaperFor(o, hint.tier);
   let t: Tip | null = null;
@@ -346,6 +352,7 @@ async function resize($: EngineInterface, turnId: string, text: string): Promise
     };
   }
   if (t) await update($, tip, () => t);
+  return sized;
 }
 
 async function tallyOf($: EngineInterface): Promise<Tally> {
@@ -694,9 +701,10 @@ async function ask(
   }
 }
 
+/** The first amount in a text: "$1.50" is 1.5 and ".50" is 0.5. Null when there is none, or it is negative. */
 const dollarsIn = (s: string): number | null => {
-  const m = /(\d+(?:\.\d+)?)/.exec(s);
-  return m ? Number(m[1]) : null;
+  const m = /(-?)\$?(\d+(?:\.\d+)?|\.\d+)/.exec(s);
+  return m && m[1] !== "-" ? Number(m[2]) : null;
 };
 
 /**
@@ -825,7 +833,7 @@ async function resolveGate(
 }
 
 // The small model's reading of each turn in progress, for a first request that has to wait on it.
-const sizing = new Map<string, Promise<void>>();
+const sizing = new Map<string, Promise<Reading | null>>();
 
 /**
  * Before a tracked task's first request, when the person has asked to be asked:
@@ -837,6 +845,7 @@ async function askFirst(
   c: Config,
   turnId: string,
   model: string,
+  effort: string | null,
 ): Promise<"go" | "stop"> {
   const before = await read($, active);
   if (!before || before.turnId !== turnId) return "go";
@@ -844,14 +853,45 @@ async function askFirst(
   if (before.isExplicit || before.isAsked || before.isStopped) return "go";
   // The one place a request waits for the small model: the person asked for the question, and
   // a keyword estimate alone would ask about the wrong tasks.
-  await sizing.get(turnId);
-  await update($, active, (x) => (x && x.turnId === turnId ? { ...x, isAsked: true } : x));
-  const a = await read($, active);
-  if (!a || a.turnId !== turnId || c.askAbove === null || a.p50 < c.askAbove) return "go";
+  // The reading is taken from the call itself, not read back from the task: what the
+  // sizing call wrote to the task a moment ago may not be what a read returns yet.
+  const reading = (await sizing.get(turnId)) ?? null;
+  const task = await read($, active);
+  if (!task || task.turnId !== turnId) return "go";
+  // The estimate so far took the model of the chat's last request. This request says which
+  // model the task is really on, so the figure asked about is for that one.
+  const o = estimate(task.text, await loadHistory($), null, {
+    kind: reading?.kind ?? task.kind,
+    size: reading?.size ?? task.size,
+    tier: tierOf(model) ?? null,
+    effort,
+    bias: await biasOf($),
+  });
+  const sized = {
+    kind: o.kind,
+    size: o.size,
+    p50: o.p50,
+    p80: o.p80,
+    isVague: reading?.isVague ?? task.isVague,
+  };
+  await update($, active, (x) =>
+    x && x.turnId === turnId
+      ? {
+          ...x,
+          ...sized,
+          isAsked: true,
+          limit: x.isAutoLimit ? autoLimitOf(o.p80) : x.limit,
+        }
+      : x,
+  );
+  const a = { ...task, ...sized };
+  if (c.askAbove === null || a.p50 < c.askAbove) return "go";
 
   const m = fmt(c);
   const limit = suggestLimit(a.p80);
   const alt = c.tips && !(await isMuted($, "model")) ? cheaperFor(a, tierOf(model)) : null;
+  // The question makes the Sonnet offer itself: the band must not make it a second time.
+  await update($, tip, (t) => (t && t.turnId === turnId && t.kind === "model" ? null : t));
   const onSonnet = alt ? `Start on Sonnet, about ${m(alt.p50)} (${m(limit)} limit)` : null;
   void tell($, c, `Cost Guard: a task estimated at ${m(a.p50)} is waiting to start.`);
   const ans = await ask(
@@ -1416,7 +1456,7 @@ export const register: Register = (on, options) => {
           sizing.set(
             e.turnId,
             resize($, e.turnId, e.text)
-              .catch(() => undefined)
+              .catch(() => null)
               .finally(() => sizing.delete(e.turnId)),
           );
       }
@@ -1431,7 +1471,8 @@ export const register: Register = (on, options) => {
     let isHalted =
       e.agentId === undefined &&
       c.askAbove !== null &&
-      (await askFirst($, c, e.turnId, e.model)) === "stop";
+      (await askFirst($, c, e.turnId, e.model, typeof e.effort === "string" ? e.effort : null)) ===
+        "stop";
     for (let asks = 0; !isHalted; asks += 1) {
       const v = await verdictOf($, c);
       if (v.kind === "ok") break;
@@ -1519,6 +1560,8 @@ export const register: Register = (on, options) => {
               ...x,
               spent: after,
               lastStep: Math.max(0, after - before),
+              // Once the main chat has sent a request, the task has started: there is nothing left to ask first.
+              isAsked: x.isAsked || e.agentId === undefined,
               ctx: Math.max(x.ctx, ctx),
               reread: x.reread + reread,
               cacheRead: x.cacheRead + read,
