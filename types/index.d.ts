@@ -49,8 +49,11 @@ export type Offer = {
   size: Size | null;
   /** The small model found the request unclear about its goal or scope. */
   isVague?: boolean;
-  /** A cheaper model that would do, and the likely cost on it. */
-  alt?: { model: string; p50: number };
+  /**
+   * A cheaper model that would do, and the likely cost on it. The cost counts
+   * `reread`: what the new model would charge, once, to read the chat so far.
+   */
+  alt?: { model: string; p50: number; reread: number };
   /** A tighter wording of the request. */
   rewrite?: string;
   askedLimit: number | null;
@@ -219,7 +222,8 @@ export type Gate = {
 };
 
 /** The model and effort of the main chat's last request. */
-export type Last = { model: string; effort: string | null };
+/** `ctx` is how long the chat was at that request, in tokens: what a change of model would have to read again. */
+export type Last = { model: string; effort: string | null; ctx: number };
 
 /** A one-tap question about a finished task, shown in the band. */
 export type Nudge = {
@@ -235,6 +239,8 @@ export type Nudge = {
 /** A cost-saving tip shown in the band. Info tips only inform; the others offer a switch. */
 export type Tip = {
   kind: "model" | "effort" | "compact" | "cache";
+  /** For an effort tip, the level it offers. */
+  effortTo?: "medium" | "high";
   text: string;
   turnId: string | null;
   isInfo: boolean;

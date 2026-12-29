@@ -2078,3 +2078,161 @@ test("past chats on the current models are priced at their own rates", async ($,
   expect(h.samples.map((x: any) => x.usd)).toEqual([0.4, 0.1, 0.1, 0.005, 0.25]);
   expect(h.unknown).toBe(undefined); // every one of them is in the table
 });
+
+// ---------------------------------------------------------------- 0.6.0: tips for the current models
+
+/** One request by the main chat that shows its model, its effort, and how long the chat already is. */
+async function chatSoFar(
+  $: any,
+  w: any,
+  model: string,
+  effort: string | undefined,
+  tokens: number,
+) {
+  const before = w.usage;
+  // The chat's history, read from the cache.
+  w.usage = {
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_input_tokens: tokens,
+    cache_creation_input_tokens: 0,
+    model,
+  };
+  const e = { turnId: "t0", index: 0, model, effort, messageCount: 1 };
+  for await (const c of $.turn.step(e as never)) void c;
+  w.usage = before;
+}
+
+/** The tip in the band, once the small model's reading has had time to arrive. */
+async function tipSoon($: any, key = "tip-yes") {
+  for (let i = 0; i < 50; i += 1) {
+    const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+    const b = await band.find({ type: "Button", key });
+    const text = (await band.find({ type: "Text", text: /Tip:/ }))?.text ?? "";
+    await band.unmount();
+    if (b) return { label: String(b.text ?? ""), text };
+    await settle();
+  }
+  return null;
+}
+
+test("the Sonnet tip counts what re-reading the chat on Sonnet would cost", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3 };
+  // A short chat on Opus 5.6: 20k tokens. Sonnet would read them afresh and write them to its
+  // own cache at $2.50 a million, where Opus read them from its cache at $0.20: 20k x $2.30 = $0.05.
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  const tip = await tipSoon($);
+  // A medium docs task is likely $0.40 on Opus and half that on Sonnet: $0.20 + $0.05.
+  expect(tip?.text).toContain("Sonnet would cost about $0.25 instead of $0.40");
+  expect(tip?.text).toContain("$0.05 to re-read this chat");
+});
+
+test("no Sonnet tip is made when re-reading a long chat would cost more than it saves", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3 };
+  // 400k tokens of chat: 400k x $2.30 a million is $0.92 to save $0.20.
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await settle();
+  expect(await tipSoon($)).toBe(null);
+  // Nor is it offered when the task is priced first.
+  await $.command.run(spend("write the release notes for this version"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Button", key: "limit" })).toBeTruthy();
+  expect(await ui.find({ type: "Button", key: "alt" })).toBeFalsy();
+  await ui.unmount();
+});
+
+test("a small task at high effort is offered medium", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code small clear");
+  w.store.config = { alertUsd: 0.01 };
+  w.stepUsd = 0.1;
+  await chatSoFar($, w, "claude-sonnet-5-6", "high", 0);
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  const tip = await tipSoon($);
+  expect(tip?.label).toContain("Use medium effort");
+  expect(tip?.text).toContain("at high effort");
+});
+
+test("a mid-sized task above high effort is offered high, and taking it sends high", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code medium clear");
+  w.store.config = { alertUsd: 0.01 };
+  w.stepUsd = 0.1;
+  await chatSoFar($, w, "claude-sonnet-5-6", "max", 0);
+  await $.turn.start({ turnId: "t1", text: "rework the parser to handle nested blocks" });
+  const tip = await tipSoon($);
+  expect(tip?.label).toContain("Use high effort");
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  await band.press({ key: "tip-yes" });
+  await band.unmount();
+  const next = {
+    turnId: "t1",
+    index: 0,
+    model: "claude-sonnet-5-6",
+    effort: "max",
+    messageCount: 1,
+  };
+  for await (const c of $.turn.step(next as never)) void c;
+  expect(w.efforts.at(-1)).toBe("high");
+});
+
+test("a large task is left at the effort it was given", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code large clear");
+  w.store.config = { alertUsd: 0.01 };
+  await chatSoFar($, w, "claude-sonnet-5-6", "max", 0);
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await settle();
+  expect(await tipSoon($)).toBe(null);
+});
+
+test("no effort tip is made on a long chat, where the change could cost the cache", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code small clear");
+  w.store.config = { alertUsd: 0.01 };
+  // 400k tokens on Sonnet 5.6: written to the cache again at $2.50 a million, less the $0.10
+  // a read would have cost, is $0.96. The task itself is likely $0.27.
+  await chatSoFar($, w, "claude-sonnet-5-6", "max", 400_000);
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  await settle();
+  expect(await tipSoon($)).toBe(null);
+});
+
+test("the week's habits follow the same effort advice, and name what subagents cost", async ($, on) => {
+  world(on);
+  const rows = [
+    // A small task at high effort: medium would have done.
+    logged({ actual: 2, size: "small", tier: "sonnet", effort: "high" }),
+    // A large task at max effort: above high seldom pays.
+    logged({ actual: 6, size: "large", tier: "fable", effort: "max" }),
+    // A task that was mostly its subagents: 80% of $4.
+    logged({ actual: 4, size: "medium", tier: "sonnet", effort: "medium", subShare: 0.8 }),
+  ].join("\n");
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${rows}\n` });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({ type: "Text", text: /1 small task ran above medium effort and cost \$2\.00/ }),
+  ).toBeTruthy();
+  expect(
+    await ui.find({ type: "Text", text: /1 task ran above high effort and cost \$6\.00/ }),
+  ).toBeTruthy();
+  // The first two tasks reported no share, so only the third counts: $3.20 of its $4.00.
+  expect(
+    await ui.find({ type: "Text", text: /Subagents were about 80% of the \$4\.00/ }),
+  ).toBeTruthy();
+  await ui.unmount();
+});
+
+test("/spend help says which models the tips and prices were written for", async ($, on) => {
+  world(on);
+  const out = (await $.command.run(spend("help"))).text;
+  expect(out).toContain("2026-12-28");
+  expect(out).toContain("Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2");
+});

@@ -10,6 +10,7 @@ import type {
   Size,
   TaskKind,
 } from "../types";
+import { ENOUGH_EFFORT, isAbove, SMALL_TASK_EFFORT, SUBAGENT_SHARE } from "./guidance";
 import { costOf, isKnown, ratioOf, type RawUsage } from "./pricing";
 
 // ---------------------------------------------------------------- paths
@@ -388,6 +389,8 @@ export type Hint = {
   tier?: string | null;
   effort?: string | null;
   bias?: number;
+  /** How long the chat is as the task starts, in tokens. */
+  ctx?: number;
 };
 
 const SIZE_FACTOR: Record<Size, number> = { small: 0.45, medium: 1, large: 2.4 };
@@ -593,13 +596,33 @@ export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
       saves,
     });
   }
+  const tasks = (n: number, what = "task") => `${n} ${what}${n === 1 ? "" : "s"}`;
+  // A task that was moved to a lower effort part-way has had this advice already.
   const eager = week.filter(
-    (r) => r.size === "small" && (r.effort === "xhigh" || r.effort === "max"),
+    (r) => r.size === "small" && isAbove(r.effort, SMALL_TASK_EFFORT) && !r.effortTo,
   );
   if (eager.length > 0) {
     habits.push({
-      text: `${eager.length} small tasks ran at ${eager[0]!.effort} effort and cost ${usd(sum(eager))}. Medium effort is usually enough for small tasks.`,
+      text: `${tasks(eager.length, "small task")} ran above ${SMALL_TASK_EFFORT} effort and cost ${usd(sum(eager))}. ${SMALL_TASK_EFFORT.charAt(0).toUpperCase()}${SMALL_TASK_EFFORT.slice(1)} effort is usually enough for a small task.`,
       saves: sum(eager) * 0.3,
+    });
+  }
+  const beyond = week.filter(
+    (r) => r.size !== "small" && isAbove(r.effort, ENOUGH_EFFORT) && !r.effortTo,
+  );
+  if (beyond.length > 0) {
+    // No figure: how much less it would have cost at a lower effort is not known.
+    habits.push({
+      text: `${tasks(beyond.length)} ran above ${ENOUGH_EFFORT} effort and cost ${usd(sum(beyond))}. Above ${ENOUGH_EFFORT}, more effort seldom changes the result and always costs more.`,
+      saves: 0,
+    });
+  }
+  const shared = week.filter((r) => r.subShare !== undefined);
+  const bySubagents = shared.reduce((s, r) => s + r.actual * (r.subShare ?? 0), 0);
+  if (sum(shared) > 0 && bySubagents >= sum(shared) * SUBAGENT_SHARE) {
+    habits.push({
+      text: `Subagents were about ${Math.round((bySubagents / sum(shared)) * 100)}% of the ${usd(sum(shared))} that tasks with a breakdown cost. Each one starts with nothing cached, so give them narrow jobs and do small look-ups in the main chat.`,
+      saves: 0,
     });
   }
   const vague = week.filter((r) => r.isVague);

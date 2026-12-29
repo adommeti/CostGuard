@@ -1,0 +1,58 @@
+// What Cost Guard knows about working cheaply with the current models. Data and
+// the small rules that read it; the hooks decide when to speak. This guidance
+// reaches a person only through an update of the mod, so it says when it was
+// last gone over and which models it was written for.
+
+import type { Size } from "../types";
+
+/** The day this guidance and the price table were last gone over, and the models they were written for. */
+export const REVIEWED = {
+  date: "2026-12-28",
+  models: ["Opus 5.6", "Sonnet 5.6", "Haiku 5.5", "Fable 5.2"],
+} as const;
+
+/** "Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2" */
+export const reviewedFor = (): string =>
+  `${REVIEWED.models.slice(0, -1).join(", ")} and ${REVIEWED.models.at(-1)}`;
+
+/** Effort levels, least first. */
+export const EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+/** What a small, well-specified task needs. More than this buys a small task little. */
+export const SMALL_TASK_EFFORT = "medium";
+
+/**
+ * Most of what more effort buys is had by here. Above it the gain is uneven and
+ * depends on the task, while the cost always rises.
+ */
+export const ENOUGH_EFFORT = "high";
+
+/** Whether one effort level is above another. An unknown level is above nothing. */
+export function isAbove(effort: string | null | undefined, level: string): boolean {
+  const at = EFFORTS.indexOf(effort as (typeof EFFORTS)[number]);
+  return at >= 0 && at > EFFORTS.indexOf(level as (typeof EFFORTS)[number]);
+}
+
+/**
+ * The effort to suggest in place of the one a task is at, or null when it is at
+ * no more than it needs. A large task is left alone: long, hard work is what
+ * the highest levels are for.
+ */
+export function lowerEffortFor(
+  size: Size | null,
+  effort: string | null | undefined,
+): "medium" | "high" | null {
+  if (size === "small" && isAbove(effort, SMALL_TASK_EFFORT)) return SMALL_TASK_EFFORT;
+  if (size === "medium" && isAbove(effort, ENOUGH_EFFORT)) return ENOUGH_EFFORT;
+  return null;
+}
+
+/**
+ * A change of effort part-way through a chat can cost the prompt cache, and the
+ * whole chat is then written to it again. An effort change is suggested only
+ * when that would be no more than this share of what the task is likely to cost.
+ */
+export const EFFORT_SWITCH_SHARE = 0.1;
+
+/** Subagents are worth a word in the week's digest once they are this share of what tasks cost. */
+export const SUBAGENT_SHARE = 0.4;

@@ -77,6 +77,18 @@ export function ratioOf(tier: string, base: string): number {
   return over > 0 ? priceOf(a).input / over : 1;
 }
 
+/**
+ * What it costs, once, to carry a chat of `tokens` on under another model family,
+ * or under the same one after its cache is lost: the chat is read afresh and
+ * written to the cache, where it would have been read from the cache.
+ */
+export function switchCostOf(tokens: number, from: string, to: string): number {
+  const a = CURRENT[from];
+  const b = CURRENT[to];
+  if (!a || !b || tokens <= 0) return 0;
+  return (tokens * Math.max(0, priceOf(b).input * 1.25 - priceOf(a).cacheRead)) / 1_000_000;
+}
+
 const isRate = (n: unknown): n is number => typeof n === "number" && Number.isFinite(n) && n >= 0;
 
 /**

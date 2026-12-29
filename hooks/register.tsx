@@ -46,6 +46,7 @@ import {
   whenOf,
 } from "./config";
 import { dashboardHtml } from "./dashboard";
+import { EFFORT_SWITCH_SHARE, lowerEffortFor, REVIEWED, reviewedFor } from "./guidance";
 import { daysCsv, exportJson, tasksCsv } from "./export";
 import {
   addSample,
@@ -68,15 +69,15 @@ import {
   tierOf,
 } from "./history";
 import { digestOf, isRoutine } from "./history";
-import { costOf, isCustom, isKnown, loadPrices, priceOf, ratioOf } from "./pricing";
+import { costOf, isCustom, isKnown, loadPrices, priceOf, ratioOf, switchCostOf } from "./pricing";
 import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
-const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-5" });
+const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-6" });
 const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-12" });
-const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
-const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
+const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
+const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-2" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
 const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-2" });
 const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-1" });
@@ -104,6 +105,7 @@ const HELP = [
   "  /spend learn | forget     use, or stop using, your past chats for estimates",
   "  /spend stop               stop watching the current task",
   "All figures are estimates; your bill is the authority.",
+  `Tips and prices were last gone over on ${REVIEWED.date}, for ${reviewedFor()}.`,
 ].join("\n");
 
 async function consentOf($: EngineInterface): Promise<"yes" | "no" | undefined> {
@@ -262,10 +264,22 @@ async function isMuted($: EngineInterface, kind: TipKind): Promise<boolean> {
 function cheaperFor(
   o: Pick<Offer, "kind" | "size" | "p50">,
   tier: string | null | undefined,
-): { model: string; p50: number } | null {
+  ctx = 0,
+  mult = 1,
+): { model: string; p50: number; reread: number } | null {
   const ratio = tier === "opus" || tier === "fable" ? ratioOf(tier, "sonnet") : 1;
-  if (ratio <= 1 || !isRoutine(o.kind, o.size)) return null;
-  return { model: "sonnet", p50: Math.max(0.01, round2(o.p50 / ratio)) };
+  if (ratio <= 1 || !tier || !isRoutine(o.kind, o.size)) return null;
+  // A chat already under way is read again in full by the new model, once. On a
+  // long chat that can cost more than the cheaper model saves.
+  const reread = round2(switchCostOf(ctx, tier, "sonnet") * mult);
+  const p50 = Math.max(0.01, round2(o.p50 / ratio + reread));
+  return p50 < o.p50 ? { model: "sonnet", p50, reread } : null;
+}
+
+/** "Sonnet would cost about $0.25 instead of $0.40, counting $0.05 to re-read this chat on it." */
+function sonnetLine(m: (n: number) => string, alt: { p50: number; reread: number }, p50: number) {
+  const reread = alt.reread >= 0.01 ? `, counting ${m(alt.reread)} to re-read this chat on it` : "";
+  return `Sonnet would cost about ${m(alt.p50)} instead of ${m(p50)}${reread}.`;
 }
 
 /** The person's answer to a tip in the band. */
@@ -278,7 +292,7 @@ async function answerTip($: EngineInterface, t: Tip, isAccepted: boolean): Promi
     await update($, active, (x) => (x && x.turnId === t.turnId ? { ...x, model: "sonnet" } : x));
   if (t.kind === "effort")
     await update($, active, (x) =>
-      x && x.turnId === t.turnId ? { ...x, effortTo: "medium" as const } : x,
+      x && x.turnId === t.turnId ? { ...x, effortTo: t.effortTo ?? ("medium" as const) } : x,
     );
 }
 
@@ -294,7 +308,12 @@ async function biasOf($: EngineInterface): Promise<number> {
 
 async function hintOf($: EngineInterface): Promise<Hint> {
   const l = await read($, last);
-  return { tier: tierOf(l?.model) ?? null, effort: l?.effort ?? null, bias: await biasOf($) };
+  return {
+    tier: tierOf(l?.model) ?? null,
+    effort: l?.effort ?? null,
+    bias: await biasOf($),
+    ctx: l?.ctx ?? 0,
+  };
 }
 
 /** What the small model said of a request. */
@@ -331,23 +350,27 @@ async function resize($: EngineInterface, turnId: string, text: string): Promise
   const c = await loadConfig($);
   if (!c.tips || o.p50 < c.alertUsd) return sized;
   const m = fmt(c);
-  const alt = cheaperFor(o, hint.tier);
+  const alt = cheaperFor(o, hint.tier, hint.ctx, multOf(c));
+  const lower = lowerEffortFor(o.size, hint.effort);
+  // A change of effort can cost the prompt cache, and the chat is then written to it again.
+  // It is suggested only where that would be a small part of the task.
+  const rewrite = hint.tier ? switchCostOf(hint.ctx ?? 0, hint.tier, hint.tier) * multOf(c) : 0;
   let t: Tip | null = null;
   if (alt && !(await isMuted($, "model"))) {
     t = {
       kind: "model",
-      text: `This looks routine. Sonnet would cost about ${m(alt.p50)} instead of ${m(o.p50)}.`,
+      text: `This looks routine. ${sonnetLine(m, alt, o.p50)}`,
       turnId,
       isInfo: false,
     };
-  } else if (
-    o.size === "small" &&
-    (hint.effort === "xhigh" || hint.effort === "max") &&
-    !(await isMuted($, "effort"))
-  ) {
+  } else if (lower && rewrite <= o.p50 * EFFORT_SWITCH_SHARE && !(await isMuted($, "effort"))) {
     t = {
       kind: "effort",
-      text: `This looks small, and the chat is at ${hint.effort} effort. Medium effort would cost less.`,
+      effortTo: lower,
+      text:
+        lower === "medium"
+          ? `This looks small, and the chat is at ${hint.effort} effort. Medium effort would cost less.`
+          : `The chat is at ${hint.effort} effort. Above high, more effort seldom changes the result and always costs more.`,
       turnId,
       isInfo: false,
     };
@@ -904,7 +927,9 @@ async function askFirst(
 
   const m = fmt(c);
   const limit = suggestLimit(a.p80);
-  const alt = c.tips && !(await isMuted($, "model")) ? cheaperFor(a, tierOf(model)) : null;
+  const chat = (await read($, last))?.ctx ?? 0;
+  const alt =
+    c.tips && !(await isMuted($, "model")) ? cheaperFor(a, tierOf(model), chat, multOf(c)) : null;
   // The question makes the Sonnet offer itself: the band must not make it a second time.
   await update($, tip, (t) => (t && t.turnId === turnId && t.kind === "model" ? null : t));
   const onSonnet = alt ? `Start on Sonnet, about ${m(alt.p50)} (${m(limit)} limit)` : null;
@@ -1475,7 +1500,7 @@ export const register: Register = (on, options) => {
     });
     offer = { ...offer, isVague: sized?.isVague ?? false };
     if (c.tips) {
-      const alt = cheaperFor(offer, hint.tier);
+      const alt = cheaperFor(offer, hint.tier, hint.ctx, multOf(c));
       if (alt && !(await isMuted($, "model"))) offer = { ...offer, alt };
       if (sized?.isVague && !(await isMuted($, "rewrite"))) {
         const rewrite = await rewriteOf($, text);
@@ -1563,7 +1588,7 @@ export const register: Register = (on, options) => {
       const effort = typeof e.effort === "string" ? e.effort : null;
       const l = await read($, last);
       if (!l || l.model !== e.model || l.effort !== effort)
-        await update($, last, () => ({ model: e.model, effort }));
+        await update($, last, () => ({ model: e.model, effort, ctx: l?.ctx ?? 0 }));
       if (a && a.tier === null) {
         // What the task's first request goes out on, which a hand-off made before it decides.
         const tier = tierOf(a.model ?? e.model) ?? null;
@@ -1587,6 +1612,14 @@ export const register: Register = (on, options) => {
           }
         : e,
     );
+    // How long the main chat now is: what a change of model, or a lost cache, would have to read again.
+    if (e.agentId === undefined && result.usage) {
+      const chat =
+        result.usage.input_tokens +
+        result.usage.cache_read_input_tokens +
+        result.usage.cache_creation_input_tokens;
+      await update($, last, (l) => (l ? { ...l, ctx: chat } : l));
+    }
     const task = a;
     if (task) {
       const after = await spentOf($, c, task);
@@ -1852,7 +1885,7 @@ export const register: Register = (on, options) => {
               key="tip-yes"
               hotkey="4"
               plain
-              label="Use medium effort"
+              label={`Use ${tp.effortTo ?? "medium"} effort`}
               onPress={() => answerTip($, tp, true)}
             />
           )}
@@ -2169,7 +2202,7 @@ export const register: Register = (on, options) => {
         {o.alt && (
           <Text>
             <Text color="suggestion">{c.emoji ? "💡 " : "Tip: "}</Text>
-            This looks routine. Sonnet would cost about {m(o.alt.p50)} instead of {m(o.p50)}.
+            This looks routine. {sonnetLine(m, o.alt, o.p50)}
           </Text>
         )}
         <Box flexDirection="column">
