@@ -130,7 +130,7 @@ Team reporting is out of scope (section 8).
 - FR-34: Reports show the last seven days by model family and by effort. Each
   task is logged with the id of its session.
 - FR-35: On the first session of a week, one notice gives last week's total and
-  the saving from its best habit, and points to the report. Off with `tips`.
+  names the habit that would have saved the most. Off with `tips`.
 
 ## 5. Non-functional requirements
 

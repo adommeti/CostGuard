@@ -198,10 +198,10 @@ The **weekly digest** lists the last seven days by kind, the three costliest
 tasks, and up to three habits with a rough weekly saving.
 
 You do not have to open the report to hear about it. On the first session of
-each week, one note says what last week cost and, if a habit stood out, what it
-would save: "Cost Guard: last week cost $82.10 over 41 tasks. One habit would
-save about $9.40 a week: see /spend report." `/spend set tips off` turns it off
-with the other tips.
+each week, one note says what last week cost and, if a habit stood out, names it
+and what it would save. The note covers Monday to Sunday; `/spend report` covers
+the last seven days, so the two can differ. `/spend set tips off` turns the note
+off with the other tips.
 
 **By project.** Each task is logged with the folder the session was started in,
 and the week is shown by project, by the folder's name. Tasks from before 0.5.0

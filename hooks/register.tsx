@@ -842,24 +842,29 @@ async function exportDashboard($: EngineInterface): Promise<string> {
   return path;
 }
 
-/** Once a week, on its first session: what last week cost, and where to read more. */
+/** Once a week, on its first session: what last week cost, and the habit that would have saved the most. */
 async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
   if (!c.tips) return;
   const week = periodDays("week", await $.clock.now());
   const monday = week.days[0];
   // If the store cannot be read, say nothing: better silent than said every session.
   if ((await $.store.get("digestSaid").catch(() => monday)) === monday) return;
-  await $.store.set("digestSaid", monday).catch(() => undefined);
+  // The same if it cannot be marked as said.
+  const isMarked = await $.store.set("digestSaid", monday).then(
+    () => true,
+    () => false,
+  );
+  if (!isMarked) return;
   const rows = await readJsonLines<LedgerRow>($, `${await dataDir($)}/ledger.jsonl`);
   // The seven days that ended on Sunday.
   const d = digestOf(rows, week.startMs - 86_400_000);
   if (d.tasks === 0) return;
   const m = fmt(c);
+  // The habit is named here, not left to the report: the report covers the last seven days, not last week.
   const best = d.habits[0];
-  const more =
-    best && best.saves > 0
-      ? `One habit would save about ${m(best.saves)} a week: see /spend report.`
-      : "See /spend report for where it went.";
+  const more = best
+    ? `${best.text}${best.saves > 0 ? ` About ${m(best.saves)} a week.` : ""}`
+    : "/spend report shows the last seven days.";
   $.ui.toast(
     `Cost Guard: last week cost ${m(d.total)} over ${d.tasks} task${d.tasks === 1 ? "" : "s"}. ${more}`,
   );

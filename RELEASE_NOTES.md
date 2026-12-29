@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 66 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 67 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -125,10 +125,10 @@ Listed in `TEST_STRATEGY.md` section 4.
   well as by kind and by project. Each task is logged with its session's id, for
   other tools to group by.
 - On the first session of each week, one notice says what last week cost and
-  what its best habit would save, and points to `/spend report`. It is off when
-  `tips` is off, and silent for a week with nothing spent. Covered by hook
-  tests; whether a notice at session start is seen has not been checked in an
-  interactive session.
+  names the habit that would have saved the most. It is off when `tips` is off,
+  and silent for a week with nothing spent. Covered by hook tests; whether a
+  notice at session start is seen has not been checked in an interactive
+  session.
 
 ### 0.5.2
 

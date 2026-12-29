@@ -49,6 +49,8 @@ function world(on: any, answers: string[] = []) {
     notes: [] as string[],
     rateLimits: [] as unknown[],
     root: "/Users/me/work/billing",
+    /** A store key that cannot be written. */
+    failSet: null as null | string,
     /** Something that happens while a question is open, before it is answered. */
     whileAsked: null as null | (() => Promise<void>),
   };
@@ -91,6 +93,7 @@ function world(on: any, answers: string[] = []) {
   }));
   on("store.get", (_: unknown, e: any) => ({ value: w.store[e.key] }));
   on("store.set", (_: unknown, e: any) => {
+    if (e.key === w.failSet) throw new Error("the store cannot be written");
     w.store[e.key] = e.value;
     return { value: undefined };
   });
@@ -1436,8 +1439,9 @@ test("on a week's first session, last week's cost and its best saving are said o
   const said = () => w.toasts.filter((t) => t.includes("last week"));
   expect(said().length).toBe(1);
   expect(said()[0]).toContain("last week cost $4.80 over 2 tasks");
-  expect(said()[0]).toContain("save about $2.40 a week");
-  expect(said()[0]).toContain("/spend report");
+  // The habit is named in the notice itself: the report covers the last seven days, not last week.
+  expect(said()[0]).toContain("2 routine tasks ran on Opus or Fable and cost $4.80");
+  expect(said()[0]).toContain("About $2.40 a week.");
   await start($); // a second session in the same week
   expect(said().length).toBe(1);
 });
@@ -1455,7 +1459,7 @@ test("with tips off nothing is said about last week, and turning them on says it
   await start($);
   // No habit stood out, so the notice only points to the report.
   expect(w.toasts.filter((t) => t.includes("last week"))).toEqual([
-    "Cost Guard: last week cost $2.40 over 1 task. See /spend report for where it went.",
+    "Cost Guard: last week cost $2.40 over 1 task. /spend report shows the last seven days.",
   ]);
 });
 
@@ -1464,5 +1468,17 @@ test("a week with nothing spent is not announced", async ($, on) => {
   w.store.welcomed = true;
   folder(on, { [`${DATA}/ledger.jsonl`]: `${logged({ day: "2025-11-24", actual: 9 })}\n` });
   await start($);
+  expect(w.toasts.some((t) => t.includes("last week"))).toBe(false);
+});
+
+test("if the week cannot be marked as said, nothing is said", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  w.failSet = "digestSaid";
+  folder(on, {
+    [`${DATA}/ledger.jsonl`]: `${logged({ day: "2025-11-20", actual: 2.4 })}\n`,
+  });
+  await start($);
+  // Said now, it would be said again at every session.
   expect(w.toasts.some((t) => t.includes("last week"))).toBe(false);
 });

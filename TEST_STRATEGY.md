@@ -102,7 +102,8 @@ and in the JSON export.
 
 Added in 0.6.0, for the weekly notice: last week's total and best saving are
 said once, counting only last week's tasks; nothing with `tips` off, and the
-plain wording when no habit stood out; nothing for a week with no spend.
+plain wording when no habit stood out; nothing for a week with no spend, or when
+the week cannot be marked as said.
 
 ## 4. Known gaps in automated coverage
 
