@@ -62,8 +62,8 @@ A second workflow, `.github/workflows/release.yml`, does not run on pull
 requests. It is triggered by a `v*` tag, re-runs the whole gate from a clean
 checkout, refuses a tag that does not match the version in
 `.claude-plugin/plugin.json` and `package.json`, and then publishes a GitHub
-release that points at `RELEASE_NOTES.md`. It has not yet run: no tag has been
-pushed.
+release that points at `RELEASE_NOTES.md`. Its first run is for `v0.7.0`: no
+earlier version was tagged.
 
 ## Live-session behaviour
 

@@ -18,7 +18,7 @@ its own.
 - Cost Guard reads only `~/.claude/projects` (with consent) and its own folder,
   `~/.claude/cost-guard`, which may hold a `prices.json` the person wrote.
 - It asks the engine for the session's project folder, to log it with each task.
-- From 0.6.0 it reads one file in that folder, `.git/HEAD`, as each task starts,
+- From 0.7.0 it reads one file in that folder, `.git/HEAD`, as each task starts,
   for the name of the branch checked out. In a worktree it first reads the
   `.git` file that says where the git folder is. It reads nothing else of the
   repository and runs no `git` command. With `prompts` off it reads neither, nor
@@ -68,7 +68,7 @@ The exports (`export.json`, `tasks.csv`) hold the same rows as the ledger. From
 client or an employer. Reports show only the folder's own name. From 0.6.0 each
 row of the ledger and of `export.json` also holds the id Claude Code gives the
 session the task ran in, for other tools to group tasks by. It is shown nowhere,
-and `tasks.csv` does not carry it. From 0.6.0 each row also holds the name of
+and `tasks.csv` does not carry it. From 0.7.0 each row also holds the name of
 the git branch the task started on, which can name a client or a ticket as a
 folder can; `prompts off` keeps it out.
 

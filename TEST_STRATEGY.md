@@ -190,7 +190,7 @@ Added in 0.6.0, for what is shown: on a subscription, every dollar figure in the
 exported dashboard carries its mark, the week's habits included, and the page is
 named for Cost Guard; `/spend help` gives the price table's date.
 
-Added in 0.6.0, for tip controls: the list of kinds with their counts; a tip
+Added in 0.7.0, for tip controls: the list of kinds with their counts; a tip
 that muted itself brought back; one kind turned off and on again while another
 is still offered; the note about a long chat, and the note about a lapsed cache,
 each turned off; a kind that is not one; a task that begins with the word
@@ -198,12 +198,12 @@ each turned off; a kind that is not one; a task that begins with the word
 when its kind is turned off. The lapsed-cache note itself is covered here for
 the first time.
 
-Added in 0.6.0, for the report as text: `/spend report text`, with every figure
+Added in 0.7.0, for the report as text: `/spend report text`, with every figure
 worked from the sample week and no pane opened; `/spend` and `/spend report`
 where the pane is not placed, and where it cannot be opened; the mark on a
 subscription; nothing on record.
 
-Added in 0.6.0, for the day's allowance: what is safe to spend on a Wednesday
+Added in 0.7.0, for the day's allowance: what is safe to spend on a Wednesday
 with $40 of the week left, as today's spend moves under it and past it; nothing
 said with no longer budget, or with it spent; a day past twice a usual one,
 noticed once; nothing said with four days to go by, or with `tips` off; a day
@@ -212,13 +212,13 @@ and allowance two days after the clocks go forward, which fails without its fix
 only in a zone that changes its clocks that month. The suite was run in five
 zones for this change.
 
-Added in 0.6.0, for the daily budget's notice: given once at 80%, with the day
+Added in 0.7.0, for the daily budget's notice: given once at 80%, with the day
 kept in the store; not given again where another session gave it; given again
 the next day; another session marking the same notice, or a different one,
 between this session's read and its write. The test store carries versions for
 this, as the engine's does.
 
-Added in 0.6.0, for step and time limits: a pause at the requests allowed and at
+Added in 0.7.0, for step and time limits: a pause at the requests allowed and at
 the minutes allowed, each with its question, its options and its line in the
 ledger; carrying on in place for as many again; a subagent's requests counted; a
 typed number; time spent waiting at the question; the two settings saved, shown
@@ -228,21 +228,21 @@ the request that reached the limit is still in flight; one count changed while
 the other holds an allowance from a pause; a minute allowed a second past the
 half hour; counts written as `1,000`, `1e2` and `60 or so`.
 
-Added in 0.6.0, for amounts: `1,000`, `2.5k`, `1 000`, `10 or so` and `1,5`
+Added in 0.7.0, for amounts: `1,000`, `2.5k`, `1 000`, `10 or so` and `1,5`
 refused for each kind of setting, and a discount of `12,5`; `$25`, `7.50$`,
 `.50`, `20%` and `off` still read; in setup, a daily budget typed with a comma
 left as it was, a longer budget typed as `150 week` read, and a discount that
 cannot be read changing nothing; `150 week` refused as a daily budget; a
 discount of `0%` in setup ending a discount.
 
-Added in 0.6.0, for questions nobody answers: a pause question left for 59
+Added in 0.7.0, for questions nobody answers: a pause question left for 59
 minutes and then 60, with the turn's last message, one toast and the ledger
 line; the notice with `notify` on; the wait changed, turned off, and refused as
 `2.5`; an answer given after half an hour, with the hour then passing; the
 question before a task starts. These use a test clock that fires the mod's
 timers.
 
-Added in 0.6.0, for "Wrap up": the instruction sent into the running turn, two
+Added in 0.7.0, for "Wrap up": the instruction sent into the running turn, two
 more requests from the main chat and then a stop, with the cost of both in the
 ledger line; a task that ends by itself after it; a subagent's request refused
 meanwhile; the instruction refused; the same at the limit on requests; the
@@ -250,14 +250,14 @@ exported dashboard's wording. The options of every question at a task's own
 limits are pinned. Also: "Wrap up", "Stop the task" and "Add $1" answered after
 the task they were asked about has ended and another has started.
 
-Added in 0.6.0, for keeping no prompt text: a ledger line with no word of the
+Added in 0.7.0, for keeping no prompt text: a ledger line with no word of the
 prompt and no part of the folder's path; a sized task logged by size and kind,
 and named so in the receipt; the reply that says rows already written are left,
 with those rows unchanged; prompt text kept when the setting is left alone;
 settings that cannot be read as a task finishes; setup left open while another
 session changes a setting it does not ask about.
 
-Added in 0.6.0, for spend by branch: the branch logged from `.git/HEAD`, and
+Added in 0.7.0, for spend by branch: the branch logged from `.git/HEAD`, and
 from a worktree's git folder; none logged outside a repository, with a commit
 checked out by its hash, or with prompts off; the week by branch in the text
 report, the pane and the exported dashboard, for the session's own project
@@ -265,7 +265,7 @@ alone, with tasks that recorded none named beside the rest; the branch as the
 last column of `tasks.csv`; settings that cannot be read as a task starts; a
 `HEAD` too large to be one.
 
-Added in 0.6.0, for a ledger a month and pruning: a task written to its month's
+Added in 0.7.0, for a ledger a month and pruning: a task written to its month's
 file and a new month starting a new one; an earlier release's ledger left where
 it is and still counted; a prune that removes three old tasks from four files,
 deleting the two it empties, rewriting the one that mixes old and new, and
@@ -276,7 +276,7 @@ number of days too large to count back to a date; a line with a day that is no
 task; files that carry no version, left whole; a ledger that cannot be read,
 with nothing asked.
 
-Added in 0.6.0, for a weekly and a monthly budget together: both set, shown and
+Added in 0.7.0, for a weekly and a monthly budget together: both set, shown and
 turned off singly; a pause at the weekly one with room in the month, and at the
 monthly one with room in the week; carrying on past one and stopping at the
 other; a longer budget stored the old way loaded and stored the new way; both

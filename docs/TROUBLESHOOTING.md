@@ -161,7 +161,7 @@ removes the second.
 
 **Fix:** `/spend tips` shows which kind is muted, and `/spend tips reset <kind>`
 brings it back. ADR-004 lists the lack of such a command as a known gap; from
-0.6.0 it is closed.
+0.7.0 it is closed.
 
 ### "Use Sonnet" was pressed but the task seems to cost the same
 
