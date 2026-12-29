@@ -74,6 +74,13 @@ a model the price table does not know; the notice sent with `notify` on.
 Added in 0.5.1: the pane asks for the keyboard, and each button has a key named
 in its label.
 
+Added in 0.5.2: a blended estimate is not corrected a second time; "Task ran
+away" removes nothing, and "Bigger than usual" removes only a task of the same
+kind; "Estimate was off" repeats the task's size, model and effort; a task is
+learned under the model and effort it ran on, and under neither where one
+changed part-way; turning off the longer budget that is not set; on/off settings
+that are neither; the welcome note's cost basis and task limit.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
