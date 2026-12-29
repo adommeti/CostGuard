@@ -139,9 +139,12 @@ is priced from its token counts so that the subagents' requests, and the
 costliest single request, can be given as shares of the task. Those dollars are
 never shown or added to a total; only the shares are kept.
 
-Known gaps in `pricing.ts`: Haiku 5.5's higher price above 100K tokens is not
-modelled; cache-read rates for older models are assumed to be 10% of input;
-unknown models are priced as Sonnet 5.5.
+The table was last brought up to date on the day `TABLE_DATE` gives, and then
+covered Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2. Haiku 5.5's higher price
+for a prompt over 100,000 tokens is modelled, from the request's own token
+counts. Known gaps: the two retired Opus 4 models are priced as later Opus
+models; a model the table has no row for is priced as the current Sonnet; and a
+`prices.json` row has one price whatever the prompt's length.
 
 ### 8.1 Prices a person can correct
 

@@ -1595,13 +1595,19 @@ export const register: Register = (on, options) => {
       const ctx = u
         ? u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
         : 0;
-      const rate = u ? priceOf(u.model) : null;
+      const rate = u ? priceOf(u.model, ctx) : null;
       const reread =
         u && rate ? (u.cache_read_input_tokens * rate.cacheRead * multOf(c)) / 1_000_000 : 0;
       // Cache use of every request of the task, subagents included. Dollars only
       // where the price is known: a guess would look like a figure.
       const all = result.usage;
-      const known = all && isKnown(all.model) ? priceOf(all.model) : null;
+      const known =
+        all && isKnown(all.model)
+          ? priceOf(
+              all.model,
+              all.input_tokens + all.cache_read_input_tokens + all.cache_creation_input_tokens,
+            )
+          : null;
       const each = multOf(c) / 1_000_000;
       const read = all?.cache_read_input_tokens ?? 0;
       const written = all?.cache_creation_input_tokens ?? 0;

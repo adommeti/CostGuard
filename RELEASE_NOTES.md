@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 102 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 103 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -67,10 +67,11 @@ same task.
 
 ### Price table gaps
 
-A `prices.json` file can correct any of these. For past transcripts and cache
-figures only: Haiku 5.5's higher price above 100K tokens is not modelled;
-cache-read rates for older models are assumed to be 10% of input; unknown models
-are priced as Sonnet 5.5.
+A `prices.json` file can correct any of these. For past transcripts, cache
+figures and receipt shares only: the table is as of 2026-12-28 and a model newer
+than that is priced as the current Sonnet; the two retired Opus 4 models are
+priced as later Opus models; a `prices.json` row has one price whatever the
+prompt's length.
 
 ### Past chats carry no size
 
@@ -169,6 +170,11 @@ Listed in `TEST_STRATEGY.md` section 4.
   requests, how many by subagents and their rough share of the cost, the
   costliest request's share, and how the input split between cache and new.
   Covered by hook tests; not checked in an interactive session.
+- Fixed: the price table did not know Opus 5.6 or Sonnet 5.6 and priced them as
+  older, dearer models; it read Fable 5.1's cache at four times its price; and
+  it did not have Haiku 5.5's higher price for a prompt over 100,000 tokens.
+  This affected estimates learned from past chats, cache figures and receipt
+  shares. Live cost, which is Claude Code's own figure, was never affected.
 
 ### 0.5.2
 

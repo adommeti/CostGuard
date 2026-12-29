@@ -131,6 +131,10 @@ subagent requests, with the shares worked out by hand; with nothing finished,
 and with other words after it; for a task logged without a breakdown; no shares
 when a request reported no token counts.
 
+Added in 0.6.0, for prices: past chats on Opus 5.6, Sonnet 5.6, Fable 5.1 and
+Haiku 5.5, the last both over and under its 100,000-token step, each priced at
+its own rate.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

@@ -2031,3 +2031,50 @@ test("/spend why about a task logged before 0.6.0 gives its cost and says there 
   expect(out).toContain("$2.40");
   expect(out).toContain("no breakdown was recorded");
 });
+
+// ---------------------------------------------------------------- 0.6.0: prices for the current models
+
+test("past chats on the current models are priced at their own rates", async ($, on) => {
+  const w = world(on);
+  const at = (ms: number) => new Date(NOW - ms).toISOString();
+  // Each prompt is followed by one reply, so each is a task of its own.
+  const turn = (ago: number, model: string, usage: object) => [
+    { type: "user", timestamp: at(ago), message: { content: "tidy the parser module" } },
+    { type: "assistant", timestamp: at(ago - 100), message: { id: `m${ago}`, model, usage } },
+  ];
+  const main = [
+    // Opus 5.6: 100k input at $4 a million. The older Opus row would say $0.50.
+    ...turn(9000, "claude-opus-5-6", { input_tokens: 100_000 }),
+    // Sonnet 5.6: 1M read from the cache at $0.10 a million.
+    ...turn(8000, "claude-sonnet-5-6", { cache_read_input_tokens: 1_000_000 }),
+    // Haiku 5.5, a prompt over 100k tokens: 200k input at the higher $0.50 a million.
+    ...turn(7000, "claude-haiku-5-5", { input_tokens: 200_000 }),
+    // Haiku 5.5, a prompt under 100k tokens: 50k input at $0.10 a million.
+    ...turn(6000, "claude-haiku-5-5", { input_tokens: 50_000 }),
+    // Fable 5.1: 1M read from the cache at $0.25 a million, not the $1.00 of the first Fable.
+    ...turn(5000, "claude-fable-5-1", { cache_read_input_tokens: 1_000_000 }),
+  ]
+    .map((r) => JSON.stringify(r))
+    .join("\n");
+  const entry = (kind: "file" | "dir", name: string, size = 0) => ({
+    kind,
+    name,
+    size,
+    mtimeMs: NOW,
+    isLink: false,
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", (_: unknown, e: any) => {
+    const p = String(e.path);
+    if (p.endsWith("/projects")) return { value: [entry("dir", "proj")] };
+    if (p.endsWith("/projects/proj")) return { value: [entry("file", "s1.jsonl", main.length)] };
+    return { value: [] };
+  });
+  on("fs.read", () => ({ value: main }));
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  const h = w.store.history as any;
+  expect(h.samples.map((x: any) => x.usd)).toEqual([0.4, 0.1, 0.1, 0.005, 0.25]);
+  expect(h.unknown).toBe(undefined); // every one of them is in the table
+});
