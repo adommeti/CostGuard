@@ -206,7 +206,11 @@ subscription; nothing on record.
 Added in 0.6.0, for the day's allowance: what is safe to spend on a Wednesday
 with $40 of the week left, as today's spend moves under it and past it; nothing
 said with no longer budget, or with it spent; a day past twice a usual one,
-noticed once; nothing said with four days to go by, or with `tips` off.
+noticed once; nothing said with four days to go by, or with `tips` off; a day
+another session has already called unusual, and the day after; a month's total
+and allowance two days after the clocks go forward, which fails without its fix
+only in a zone that changes its clocks that month. The suite was run in five
+zones for this change.
 
 ## 4. Known gaps in automated coverage
 

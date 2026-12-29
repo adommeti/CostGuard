@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 185 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 187 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -298,6 +298,10 @@ Listed in `TEST_STRATEGY.md` section 4.
   without a budget. A usual day is the middle of the days with any spend among
   the last fourteen; nothing is said with fewer than five. Off with `tips` off.
   Covered by hook tests; not checked in an interactive session.
+- Fixed: with a monthly budget, in a month when the clocks go forward, today's
+  spend was left out of the month's total from the day of the change until the
+  month ended. The pane, the pace, the 80% notice and the pause at the budget
+  all read low by a day's spend. Seen on a real clock set to March 2026.
 
 ### 0.5.2
 

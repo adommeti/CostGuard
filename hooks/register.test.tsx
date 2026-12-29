@@ -3602,3 +3602,39 @@ test("with few days to go by, or tips off, no day is called unusual", async ($, 
   await step($, 0, "t2");
   expect(unusual(w).length).toBe(0);
 });
+
+test("a day already called unusual is not called so again in another session", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.store.spend = { days: { ...USUAL_DAYS }, sess: { s1: 0 } };
+  // Another session said it earlier today.
+  w.store.noticed = { unusual: "2025-11-24" };
+  w.stepUsd = 20;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(unusual(w).length).toBe(0);
+  // The next day it can be said again, and the day it was said for is kept.
+  w.now += DAY;
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(unusual(w).length).toBe(1);
+  expect((w.store.noticed as any).unusual).toBe("2025-11-25");
+});
+
+test("after the clocks go forward, a month still counts today", async ($, on) => {
+  const w = world(on);
+  // 10 March 2026, two days after the clocks went forward in New York. This fails
+  // without its fix only in a zone that changes its clocks in the month.
+  w.now = Date.parse("2026-03-10T16:00:00Z");
+  w.store.config = { taskLimit: null, period: { kind: "month", usd: 400 } };
+  w.store.spend = { days: { "2026-03-09": 10 }, sess: { s1: 0 } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $2.40 today
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /This month \$12\.40 of \$400\.00/ })).toBeTruthy();
+  // $390 was left as the day began, for the 22 days from the 10th to the 31st: $17.73.
+  expect(await ui.find({ type: "Text", text: /Safe to spend today: \$17\.73/ })).toBeTruthy();
+  await ui.unmount();
+});

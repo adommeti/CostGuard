@@ -202,14 +202,18 @@ export function periodDays(
   let start: Date;
   let length: number;
   if (kind === "week") {
-    start = new Date(d.getTime() - ((d.getDay() + 6) % 7) * 86_400_000);
+    start = new Date(d);
+    start.setDate(d.getDate() - ((d.getDay() + 6) % 7));
     length = 7;
   } else {
     start = new Date(d.getFullYear(), d.getMonth(), 1, 12);
     length = new Date(d.getFullYear(), d.getMonth() + 1, 0).getDate();
   }
+  // Stepped by the calendar, at noon each day. Stepped by 24 hours, a day's noon
+  // drifts an hour when the clocks change, and from then on today was left out.
   const days: string[] = [];
-  for (let t = start.getTime(); t <= d.getTime() + 1000; t += 86_400_000) days.push(dayOf(t));
+  for (const at = new Date(start); at.getTime() <= d.getTime() + 1000; at.setDate(at.getDate() + 1))
+    days.push(dayOf(at.getTime()));
   return { days, length, startMs: start.getTime() };
 }
 
