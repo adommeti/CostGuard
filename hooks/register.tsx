@@ -312,7 +312,13 @@ async function isMuted($: EngineInterface, kind: TipKind): Promise<boolean> {
 
 /** /spend tips: what each kind of tip is and what has been done with it, or one kind turned off or brought back. */
 async function tipsCommand($: EngineInterface, verb?: string, name?: string): Promise<string> {
-  const all = ((await $.store.get("tips").catch(() => undefined)) as TipTally | undefined) ?? {};
+  // A read that failed is not an empty record: writing on top of it would clear every other kind.
+  const stored = await $.store.get("tips").then(
+    (v) => ({ tally: (v as TipTally | undefined) ?? {} }),
+    () => null,
+  );
+  if (!stored) return "Your tip settings could not be read just now, so nothing was changed.";
+  const all = stored.tally;
   const how =
     "/spend tips off <kind> stops one kind. /spend tips reset <kind> shows it again and clears its counts.";
   if (!verb) {
@@ -342,6 +348,8 @@ async function tipsCommand($: EngineInterface, verb?: string, name?: string): Pr
   const next = isOff ? { ...(all[found.kind] ?? { yes: 0, no: 0 }), isOff: true } : undefined;
   const { [found.kind]: _gone, ...rest } = all;
   if (!(await keep($, "tips", next ? { ...rest, [found.kind]: next } : rest))) return UNSAVED;
+  // One of that kind may be showing in the band now.
+  if (isOff) await update($, tip, (t) => (t && t.kind === found.kind ? null : t));
   return isOff
     ? `Tips of the kind "${found.kind}" (${found.what}) are off. /spend tips reset ${found.kind} brings them back.`
     : `Tips of the kind "${found.kind}" (${found.what}) will be shown again, with their counts cleared.`;
@@ -1809,7 +1817,7 @@ export const register: Register = (on, options) => {
     if (lim) return say(await limitNow($, lim[1]));
     if (word === "why") return say(await whyLast($));
     // "/spend tips", or one kind turned off or brought back. Other words after "tips" are a task.
-    const tips = /^tips(?:\s+(reset|on|off)(?:\s+(\S+))?)?$/i.exec(args);
+    const tips = /^tips(?:\s+(reset|off)(?:\s+(\S+))?)?$/i.exec(args);
     if (tips) return say(await tipsCommand($, tips[1]?.toLowerCase(), tips[2]));
     if (word === "stop") {
       await update($, active, () => null);

@@ -194,7 +194,9 @@ Added in 0.6.0, for tip controls: the list of kinds with their counts; a tip
 that muted itself brought back; one kind turned off and on again while another
 is still offered; the note about a long chat, and the note about a lapsed cache,
 each turned off; a kind that is not one; a task that begins with the word
-"tips". The lapsed-cache note itself is covered here for the first time.
+"tips", or with "tips on"; tip settings that cannot be read; a note taken down
+when its kind is turned off. The lapsed-cache note itself is covered here for
+the first time.
 
 ## 4. Known gaps in automated coverage
 

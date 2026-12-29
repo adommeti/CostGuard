@@ -55,6 +55,8 @@ function world(on: any, answers: string[] = []) {
     failOpen: false,
     /** A store key that cannot be written. */
     failSet: null as null | string,
+    /** A store key that cannot be read. */
+    failGet: null as null | string,
     /** Something that happens while a question is open, before it is answered. */
     whileAsked: null as null | (() => Promise<void>),
     /** A prompt the mod sends is refused. */
@@ -98,7 +100,10 @@ function world(on: any, answers: string[] = []) {
       cost: { usd: w.usd },
     },
   }));
-  on("store.get", (_: unknown, e: any) => ({ value: w.store[e.key] }));
+  on("store.get", (_: unknown, e: any) => {
+    if (e.key === w.failGet) throw new Error("the store cannot be read");
+    return { value: w.store[e.key] };
+  });
   on("store.set", (_: unknown, e: any) => {
     if (e.key === w.failSet) throw new Error("the store cannot be written");
     w.store[e.key] = e.value;
@@ -3354,8 +3359,8 @@ test("/spend tips off stops one kind of tip and leaves the others", async ($, on
   await $.command.run(spend("tips off model"));
   expect(await offered($)).toEqual({ sonnet: false, rewrite: true });
   expect((await $.command.run(spend("tips"))).text).toMatch(/model .*· off/);
-  // And on again.
-  await $.command.run(spend("tips on model"));
+  // And back again.
+  await $.command.run(spend("tips reset model"));
   expect(await offered($)).toEqual({ sonnet: true, rewrite: true });
 });
 
@@ -3426,4 +3431,39 @@ test("/spend tips off cache stops the note about a lapsed cache", async ($, on) 
   const band = await $.ui.mount({ ...BAND, surface: "terminal" });
   expect(await band.find({ type: "Text", text: /cache had lapsed/ })).toBeFalsy();
   await band.unmount();
+});
+
+test("tip settings that cannot be read are not written over", async ($, on) => {
+  const w = world(on);
+  const before = { model: { yes: 2, no: 1 }, effort: { yes: 0, no: 0, isOff: true } };
+  w.store.tips = before;
+  w.failGet = "tips";
+  const out = (await $.command.run(spend("tips off cache"))).text;
+  expect(out).toContain("could not be read");
+  expect(w.store.tips).toEqual(before);
+  expect((await $.command.run(spend("tips"))).text).toContain("could not be read");
+});
+
+test("turning a kind of tip off takes down one that is showing", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.usage = LAPSED;
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await lapsedStep($);
+  let band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /cache had lapsed/ })).toBeTruthy();
+  await band.unmount();
+  await $.command.run(spend("tips off cache"));
+  band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /cache had lapsed/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test('"/spend tips on gardening" is a task, not a setting', async ($, on) => {
+  const w = world(on);
+  w.store.tips = { cache: { yes: 0, no: 0, isOff: true } };
+  expect((await $.command.run(spend("tips on gardening"))).text).toContain("Estimate for this");
+  // Nor does "on" quietly change a setting.
+  expect((await $.command.run(spend("tips on cache"))).text).toContain("Estimate for this");
+  expect((w.store.tips as any).cache.isOff).toBe(true);
 });
