@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 220 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 223 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -334,6 +334,11 @@ Listed in `TEST_STRATEGY.md` section 4.
   offered at a task's share of the plan limit and at its limits on requests and
   minutes (ADR-012). Covered by hook tests; not checked in an interactive
   session.
+- Fixed: an answer to a pause question could land on the wrong task. When a
+  subagent raised the question and its task ended before the answer came, the
+  answer was applied to whatever task was running by then: a dollar added to its
+  limit, or the task stopped. An answer now changes only the task its question
+  was about.
 
 ### 0.5.2
 

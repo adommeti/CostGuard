@@ -1026,13 +1026,27 @@ const NO_WRAP_UP = "Cost Guard could not ask for a summary, so the task was stop
  * is logged as that even if the model then ends the turn by itself. False when
  * the instruction could not be sent, and then nothing is changed.
  */
-async function wrapUp($: EngineInterface, stoppedBy: StopCause): Promise<boolean> {
+async function wrapUp(
+  $: EngineInterface,
+  stoppedBy: StopCause,
+  isSame: (x: Active | null) => x is Active,
+): Promise<boolean> {
+  // The task the question was about may have ended, and the turn now running be another
+  // task's. A read here shows the task as it stood when this hook began, so the test is
+  // made where the change is: an update is given the task as it stands now.
+  let isMine = false;
+  await update($, active, (x) => {
+    isMine = isSame(x);
+    return isSame(x)
+      ? { ...x, isStopped: true, stoppedBy, wrapUp: WRAP_UP_REQUESTS, isWrapped: true }
+      : x;
+  });
+  if (!isMine) return false;
   const sent = await $.prompt.submit({ text: WRAP_UP, wait: false }).catch(() => null);
-  if (!sent || sent.drop !== undefined) return false;
-  await update($, active, (x) =>
-    x ? { ...x, isStopped: true, stoppedBy, wrapUp: WRAP_UP_REQUESTS, isWrapped: true } : x,
-  );
-  return true;
+  if (sent && sent.drop === undefined) return true;
+  // Nothing was asked of the model, so the task is not wrapping up.
+  await update($, active, (x) => (isSame(x) ? { ...x, wrapUp: 0, isWrapped: false } : x));
+  return false;
 }
 
 /** One answer a question offers: what it means, and how it is worded. */
@@ -1055,6 +1069,7 @@ async function choose<K extends string>(
   choices: Choice<K>[],
   header: string,
 ): Promise<{ id: K | null; typed: string } | null> {
+  const about = (await read($, active))?.turnId;
   // Settles either way: an answer that comes after the wait was given up goes nowhere.
   const asked = $.ui.ask(question, { options: choices.map((x) => x.label), header }).then(
     (ans) => ({ ans }),
@@ -1074,7 +1089,7 @@ async function choose<K extends string>(
   timer?.cancel();
   if (first === isLate) {
     const waited = c.unattendedMin ?? 0;
-    await update($, active, (x) => (x ? { ...x, unanswered: waited } : x));
+    await update($, active, (x) => (x && x.turnId === about ? { ...x, unanswered: waited } : x));
     const text = `Cost Guard: nobody answered for ${waited} minutes, so the task was stopped.`;
     $.ui.toast(text);
     void tell($, c, text);
@@ -1115,17 +1130,22 @@ async function resolveGate(
   model: string,
 ): Promise<"go" | "stop"> {
   const m = fmt(c);
+  // The task the question is about. It can end while the question is open, as when a
+  // subagent raised it, and another can start: an answer then changes nothing of that one.
+  const asked = (await read($, active))?.turnId;
+  const isSame = (x: Active | null): x is Active => x !== null && x.turnId === asked;
   const stoppedBy: StopCause = v.kind === "ok" || v.kind === "stopped" ? "task" : v.kind;
   const stop = async (why: string) => {
-    await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
+    await update($, active, (x) => (isSame(x) ? { ...x, isStopped: true, stoppedBy } : x));
     // Stopped for want of an answer, that has been said already.
-    if ((await read($, active))?.unanswered == null) $.ui.toast(why);
+    const now = await read($, active);
+    if (!isSame(now) || now.unanswered == null) $.ui.toast(why);
     return "stop" as const;
   };
   if (v.kind === "task") {
     // The person is about to be shown this limit. From here it no longer follows
     // the estimate, so their answer applies to the figure they saw.
-    await update($, active, (x) => (x ? { ...x, isAutoLimit: false, limit: v.limit } : x));
+    await update($, active, (x) => (isSame(x) ? { ...x, isAutoLimit: false, limit: v.limit } : x));
     const isCheap = await isOnCheapModel($, model);
     const bump = Math.max(0.5, round2(v.limit * 0.5));
     void tell($, c, `Cost Guard: a task is waiting at its ${m(v.limit)} limit.`);
@@ -1152,13 +1172,15 @@ async function resolveGate(
             ? typedAmount(ans.typed)
             : null;
     if (ans?.id === "wrap") {
-      if (!(await wrapUp($, stoppedBy))) return stop(NO_WRAP_UP);
+      if (!(await wrapUp($, stoppedBy, isSame))) return stop(NO_WRAP_UP);
     } else if (ans?.id === "sonnet") {
       await update($, active, (x) =>
-        x ? { ...x, limit: round2((x.limit ?? v.limit) + bump), model: "sonnet" } : x,
+        isSame(x) ? { ...x, limit: round2((x.limit ?? v.limit) + bump), model: "sonnet" } : x,
       );
     } else if (add !== null) {
-      await update($, active, (x) => (x ? { ...x, limit: round2((x.limit ?? v.limit) + add) } : x));
+      await update($, active, (x) =>
+        isSame(x) ? { ...x, limit: round2((x.limit ?? v.limit) + add) } : x,
+      );
       await noteLowLimit($).catch(() => undefined);
     } else {
       return stop(`Cost Guard paused the task at about ${m(v.spent)}.`);
@@ -1189,15 +1211,15 @@ async function resolveGate(
     );
     const add = ans?.id === "more" ? step : ans?.id === null ? typedAmount(ans.typed) : null;
     if (ans?.id === "wrap") {
-      if (!(await wrapUp($, stoppedBy))) return stop(NO_WRAP_UP);
+      if (!(await wrapUp($, stoppedBy, isSame))) return stop(NO_WRAP_UP);
     } else if (ans?.id === "sonnet") {
       // A hand-off with no headroom would pause again at once.
       const room = Math.max(1, Math.round(step / 2));
       await update($, active, (x) =>
-        x ? { ...x, planAllow: v.allow + room, model: "sonnet" } : x,
+        isSame(x) ? { ...x, planAllow: v.allow + room, model: "sonnet" } : x,
       );
     } else if (add !== null) {
-      await update($, active, (x) => (x ? { ...x, planAllow: v.allow + add } : x));
+      await update($, active, (x) => (isSame(x) ? { ...x, planAllow: v.allow + add } : x));
     } else {
       return stop(
         `Cost Guard paused the task: it has used about ${v.used}% of the 5-hour plan limit.`,
@@ -1223,7 +1245,7 @@ async function resolveGate(
       ],
       isSteps ? "Request limit" : "Time limit",
     );
-    if (ans?.id === "wrap") return (await wrapUp($, stoppedBy)) ? "go" : stop(NO_WRAP_UP);
+    if (ans?.id === "wrap") return (await wrapUp($, stoppedBy, isSame)) ? "go" : stop(NO_WRAP_UP);
     const typed = ans?.id === null ? typedAmount(ans.typed) : null;
     const add =
       ans?.id === "more" ? v.more : typed === null ? null : Math.max(1, Math.round(typed));
@@ -1236,7 +1258,7 @@ async function resolveGate(
     // just allowed, and nothing is rounded up into it.
     const now = await $.clock.now();
     await update($, active, (x) =>
-      x
+      isSame(x)
         ? isSteps
           ? { ...x, stepAllow: x.sent + add }
           : { ...x, minuteAllow: (now - x.startedAt) / 60_000 + add }

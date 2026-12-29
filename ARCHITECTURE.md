@@ -136,11 +136,16 @@ hook's time budget stands still while its question is open.
 (`$.prompt.submit` with `wait: false`), marks the task stopped at its limit, and
 gives the main chat two requests that the gate lets through. Each main-chat
 request takes one; a subagent's is refused. With none left the task is stopped
-as any other. An answer that raises a limit lets the loop re-check, up to four
-times, and if a limit is still in the way after the fourth answer the task
-pauses; Stop, or a dismissed question, ends the turn by yielding a text chunk
-and a stop chunk in place of the request. Subagents that reach a limit at the
-same moment share one in-flight question.
+as any other.
+
+An answer is applied only to the task its question was about. A question a
+subagent raised can outlive that task, and a hook reads session state as it
+stood when the hook began, so the test is made inside the update, which is given
+the task as it stands at that moment. An answer that raises a limit lets the
+loop re-check, up to four times, and if a limit is still in the way after the
+fourth answer the task pauses; Stop, or a dismissed question, ends the turn by
+yielding a text chunk and a stop chunk in place of the request. Subagents that
+reach a limit at the same moment share one in-flight question.
 
 The gate is a check before a request, not a meter inside one. Two consequences
 are accepted (ADR-001):

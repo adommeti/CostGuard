@@ -3995,6 +3995,8 @@ async function leftWaiting($: any, w: any): Promise<{ fifth: Promise<string> }> 
   w.isAway = true;
   // Handed back inside an object: a promise returned bare would be waited for here.
   const fifth = step($, 4);
+  // Until the question is open, and whatever timer goes with it is set.
+  for (let i = 0; i < 50 && w.asked.length === 0; i += 1) await settle();
   await settle();
   return { fifth };
 }
@@ -4169,4 +4171,46 @@ test("the exported dashboard says a task wrapped up at its limit", async ($, on)
   const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${row}\n` });
   await $.command.run(spend("export"));
   expect(f[`${DATA}/dashboard.html`] ?? "").toContain("paused at limit, wrapped up");
+});
+
+/** A subagent's request raises the question at t1's limit; t1 ends and t2 starts before it is answered. */
+async function answeredTooLate($: any, w: any): Promise<void> {
+  await atItsLimit($);
+  w.whileAsked = async () => {
+    await finish($);
+    await $.turn.start({ turnId: "t2", text: "fix the bug" });
+  };
+  await subStep($, "sonnet");
+  w.whileAsked = null;
+}
+
+test("Wrap up, answered after its task has ended, touches no other task", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  await answeredTooLate($, w);
+  expect(w.submitted.length).toBe(0);
+  expect(w.modelCalls).toBe(4); // the subagent's request did not go
+  // The task that is running now has its own limit, and all of it.
+  for (let i = 0; i < 4; i += 1) expect(await step($, i, "t2")).toBe("");
+  expect(w.asked.length).toBe(1);
+});
+
+test('"Stop the task", answered after its task has ended, stops no other task', async ($, on) => {
+  const w = world(on, ["Stop the task", "Stop the task"]);
+  await answeredTooLate($, w);
+  expect(w.modelCalls).toBe(4); // the subagent's request did not go
+  // The task now running is not stopped: $4.80 goes, and the next request is asked about.
+  for (let i = 0; i < 4; i += 1) expect(await step($, i, "t2")).toBe("");
+  expect(await step($, 4, "t2")).toContain("Cost Guard paused this task");
+  expect(w.asked[1]).toContain("$5.00 limit");
+});
+
+test('"Add $1", answered after its task has ended, raises no other task\'s limit', async ($, on) => {
+  const w = world(on, ["Add $1", "Stop the task"]);
+  await answeredTooLate($, w);
+  // The subagent's request goes, and is the running task's to pay for: $1.20.
+  expect(w.modelCalls).toBe(5);
+  for (let i = 0; i < 3; i += 1) expect(await step($, i, "t2")).toBe(""); // $4.80
+  // Asked about its own $5.00, not a limit a dollar higher.
+  expect(await step($, 3, "t2")).toContain("Cost Guard paused this task");
+  expect(w.asked[1]).toContain("$5.00 limit");
 });

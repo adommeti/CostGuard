@@ -247,7 +247,8 @@ more requests from the main chat and then a stop, with the cost of both in the
 ledger line; a task that ends by itself after it; a subagent's request refused
 meanwhile; the instruction refused; the same at the limit on requests; the
 exported dashboard's wording. The options of every question at a task's own
-limits are pinned.
+limits are pinned. Also: "Wrap up", "Stop the task" and "Add $1" answered after
+the task they were asked about has ended and another has started.
 
 ## 4. Known gaps in automated coverage
 
