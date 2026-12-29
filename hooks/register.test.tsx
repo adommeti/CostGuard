@@ -4043,7 +4043,12 @@ test("/spend set unattended changes how long a question waits, and off waits wit
     isDone = true;
     return t;
   });
+  // The question is open before the clock moves, or a timer set late would be missed.
+  for (let i = 0; i < 20 && w.asked.length < 2; i += 1) await settle();
+  expect(w.asked.length).toBe(2);
   await w.pass(24 * 60 * MINUTE);
+  // Given every chance to end, it has not: a day on, the question still holds the task.
+  await until(() => isDone);
   expect(isDone).toBe(false);
   expect((await $.command.run(spend("set unattended 2.5"))).text).toContain("whole number");
 });
