@@ -110,9 +110,10 @@ export type Active = {
   saved: number;
   /** What writing to the cache cost over uncached input, in dollars. */
   premium: number;
-  /** Model requests made for the task, and how many of them were a subagent's. */
+  /** Model requests made for the task, how many of them were a subagent's, and how many reported no token counts. */
   steps: number;
   subSteps: number;
+  blindSteps: number;
   /** Output tokens across every request. */
   out: number;
   /**

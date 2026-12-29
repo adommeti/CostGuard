@@ -298,12 +298,15 @@ Last task: fix the failing login test
 $3.60 over 3 requests, 1 by a subagent, about 57% of the cost. Estimate $0.90.
 The costliest request was about 57% of it.
 Input: 50% read from the cache, 0% written to it, 50% new; 20k tokens of output.
-Shares are rough, priced from token counts. The total is Claude Code's own figure.
+Largest context in the main chat: 100k tokens.
+Shares are rough, priced from token counts. The total comes from Claude Code's figure, at your cost basis.
 ```
 
 A large share for subagents points at fan-out; one request that is most of the
 cost points at a single very large read or reply; a low share read from the
-cache on a long chat points at pauses that let the cache lapse.
+cache on a long chat points at pauses that let the cache lapse. The shares are
+left out when any request did not report its token counts, since they would then
+be shares of only part of the task.
 
 ## Commands
 

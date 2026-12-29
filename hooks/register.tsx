@@ -74,7 +74,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-5" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-11" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-12" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
@@ -463,6 +463,7 @@ function taskOf(
     premium: 0,
     steps: 0,
     subSteps: 0,
+    blindSteps: 0,
     out: 0,
     rough: 0,
     subRough: 0,
@@ -556,7 +557,8 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.steps ? { steps: a.steps } : {}),
     ...(a.subSteps ? { subSteps: a.subSteps } : {}),
     ...(a.out ? { out: a.out } : {}),
-    ...(a.rough > 0
+    // A share is of the whole task, so it is given only when every request reported its tokens.
+    ...(a.rough > 0 && a.blindSteps === 0
       ? { subShare: round2(a.subRough / a.rough), topShare: round2(a.topRough / a.rough) }
       : {}),
   };
@@ -1121,11 +1123,11 @@ async function whyLast($: EngineInterface): Promise<string> {
     );
   if (r.ctx)
     lines.push(
-      `Largest context: ${Math.round(r.ctx / 1000)}k tokens${r.reread ? `, and re-reading it cost about ${m(r.reread)}` : ""}.`,
+      `Largest context in the main chat: ${Math.round(r.ctx / 1000)}k tokens${r.reread ? `, and re-reading it cost about ${m(r.reread)}` : ""}.`,
     );
   if (r.subShare !== undefined)
     lines.push(
-      "Shares are rough, priced from token counts. The total is Claude Code's own figure.",
+      "Shares are rough, priced from token counts. The total comes from Claude Code's figure, at your cost basis.",
     );
   return lines.join("\n");
 }
@@ -1626,6 +1628,7 @@ export const register: Register = (on, options) => {
               premium: x.premium + premium,
               steps: x.steps + 1,
               subSteps: x.subSteps + (isSub ? 1 : 0),
+              blindSteps: x.blindSteps + (all ? 0 : 1),
               out: x.out + (all?.output_tokens ?? 0),
               rough: x.rough + rough,
               subRough: x.subRough + (isSub ? rough : 0),

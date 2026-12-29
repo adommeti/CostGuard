@@ -128,7 +128,8 @@ typed `.50` and a typed negative amount; no second Sonnet offer in the band.
 
 Added in 0.6.0, for the receipt: `/spend why` for a task with main-chat and
 subagent requests, with the shares worked out by hand; with nothing finished,
-and with other words after it; for a task logged without a breakdown.
+and with other words after it; for a task logged without a breakdown; no shares
+when a request reported no token counts.
 
 ## 4. Known gaps in automated coverage
 

@@ -1989,6 +1989,30 @@ test("/spend why says where the last task's money went", async ($, on) => {
   // Input tokens: 600k from the cache and 600k new, of 1.2M.
   expect(out).toContain("50% read from the cache");
   expect(out).toContain("20k tokens of output");
+  // The context figure is the main chat's: 100k tokens, not the subagent's million.
+  expect(out).toContain("Largest context in the main chat: 100k tokens");
+});
+
+test("/spend why gives no shares when a request did not report its tokens", async ($, on) => {
+  const w = world(on);
+  folder(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the failing login test" });
+  await step($, 0); // the main chat's request reports no usage
+  w.usage = {
+    input_tokens: 400_000,
+    output_tokens: 0,
+    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: 0,
+    model: "claude-sonnet-5-5",
+  };
+  await subStep($, "sonnet");
+  await finish($);
+  const out = (await $.command.run(spend("why"))).text;
+  expect(out).toContain("$2.40 over 2 requests, 1 by a subagent.");
+  // Priced from the one request that reported, the subagent would look like all of the cost.
+  expect(out).not.toContain("of the cost");
+  expect(out).not.toContain("costliest request");
 });
 
 test("/spend why with nothing finished says so, and more words after it are a task to estimate", async ($, on) => {
