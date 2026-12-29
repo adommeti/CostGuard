@@ -4745,3 +4745,59 @@ test("a notice is given when spend lands exactly on a chosen share", async ($, o
   await step($, 0);
   expect(w.toasts.filter((t) => t.includes("daily budget")).length).toBe(1);
 });
+
+// ---------------------------------------------------------------- 0.8.0: yesterday, said the next morning
+
+/** Tuesday 25 November, with Monday's tasks on record and nothing to say of last week. */
+function tuesdayAfter(w: any, on: any, mondayUsd: number, rows: string[]): void {
+  w.now += DAY;
+  w.store.welcomed = true;
+  w.store.spend = { days: { "2025-11-24": mondayUsd }, sess: {} };
+  folder(on, rows.length ? { [MONTH]: `${rows.join("\n")}\n` } : {});
+}
+const yesterdays = (w: any) => w.toasts.filter((t: string) => t.includes("yesterday"));
+
+test("on a day's first session, what yesterday cost is said once", async ($, on) => {
+  const w = world(on);
+  tuesdayAfter(w, on, 3.6, [
+    logged({ day: "2025-11-24", actual: 2.4 }),
+    logged({ day: "2025-11-24", actual: 1.2 }),
+  ]);
+  await start($);
+  expect(yesterdays(w)).toEqual(["Cost Guard: yesterday cost $3.60 over 2 tasks."]);
+  await start($); // a second session the same day
+  expect(yesterdays(w).length).toBe(1);
+  // The next day has a yesterday with nothing spent.
+  w.now += DAY;
+  await start($);
+  expect(yesterdays(w).length).toBe(1);
+});
+
+test("a cheap yesterday is not announced, nor any with tips off", async ($, on) => {
+  const w = world(on);
+  // Under the $1 at which the band would have shown.
+  tuesdayAfter(w, on, 0.6, [logged({ day: "2025-11-24", actual: 0.6 })]);
+  await start($);
+  expect(yesterdays(w).length).toBe(0);
+  w.store.spend = { days: { "2025-11-24": 3.6 }, sess: {} };
+  w.store.config = { tips: false };
+  await start($);
+  expect(yesterdays(w).length).toBe(0);
+});
+
+test("yesterday's cost is said without a count where its tasks are no longer on record", async ($, on) => {
+  const w = world(on);
+  tuesdayAfter(w, on, 3.6, []);
+  await start($);
+  expect(yesterdays(w)).toEqual(["Cost Guard: yesterday cost $3.60."]);
+});
+
+test("on a Monday that has last week to tell, yesterday is not told as well", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  w.store.spend = { days: { "2025-11-23": 9 }, sess: {} };
+  folder(on, { [OLD_LEDGER]: `${logged({ day: "2025-11-23", actual: 9 })}\n` });
+  await start($);
+  expect(w.toasts.filter((t) => t.includes("last week")).length).toBe(1);
+  expect(yesterdays(w).length).toBe(0);
+});

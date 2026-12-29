@@ -1708,24 +1708,55 @@ async function exportDashboard($: EngineInterface): Promise<string> {
   return path;
 }
 
-/** Once a week, on its first session: what last week cost, and the habit that would have saved the most. */
-async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
+/**
+ * Once a day, on its first session: what yesterday cost and over how many
+ * tasks. It is said the morning after and not as the day's last session ends,
+ * where a toast may never be seen. Nothing is said of a day that stayed under
+ * the amount at which the band shows, nor with tips off.
+ */
+async function sayYesterday($: EngineInterface, c: Config): Promise<void> {
   if (!c.tips) return;
+  const now = await $.clock.now();
+  const yesterday = dayBefore(now, 1);
+  const total = (await loadSpend($)).days[yesterday] ?? 0;
+  if (total < c.alertUsd) return;
+  // Marked on a condition, so two sessions opened together say it once between them. If
+  // the mark cannot be read or made, nothing is said: better silent than said every session.
+  const held = await $.store.get("daySaid", { isVersioned: true }).catch(() => null);
+  if (!held || held.value === dayOf(now)) return;
+  const kept = await $.store
+    .set("daySaid", dayOf(now), { ifVersion: held.version })
+    .catch(() => null);
+  if (!kept?.isSet) return;
+  const tasks = (await readLedger<LedgerRow>($, yesterday).catch(() => [])).filter(
+    (r) => r.day === yesterday && r.actual > 0,
+  ).length;
+  // The day's total is kept apart from the ledger, and outlives a prune of it.
+  const over = tasks > 0 ? ` over ${tasks} task${tasks === 1 ? "" : "s"}` : "";
+  $.ui.toast(`Cost Guard: yesterday cost ${fmt(c)(total)}${over}.`);
+}
+
+/**
+ * Once a week, on its first session: what last week cost, and the habit that
+ * would have saved the most. True when it was said.
+ */
+async function sayLastWeek($: EngineInterface, c: Config): Promise<boolean> {
+  if (!c.tips) return false;
   const week = periodDays("week", await $.clock.now());
   const monday = week.days[0];
   // If the store cannot be read, say nothing: better silent than said every session.
-  if ((await $.store.get("digestSaid").catch(() => monday)) === monday) return;
+  if ((await $.store.get("digestSaid").catch(() => monday)) === monday) return false;
   // The same if it cannot be marked as said.
   const isMarked = await $.store.set("digestSaid", monday).then(
     () => true,
     () => false,
   );
-  if (!isMarked) return;
+  if (!isMarked) return false;
   // Last week's tasks are in this month's ledger or the one before.
   const rows = await readLedger<LedgerRow>($, dayBefore(week.startMs, 8));
   // The seven days that ended on Sunday.
   const d = digestOf(rows, week.startMs - 86_400_000, fmt(c));
-  if (d.tasks === 0) return;
+  if (d.tasks === 0) return false;
   const m = fmt(c);
   // The habit is named here, not left to the report: the report covers the last seven days, not last week.
   const best = d.habits[0];
@@ -1735,6 +1766,7 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
   $.ui.toast(
     `Cost Guard: last week cost ${m(d.total)} over ${d.tasks} task${d.tasks === 1 ? "" : "s"}. ${more}`,
   );
+  return true;
 }
 
 /** The most days /spend prune takes: far more than any ledger holds, and still a date when counted back. */
@@ -2180,7 +2212,9 @@ export const register: Register = (on, options) => {
         `Cost Guard is on: counting at ${basisLabel(c)}, ${limit}. Type /spend setup to change it.`,
       );
     }
-    await sayLastWeek($, c).catch(() => undefined);
+    // A Monday with last week to tell says that, and leaves Sunday out of it.
+    const isWeekSaid = await sayLastWeek($, c).catch(() => false);
+    if (!isWeekSaid) await sayYesterday($, c).catch(() => undefined);
     return next(e);
   });
 

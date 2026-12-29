@@ -122,7 +122,9 @@ Team reporting is out of scope (section 8).
 - FR-20: A vague `/spend` request gets a rewritten prompt to use, edit or
   ignore.
 - FR-21: A weekly digest shows spend by kind, the costliest tasks, and up to
-  three habits with rough savings.
+  three habits with rough savings. On a day's first session one line says what
+  yesterday cost and over how many tasks, where that day passed the band
+  threshold; it is off with `tips` off.
 - FR-22: A kind of tip declined three times and never accepted stops appearing.
   `/spend tips` lists each kind with what was done with it, turns one kind off,
   and brings one back.

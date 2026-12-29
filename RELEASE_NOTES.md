@@ -149,6 +149,17 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 ## What changed in this release
 
+### Unreleased
+
+Merged since 0.7.0 and not yet in a tagged version.
+
+- On a day's first session, one line says what yesterday cost and over how many
+  tasks: "Cost Guard: yesterday cost $3.60 over 2 tasks." It is said the morning
+  after, not as the day's last session ends, where a notice may never be seen.
+  Nothing is said of a day under the band threshold, on a Monday that has last
+  week to tell, or with `tips` off. Covered by hook tests; whether a notice at
+  session start is seen has not been checked in an interactive session.
+
 ### 0.7.0
 
 Everything since the 0.6.0 that was on `main` on 2026-12-29. Two defaults

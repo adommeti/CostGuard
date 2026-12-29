@@ -285,6 +285,11 @@ shares, one where two are passed together, and none with `warn off`; shares
 given out of order, with a percent sign, and wrongly; a budget lowered in
 another session before the next request; spend that lands exactly on a share.
 
+Added after 0.7.0, for the line about yesterday: said once on the next day's
+first session, and not on a second session or a day after nothing was spent; a
+cheap day, and tips off; a day whose tasks are no longer on record; a Monday
+that has last week to tell.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

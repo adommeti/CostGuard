@@ -336,6 +336,10 @@ and what it would save. The note covers Monday to Sunday; `/spend report` covers
 the last seven days, so the two can differ. `/spend set tips off` turns the note
 off with the other tips.
 
+**Yesterday.** On the first session of a day, one line says what yesterday cost
+and over how many tasks. It is left out after a day that stayed under the band's
+$1, on a Monday when last week is told instead, and with `tips` off.
+
 **Keeping the ledger in order.** Tasks are logged to one file a month in
 `~/.claude/cost-guard/`, named `ledger-2026-12.jsonl` and so on. To drop old
 ones, `/spend prune 90` removes every task older than 90 days, after showing how
