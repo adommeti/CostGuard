@@ -290,7 +290,8 @@ Listed in `TEST_STRATEGY.md` section 4.
 - `/spend report text` gives the report as plain text, for a script or a log. In
   a session with no screen, `/spend` and `/spend report` now answer that way
   instead of saying a pane had opened. The text holds no prompt text. Covered by
-  hook tests; not yet run in a session with no screen.
+  hook tests, and run once in a session with no screen (`claude -p`, the mod
+  loaded from its folder) on 2026-12-29, where `/spend report` answered in text.
 
 ### 0.5.2
 
