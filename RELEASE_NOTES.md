@@ -137,6 +137,15 @@ With `task auto`, a task's limit is twice its 80% figure. Where estimates run
 low, as starter figures can, tasks pause more often than one flat limit would
 make them. Look at the scorecard before turning it on.
 
+### A correction does not restate what was learned
+
+A correction set by `/spend reconcile`, like a change of discount, applies to
+what is counted from then on. Days already counted stay as they were, and so do
+the tasks estimates have learned from: for a while after a correction, an
+estimate drawn from past tasks is in the old dollars while actual costs are in
+the new. It comes right as new tasks replace old, and estimates prefer the last
+ninety days.
+
 ### Personal and per machine
 
 Totals do not include spend on another computer. There is no team view.
@@ -167,6 +176,14 @@ Merged since 0.7.0 and not yet in a tagged version.
   that was never reported. `/spend tips off cache` turns it off. Before, a note
   said so once a day, after the cost was paid (ADR-013). Covered by hook tests;
   not checked in an interactive session.
+- `/spend reconcile 2026-11 412.50` sets what Cost Guard counted for a month
+  beside what its invoice came to, and offers to count every cost higher or
+  lower by the difference from then on. It asks first, and says that spend on
+  another computer would make the correction wrong. Doing it again for the same
+  month changes nothing, and a later month is worked out on top of the
+  correction it was counted under. `/spend reconcile off` removes it. This is a
+  correction to estimates and not billing; `PRD.md` section 8 now says so. Not
+  on a subscription.
 
 ### 0.7.0
 

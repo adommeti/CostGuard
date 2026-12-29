@@ -214,6 +214,13 @@ computer, or under a different discount, the correction is wrong; an invoice
 more than double or less than half of what was counted is refused for that
 reason. It does not apply on a subscription, where the bill is not by the token.
 
+You can reconcile again with a later month, and the new correction is worked out
+on top of the one that month was counted under. Doing the same month twice
+changes nothing. A month during which the correction changed cannot be used, nor
+one from more than about four months ago, since daily totals are kept for 120
+days. Estimates drawn from tasks learned before a correction stay in the old
+dollars until newer tasks replace them.
+
 ### Subscription, or API and Enterprise
 
 A subscription has usage limits: one over five hours and one over a week. API

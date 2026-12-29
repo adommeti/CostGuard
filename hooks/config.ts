@@ -13,6 +13,7 @@ export const DEFAULTS: Config = {
   askAbove: null,
   dailyBudget: null,
   correction: 1,
+  correctionLog: [],
   weekly: null,
   monthly: null,
   warnAt: [80],
@@ -45,6 +46,7 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   }
   if (!Array.isArray(c.warnAt)) c.warnAt = DEFAULTS.warnAt;
   if (typeof c.correction !== "number" || !(c.correction > 0)) c.correction = 1;
+  if (!Array.isArray(c.correctionLog)) c.correctionLog = [];
   return c;
 }
 
@@ -64,7 +66,19 @@ export function saveConfig($: EngineInterface, c: Config): Promise<boolean> {
 
 /** What a list-price dollar is worth to this user: less any discount, then corrected to match an invoice where one was given. */
 export const multOf = (c: Config) =>
-  (c.basis === "discount" ? Math.max(0, 1 - c.discountPct / 100) : 1) * c.correction;
+  c.basis === "subscription"
+    ? // A subscription is not billed by the token, so there is no invoice to correct toward.
+      1
+    : (c.basis === "discount" ? Math.max(0, 1 - c.discountPct / 100) : 1) * c.correction;
+
+/**
+ * The correction a day's spend was counted under. With no change on record, the
+ * one in force now is taken to have always been.
+ */
+export const correctionOn = (c: Config, day: string): number =>
+  c.correctionLog.length === 0
+    ? c.correction
+    : (c.correctionLog.filter((x) => x.from <= day).at(-1)?.factor ?? 1);
 
 /** "+8%" or "-10%": how far a correction moves every cost. */
 export const correctionLabel = (c: Config): string =>
@@ -91,7 +105,9 @@ export const basisLabel = (c: Config) =>
     : c.basis === "discount"
       ? `list prices less ${c.discountPct}%`
       : "subscription (API-equivalent dollars)") +
-  (c.correction === 1 ? "" : `, corrected by ${correctionLabel(c)} to match an invoice`);
+  (c.correction === 1 || c.basis === "subscription"
+    ? ""
+    : `, corrected by ${correctionLabel(c)} to match an invoice`);
 
 const PLAN_NAMES: Record<string, string> = {
   five_hour: "5-hour",
@@ -174,6 +190,9 @@ export async function planLine($: EngineInterface): Promise<string> {
 
 // ---------------------------------------------------------------- spend by day
 
+/** How many days of daily totals are kept. */
+export const SPEND_DAYS_KEPT = 120;
+
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 
 export async function loadSpend($: EngineInterface): Promise<Spend> {
@@ -210,7 +229,7 @@ async function doFlush($: EngineInterface, c: Config): Promise<Spend> {
   if (delta === 0 && old[id] !== undefined && isList) return s;
   const now = await $.clock.now();
   const today = dayOf(now);
-  const cutoff = dayOf(now - 120 * 86_400_000);
+  const cutoff = dayOf(now - SPEND_DAYS_KEPT * 86_400_000);
   const days: Record<string, number> = {};
   for (const [d, n] of Object.entries(s.days)) if (d >= cutoff) days[d] = n;
   days[today] = round4((days[today] ?? 0) + delta);

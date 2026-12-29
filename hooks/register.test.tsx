@@ -5026,3 +5026,68 @@ test("a task that begins with the word reconcile is still a task", async ($, on)
     "Estimate for this",
   );
 });
+
+test("a correction does not carry over to a subscription", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, basis: "subscription", correction: 1.5 };
+  expect((await $.command.run(spend("set alert 1"))).text).not.toContain("corrected");
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).toContain('"actual":1.2');
+});
+
+test("reconciling the same month again does not add to the correction", async ($, on) => {
+  const w = world(on, ["Count 8% more from now on"]);
+  october(w);
+  await $.command.run(spend("reconcile 2025-10 108"));
+  expect((w.store.config as any).correction).toBe(1.08);
+  // October was counted before any correction, so the same invoice gives the same answer.
+  const out = (await $.command.run(spend("reconcile 2025-10 108"))).text;
+  expect(out).toContain("already the correction");
+  expect((w.store.config as any).correction).toBe(1.08);
+  expect(w.asked.length).toBe(1);
+});
+
+test("a later month is reconciled on top of the correction it was counted under", async ($, on) => {
+  const w = world(on, ["Count 8% more from now on", "Count 5% more from now on"]);
+  october(w);
+  await $.command.run(spend("reconcile 2025-10 108")); // on 24 November: 1.08 from here
+  // December is counted at 1.08, and its invoice is still 5% over what was counted.
+  w.now += 60 * DAY; // 23 January
+  w.store.spend = { days: { "2025-12-10": 200 }, sess: { s1: 0 } };
+  await $.command.run(spend("reconcile 2025-12 210"));
+  // 1.08 x 1.05.
+  expect((w.store.config as any).correction).toBe(1.134);
+});
+
+test("a month counted partly before a correction and partly after is not reconciled", async ($, on) => {
+  const w = world(on, ["Count 8% more from now on", "Count 5% more from now on"]);
+  october(w);
+  await $.command.run(spend("reconcile 2025-10 108")); // takes effect on 24 November
+  w.now += 30 * DAY; // 24 December
+  w.store.spend = { days: { "2025-11-10": 100, "2025-11-28": 100 }, sess: { s1: 0 } };
+  const out = (await $.command.run(spend("reconcile 2025-11 210"))).text;
+  expect(out).toContain("changed during 2025-11");
+  expect((w.store.config as any).correction).toBe(1.08);
+  expect(w.asked.length).toBe(1);
+});
+
+test("a month whose first days are no longer kept is not reconciled", async ($, on) => {
+  const w = world(on, ["Count 25% more from now on"]);
+  // Daily totals are kept for 120 days: from 28 July, on 24 November. July is only part there.
+  w.store.spend = { days: { "2025-07-30": 80 }, sess: { s1: 0 } };
+  const out = (await $.command.run(spend("reconcile 2025-07 100"))).text;
+  expect(out).toContain("no longer holds all of 2025-07");
+  expect(w.asked.length).toBe(0);
+});
+
+test('"/spend reconcile off" with more after it is a task, and removes nothing', async ($, on) => {
+  const w = world(on);
+  w.store.config = { correction: 1.08 };
+  expect((await $.command.run(spend("reconcile off balances"))).text).toContain(
+    "Estimate for this",
+  );
+  expect((w.store.config as any).correction).toBe(1.08);
+});

@@ -25,6 +25,12 @@ export type Config = {
    * /spend reconcile. It is the person's own adjustment, not a bill.
    */
   correction: number;
+  /**
+   * Each change of the correction and the day it took effect, oldest first, so
+   * that a month can be reconciled on top of the correction it was counted
+   * under and never on top of one that came after.
+   */
+  correctionLog: { from: string; factor: number }[];
   /** The weekly budget and the monthly one; either, both or neither. */
   weekly: number | null;
   monthly: number | null;

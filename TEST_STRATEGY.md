@@ -303,7 +303,11 @@ beside an invoice of $108, the question and its warning, and a task counted 8%
 higher after it; declining, no answer, and `off`; an invoice three times what
 was counted; no arguments, a month with nothing counted, a month not over, an
 amount with a comma, an invoice that already matches, and a subscription; a
-correction on top of a discount; a task that begins with the word.
+correction on top of a discount; a task that begins with the word. Also: a
+correction that does not carry to a subscription; the same month reconciled
+twice; a later month on top of the correction it was counted under; a month
+counted partly before a change and partly after; a month partly dropped from the
+daily totals; `off` with more words after it.
 
 ## 4. Known gaps in automated coverage
 

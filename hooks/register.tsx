@@ -31,6 +31,7 @@ import {
   fmt,
   listNow,
   budgetsOf,
+  correctionOn,
   loadConfig,
   loadSpend,
   markOf,
@@ -44,6 +45,7 @@ import {
   safeLine,
   saveConfig,
   spark,
+  SPEND_DAYS_KEPT,
   toneOf,
   totalsOf,
   whenOf,
@@ -1889,46 +1891,59 @@ async function reconcileCommand(
 ): Promise<string> {
   const c = { ...(await loadConfig($)) };
   const m = fmt(c);
-  if (month?.toLowerCase() === "off") {
-    c.correction = 1;
-    if (!(await saveConfig($, c))) return UNSAVED;
+  const now = await $.clock.now();
+  const today = dayOf(now);
+  // A change is kept with the day it took effect, for the next reconciling to go by.
+  const change = async (factor: number): Promise<boolean> => {
+    c.correction = factor;
+    c.correctionLog = [...c.correctionLog, { from: today, factor }].slice(-24);
+    if (!(await saveConfig($, c))) return false;
     await refreshTotals($, c).catch(() => undefined);
-    return `The correction is removed. ${settingsLine(c)}`;
-  }
+    return true;
+  };
+  if (month?.toLowerCase() === "off")
+    return (await change(1)) ? `The correction is removed. ${settingsLine(c)}` : UNSAVED;
   if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return RECONCILE_HELP;
   if (c.basis === "subscription")
     return "On a subscription the bill is not by the token, so there is no invoice to set these figures beside. They are what the same work would cost at API prices.";
   const invoice = wholeNumber(amount ?? "");
   if (invoice === null || invoice <= 0)
     return `Give what the invoice came to as a plain number, for example /spend reconcile ${month} 412.50.`;
-  if (month >= dayOf(await $.clock.now()).slice(0, 7))
+  if (month >= today.slice(0, 7))
     return `${month} is not over yet, so its invoice cannot be set beside the whole of it.`;
-  const days = (await loadSpend($)).days;
-  const counted = Object.entries(days).reduce(
-    (sum, [day, usd]) => (day.startsWith(`${month}-`) ? sum + usd : sum),
-    0,
+  // Daily totals are kept for so many days. A month that began before that is there only in part.
+  if (`${month}-01` < dayOf(now - SPEND_DAYS_KEPT * 86_400_000))
+    return `Cost Guard no longer holds all of ${month}: it keeps daily totals for ${SPEND_DAYS_KEPT} days. Use a later month.`;
+  const days = Object.entries((await loadSpend($)).days).filter(
+    ([day, usd]) => day.startsWith(`${month}-`) && usd > 0,
   );
-  if (counted <= 0)
-    return `Cost Guard counted nothing for ${month} on this computer. It keeps daily totals for about four months.`;
+  const counted = days.reduce((sum, [, usd]) => sum + usd, 0);
+  if (counted <= 0) return `Cost Guard counted nothing for ${month} on this computer.`;
+  // The month was counted under whatever correction stood then. The new one is worked
+  // out on top of that, not on top of one made since, or doing this twice would count twice.
+  const under = [...new Set(days.map(([day]) => correctionOn(c, day)))];
+  if (under.length > 1)
+    return `The correction changed during ${month}, so that month was counted two ways and cannot be set beside one invoice. Use a month after the change.`;
   const ratio = invoice / counted;
   if (Math.abs(ratio - 1) < 0.01)
     return `The invoice of ${m(invoice)} already matches the ${m(counted)} counted for ${month}, to within 1%. Nothing was changed.`;
   // Further off than a correction can explain: more likely another computer's spend, or another month.
   if (ratio > 2 || ratio < 0.5)
     return `The invoice of ${m(invoice)} is ${ratio > 2 ? `${ratio.toFixed(1)} times` : "less than half of"} what was counted for ${month} on this computer (${m(counted)}). That is too far apart to be a correction: some of that month was probably spent elsewhere. Nothing was changed.`;
-  const by = `${Math.round(Math.abs(ratio - 1) * 100)}% ${ratio > 1 ? "more" : "less"}`;
-  const yes = `Count ${by} from now on`;
+  const next = Math.round((under[0] ?? 1) * ratio * 10_000) / 10_000;
+  const step = next / c.correction;
+  if (Math.abs(step - 1) < 0.01)
+    return `That is already the correction in force: ${month} was counted before it was made. Nothing was changed.`;
+  const share = (r: number) => `${Math.round(Math.abs(r - 1) * 100)}% ${r > 1 ? "more" : "less"}`;
+  const yes = `Count ${share(step)} from now on`;
   const ans = await $.ui
     .ask(
-      `Cost Guard counted ${m(counted)} for ${month} on this computer, and the invoice of ${m(invoice)} is ${by}. Count every cost ${by} from now on, so the figures come closer to what you pay? Days already counted are not restated. If any of that month was spent on another computer, or under a different discount, this would be wrong.`,
+      `Cost Guard counted ${m(counted)} for ${month} on this computer, and the invoice of ${m(invoice)} is ${share(ratio)}. Count every cost ${share(step)} than now from here on, so the figures come closer to what you pay? Days already counted are not restated. If any of that month was spent on another computer, or under a different discount, this would be wrong.`,
       { options: [yes, "Leave it as it is"], header: "Reconcile" },
     )
     .catch(() => null);
   if (ans !== yes) return "Nothing was changed.";
-  c.correction = Math.round(c.correction * ratio * 10_000) / 10_000;
-  if (!(await saveConfig($, c))) return UNSAVED;
-  await refreshTotals($, c).catch(() => undefined);
-  return `Saved. ${settingsLine(c)}`;
+  return (await change(next)) ? `Saved. ${settingsLine(c)}` : UNSAVED;
 }
 
 /** Where the last finished task's money went, in a few lines. */
@@ -2413,7 +2428,7 @@ export const register: Register = (on, options) => {
     if (word === "why") return say(await whyLast($));
     // "/spend reconcile 2026-11 412.50", or "off", or nothing. Other words after it are a task.
     const rec = /^reconcile(?:\s+(\S+)(?:\s+(\S+))?)?$/i.exec(args);
-    if (rec && (!rec[1] || /^(off|\d{4}-\d\d)$/i.test(rec[1])))
+    if (rec && (!rec[1] || (/^off$/i.test(rec[1]) && !rec[2]) || /^\d{4}-\d\d$/.test(rec[1])))
       return say(await reconcileCommand($, rec[1], rec[2]));
     // "/spend prune 90". More words after "prune" are a task.
     const prune = /^prune(?:\s+(\S+))?$/i.exec(args);
