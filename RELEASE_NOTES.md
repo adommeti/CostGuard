@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 223 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 227 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -339,6 +339,11 @@ Listed in `TEST_STRATEGY.md` section 4.
   answer was applied to whatever task was running by then: a dollar added to its
   limit, or the task stopped. An answer now changes only the task its question
   was about.
+- `/spend set prompts off` keeps no prompt text and no folder path. A task is
+  logged by its kind and size, and its project by the folder's own name, so the
+  ledger, the dashboard and the exports can be shared or backed up without
+  reading them first. It does not reach back to rows already written, and the
+  reply says how to clear those. On by default, as before.
 
 ### 0.5.2
 

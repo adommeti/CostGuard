@@ -4214,3 +4214,60 @@ test('"Add $1", answered after its task has ended, raises no other task\'s limit
   expect(await step($, 3, "t2")).toContain("Cost Guard paused this task");
   expect(w.asked[1]).toContain("$5.00 limit");
 });
+
+// ---------------------------------------------------------------- 0.6.0: no prompt text kept
+
+test("with prompts off, the ledger keeps no prompt text and only the project folder's name", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, prompts: false };
+  await $.turn.start({ turnId: "t1", text: "fix the login bug for the Acme contract" });
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).not.toContain("Acme");
+  expect(d.ledger).not.toContain("login");
+  // What it was, in place of what was asked.
+  expect(d.ledger).toContain('"text":"debug task"');
+  // "/Users/me/work/billing" could name a client. The folder's own name does not show the path.
+  expect(d.ledger).toContain('"project":"billing"');
+  expect(d.ledger).not.toContain("/Users/me");
+});
+
+test("with prompts off, a sized task is logged by its size and kind, and the receipt names it so", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  on("model.complete", () => ({
+    value: { isAnswered: true, text: "code small clear", usage: USAGE },
+  }));
+  w.store.config = { taskLimit: null, prompts: false };
+  await $.turn.start({ turnId: "t1", text: "rename the helper in the payroll module" });
+  await settle();
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).toContain('"text":"small code task"');
+  expect((await $.command.run(spend("why"))).text).toContain("Last task: small code task");
+});
+
+test("/spend set prompts off says what it does not reach back to, and leaves rows already written", async ($, on) => {
+  const w = world(on);
+  const before = `${logged({ actual: 2.4, text: "an earlier prompt" })}\n`;
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: before });
+  const out = (await $.command.run(spend("set prompts off"))).text;
+  expect(out).toContain("no prompt text is kept");
+  expect(out).toContain("Rows already written are left as they are");
+  expect((w.store.config as any).prompts).toBe(false);
+  expect(f[`${DATA}/ledger.jsonl`]).toBe(before);
+  // And back on, nothing is said about old rows.
+  expect((await $.command.run(spend("set prompts on"))).text).not.toContain("already written");
+});
+
+test("prompt text is kept unless it is turned off", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the login bug" });
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).toContain('"text":"fix the login bug"');
+  expect(d.ledger).toContain('"project":"/Users/me/work/billing"');
+});

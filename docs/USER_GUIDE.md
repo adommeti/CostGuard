@@ -393,21 +393,22 @@ be shares of only part of the task.
 
 ## Settings
 
-| Name                 | Values                   | Default | Meaning                                                                               |
-| -------------------- | ------------------------ | ------- | ------------------------------------------------------------------------------------- |
-| `task`               | dollars, `auto` or `off` | 5       | Limit on every task; `auto` takes it from each task's estimate                        |
-| `ask`                | dollars or `off`         | off     | A prompt estimated at or above this is asked about before it starts                   |
-| `daily`              | dollars or `off`         | off     | Daily budget                                                                          |
-| `weekly` / `monthly` | dollars or `off`         | off     | Longer budget                                                                         |
-| `plan`               | `subscription` or `api`  | api     | Whether you are on a subscription, with its usage limits, or on API or Enterprise use |
-| `window`             | percent or `off`         | off     | On a subscription: the share of the 5-hour limit one task may use before it pauses    |
-| `alert`              | dollars                  | 1       | The band shows for tasks estimated at or above this                                   |
-| `discount`           | percent                  | 0       | Discount off list prices                                                              |
-| `emoji`              | `on` / `off`             | off     | Emoji marks in the band and pane                                                      |
-| `sizing`             | `on` / `off`             | on      | Small-model reading of each prompt                                                    |
-| `feedback`           | `on` / `off`             | on      | The one-tap question                                                                  |
-| `tips`               | `on` / `off`             | on      | Cost-saving tips                                                                      |
-| `notify`             | `on` / `off`             | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80%     |
+| Name                 | Values                   | Default | Meaning                                                                                                                                                         |
+| -------------------- | ------------------------ | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task`               | dollars, `auto` or `off` | 5       | Limit on every task; `auto` takes it from each task's estimate                                                                                                  |
+| `ask`                | dollars or `off`         | off     | A prompt estimated at or above this is asked about before it starts                                                                                             |
+| `daily`              | dollars or `off`         | off     | Daily budget                                                                                                                                                    |
+| `weekly` / `monthly` | dollars or `off`         | off     | Longer budget                                                                                                                                                   |
+| `plan`               | `subscription` or `api`  | api     | Whether you are on a subscription, with its usage limits, or on API or Enterprise use                                                                           |
+| `window`             | percent or `off`         | off     | On a subscription: the share of the 5-hour limit one task may use before it pauses                                                                              |
+| `alert`              | dollars                  | 1       | The band shows for tasks estimated at or above this                                                                                                             |
+| `discount`           | percent                  | 0       | Discount off list prices                                                                                                                                        |
+| `emoji`              | `on` / `off`             | off     | Emoji marks in the band and pane                                                                                                                                |
+| `sizing`             | `on` / `off`             | on      | Small-model reading of each prompt                                                                                                                              |
+| `feedback`           | `on` / `off`             | on      | The one-tap question                                                                                                                                            |
+| `tips`               | `on` / `off`             | on      | Cost-saving tips                                                                                                                                                |
+| `notify`             | `on` / `off`             | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80%                                                                               |
+| `prompts`            | `on` / `off`             | on      | Whether the ledger keeps the opening of each prompt and the project folder's path. Off: a task is logged by its kind and size, its project by the folder's name |
 
 "Keep subagents on Sonnet or Haiku" is a plugin setting, changed under
 `/plugin`.

@@ -71,8 +71,18 @@ reply is kept in the transcript, and in a log where a script runs it.
 The ledger, the dashboard and the exports are the only places prompt text is
 kept. Past 3 MB the ledger is set aside under a name that says when, and a fresh
 one started; nothing removes the files set aside. Treat them all like the
-transcripts they summarise. Deleting the files clears them. Do not attach the
-dashboard to a ticket or message without reading it first.
+transcripts they summarise. Deleting the files clears them.
+
+`/spend set prompts off` stops prompt text being kept at all. From then on a
+task is logged by its kind and size ("small code task") in place of its prompt,
+and its project by the folder's own name in place of the path. The dashboard and
+the exports are made from the ledger, so they hold the same. It does not reach
+back: rows written before it was turned off keep what they held, until the files
+are deleted. Two things it does not change: while a task runs, its prompt is
+held in the session's own state, which ends with the session; and with `sizing`
+on, the prompt is still sent to the small model to be read, by the provider the
+session already uses, and not stored. Do not attach the dashboard to a ticket or
+message without reading it first.
 
 ## 6. The exported dashboard
 

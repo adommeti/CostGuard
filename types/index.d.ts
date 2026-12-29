@@ -43,6 +43,12 @@ export type Config = {
   tips: boolean;
   /** Send a notice outside the terminal when a task waits at a limit or a budget is nearly spent. */
   notify: boolean;
+  /**
+   * Whether the ledger keeps the opening of each prompt and the path of the
+   * project folder. Off: a task is logged by its kind and size, and its project
+   * by the folder's own name.
+   */
+  prompts: boolean;
 };
 
 /** What the pre-start estimate says about a task. */

@@ -66,6 +66,9 @@ Team reporting is out of scope (section 8).
   answer is never read for a number or a word it happens to contain.
 - FR-9: The task continues in place after an answer. Stop, or dismissing the
   question, ends the turn with a message.
+- FR-43: `/spend set prompts off` keeps no prompt text and no folder path: a
+  task is logged by its kind and size, and its project by the folder's own name.
+  Rows already written are not changed, and the reply says so.
 - FR-42: A question that holds a task waits 60 minutes for its answer by
   default. After that the task is stopped as if the question had been dismissed,
   and the person is told. `/spend set unattended <minutes>` changes the wait and

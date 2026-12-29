@@ -23,6 +23,7 @@ export const DEFAULTS: Config = {
   feedback: true,
   tips: true,
   notify: false,
+  prompts: true,
 };
 
 export async function loadConfig($: EngineInterface): Promise<Config> {

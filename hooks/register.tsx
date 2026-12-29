@@ -80,7 +80,7 @@ import {
   sumDays,
   tierOf,
 } from "./history";
-import { digestOf, isRoutine } from "./history";
+import { digestOf, isRoutine, projectName } from "./history";
 import {
   costOf,
   isCustom,
@@ -122,7 +122,7 @@ const HELP = [
   "                            steps, minutes (a count for one task, or off),",
   "                            unattended (minutes a question waits, or off),",
   "                            alert (dollars), discount (percent),",
-  "                            emoji, sizing, feedback, tips, notify (on or off)",
+  "                            emoji, sizing, feedback, tips, notify, prompts (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
   "  /spend why                where the last task's money went",
   "  /spend tips               each kind of tip, and: off <kind>, reset <kind>",
@@ -817,7 +817,8 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   const row: LedgerRow = {
     at: new Date(now).toISOString(),
     day: dayOf(now),
-    text: short(a.text, 160),
+    // With prompts off, what the task was stands in for what was asked.
+    text: c.prompts ? short(a.text, 160) : `${a.size ? `${a.size} ` : ""}${a.kind} task`,
     kind: a.kind,
     p50: a.p50,
     p80: a.p80,
@@ -836,7 +837,8 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.reread ? { reread: Math.round(a.reread * 10_000) / 10_000 } : {}),
     ...(a.model ? { handed: a.model } : {}),
     ...(a.effortTo ? { effortTo: a.effortTo } : {}),
-    ...(a.project ? { project: a.project } : {}),
+    // A path can name a client or an employer. The folder's own name is what reports show anyway.
+    ...(a.project ? { project: c.prompts ? a.project : projectName(a.project) } : {}),
     ...(session ? { session } : {}),
     ...(a.cacheRead ? { cacheRead: a.cacheRead } : {}),
     ...(a.cacheWrite ? { cacheWrite: a.cacheWrite } : {}),
@@ -1708,7 +1710,8 @@ function settingsLine(c: Config): string {
     (c.minuteLimit !== null ? ` · ${c.minuteLimit} minutes a task` : "") +
     (c.unattendedMin !== null
       ? ` · an unanswered question stops a task after ${c.unattendedMin} minutes`
-      : "");
+      : "") +
+    (c.prompts ? "" : " · no prompt text is kept");
   return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
 }
 
@@ -1950,7 +1953,8 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     case "sizing":
     case "feedback":
     case "tips":
-    case "notify": {
+    case "notify":
+    case "prompts": {
       // A typo must not read as "off".
       const isOn = switchOf(value);
       if (isOn === undefined) return `Give on or off, for example /spend set ${name} on.`;
@@ -1958,7 +1962,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, steps, minutes, unattended, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, unattended, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
@@ -1974,7 +1978,12 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     name === "window" && c.windowShare !== null && c.basis !== "subscription"
       ? " It applies on a subscription: /spend set plan subscription."
       : "";
-  return `Saved. ${settingsLine(c)}${idle}`;
+  // Turning prompts off does not reach back: say where what was kept before still is.
+  const kept =
+    name === "prompts" && !c.prompts
+      ? ` Rows already written are left as they are: to clear them, delete the ledger files in ${await dataDir($)}, and the dashboard and exports beside them.`
+      : "";
+  return `Saved. ${settingsLine(c)}${idle}${kept}`;
 }
 
 // ---------------------------------------------------------------- module

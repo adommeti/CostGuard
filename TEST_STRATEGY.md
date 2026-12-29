@@ -250,6 +250,11 @@ exported dashboard's wording. The options of every question at a task's own
 limits are pinned. Also: "Wrap up", "Stop the task" and "Add $1" answered after
 the task they were asked about has ended and another has started.
 
+Added in 0.6.0, for keeping no prompt text: a ledger line with no word of the
+prompt and no part of the folder's path; a sized task logged by size and kind,
+and named so in the receipt; the reply that says rows already written are left,
+with those rows unchanged; prompt text kept when the setting is left alone.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
