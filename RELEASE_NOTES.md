@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 76 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 81 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -142,6 +142,11 @@ Listed in `TEST_STRATEGY.md` section 4.
   stop. Off by default, and never applied without a subscription. This reverses
   "plan limits never pause" (ADR-007). Covered by hook tests against a mocked
   plan reading; not checked on a live subscription.
+- Fixed: when a subagent's request was the one to meet a limit, "Finish on
+  Sonnet" was offered or withheld by the subagent's model. A chat on Haiku with
+  a subagent on Opus could be moved up to Sonnet. The main chat's model now
+  decides.
+- Fixed: choosing list prices in setup left an earlier discount on record.
 
 ### 0.5.2
 

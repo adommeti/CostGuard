@@ -47,9 +47,12 @@ and has no such limits. A plan-limit pause there would be a pause about nothing.
 
 ### 3. The share is measured from the session's own readings
 
-- The task records where the limit stood when it started. If the limit is lower
-  than that at a later check, the window has reset, and the task counts from
-  there.
+- The task records where the limit stood when it started, and its last reading.
+  A reading lower than the last one means the window has reset, and the task
+  counts from there. Comparing with the last reading, not the first, catches a
+  new window that opens above where the task started.
+- The task also records the share it started with. Each "allow another" adds
+  that share, whatever the setting has been changed to since.
 - With no reading when the task started, the first reading is taken as the
   start.
 - The weekly limit is not given a share. It moves too slowly for one task to be

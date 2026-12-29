@@ -109,7 +109,10 @@ Added in 0.6.0, for plan limits: `/spend set plan`; a task pausing at its share
 of the 5-hour limit, logged as stopped at the plan limit; "Allow another" and
 "Finish on Sonnet"; a `/spend` task held to its share; counting from the new
 window after a reset; no pause without a subscription, from the start or after a
-change of plan mid-task; `/spend set window`; the extra setup question.
+change of plan mid-task; `/spend set window`; the extra setup question; a reset
+that opens above where the task started; the share a task started with after the
+setting changes; a discount dropped in setup; and, at both the task and the plan
+question, that a subagent on Opus does not get a Haiku chat offered Sonnet.
 
 ## 4. Known gaps in automated coverage
 

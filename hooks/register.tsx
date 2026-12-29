@@ -72,7 +72,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-5" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-8" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-9" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
@@ -441,6 +441,8 @@ function taskOf(
     reread: 0,
     project: null,
     planStart: null,
+    planLast: null,
+    planShare: null,
     planAllow: null,
     cacheRead: 0,
     cacheWrite: 0,
@@ -466,9 +468,11 @@ async function projectOf($: EngineInterface): Promise<string | null> {
 async function planFields(
   $: EngineInterface,
   c: Config,
-): Promise<Pick<Active, "planStart" | "planAllow">> {
-  if (c.windowShare === null) return { planStart: null, planAllow: null };
-  return { planStart: (await fiveHourOf($))?.percent ?? null, planAllow: c.windowShare };
+): Promise<Pick<Active, "planStart" | "planLast" | "planShare" | "planAllow">> {
+  if (c.windowShare === null)
+    return { planStart: null, planLast: null, planShare: null, planAllow: null };
+  const now = (await fiveHourOf($))?.percent ?? null;
+  return { planStart: now, planLast: now, planShare: c.windowShare, planAllow: c.windowShare };
 }
 
 /** A notice outside the terminal, for someone who has walked away. Only when turned on. */
@@ -618,7 +622,15 @@ type Verdict =
   | { kind: "task"; spent: number; limit: number }
   | { kind: "day"; today: number; budget: number }
   | { kind: "period"; total: number; budget: number }
-  | { kind: "plan"; used: number; allow: number; percent: number; resetsAt: string | null };
+  | {
+      kind: "plan";
+      used: number;
+      allow: number;
+      /** The share the task started with: what each further allowance adds. */
+      share: number;
+      percent: number;
+      resetsAt: string | null;
+    };
 
 /** Whether the next model request may go, and if not, which limit is in the way. */
 async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
@@ -632,20 +644,25 @@ async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
     // On a subscription the plan's 5-hour limit is what stops work: has this task used its share of it?
     const w = c.basis === "subscription" && a.planAllow !== null ? await fiveHourOf($) : null;
     if (w && a.planAllow !== null) {
-      if (a.planStart === null || w.percent < a.planStart) {
-        // No reading when the task started, or the window has reset under it: count from here.
+      // With no reading when the task started, or a reading lower than the last one
+      // (the window has reset under the task), the count starts here.
+      const start =
+        a.planStart === null || (a.planLast !== null && w.percent < a.planLast)
+          ? w.percent
+          : a.planStart;
+      if (start !== a.planStart || w.percent !== a.planLast)
         await update($, active, (x) =>
-          x && x.turnId === a.turnId ? { ...x, planStart: w.percent } : x,
+          x && x.turnId === a.turnId ? { ...x, planStart: start, planLast: w.percent } : x,
         );
-      } else if (w.percent - a.planStart >= a.planAllow) {
+      if (w.percent - start >= a.planAllow)
         return {
           kind: "plan",
-          used: w.percent - a.planStart,
+          used: w.percent - start,
           allow: a.planAllow,
+          share: a.planShare ?? a.planAllow,
           percent: w.percent,
           resetsAt: w.resetsAt,
         };
-      }
     }
   }
   const t = await read($, totals);
@@ -678,6 +695,18 @@ const dollarsIn = (s: string): number | null => {
   return m ? Number(m[1]) : null;
 };
 
+/**
+ * Whether the main chat is already on Sonnet or Haiku, so "Finish on Sonnet"
+ * would save nothing or move it up. A hand-off changes the main chat only, so
+ * it is the main chat's model that counts: the model the task was handed to,
+ * else the one its last request asked for. The request that met the limit may
+ * be a subagent's, and its model is used only when nothing else is known.
+ */
+async function isOnCheapModel($: EngineInterface, model: string): Promise<boolean> {
+  const main = (await read($, active))?.model ?? (await read($, last))?.model ?? model;
+  return /sonnet|haiku/i.test(main);
+}
+
 /** Asks the person what to do about the limit in the way. 'stop' ends this step. */
 async function resolveGate(
   $: EngineInterface,
@@ -697,8 +726,7 @@ async function resolveGate(
     // The person is about to be shown this limit. From here it no longer follows
     // the estimate, so their answer applies to the figure they saw.
     await update($, active, (x) => (x ? { ...x, isAutoLimit: false, limit: v.limit } : x));
-    // A task already handed to Sonnet is on a cheap model, whatever the request asked for.
-    const isCheap = /sonnet|haiku/i.test((await read($, active))?.model ?? model);
+    const isCheap = await isOnCheapModel($, model);
     const bump = Math.max(0.5, round2(v.limit * 0.5));
     const third = isCheap ? "Add $5" : `Finish on Sonnet (+${m(bump)})`;
     void tell($, c, `Cost Guard: a task is waiting at its ${m(v.limit)} limit.`);
@@ -726,9 +754,9 @@ async function resolveGate(
   }
   if (v.kind === "plan") {
     const when = whenOf(v.resetsAt, await $.clock.now());
-    const isCheap = /sonnet|haiku/i.test((await read($, active))?.model ?? model);
+    const isCheap = await isOnCheapModel($, model);
     // Each answer allows the share again, as "Add $1" adds a fixed amount.
-    const step = c.windowShare ?? v.allow;
+    const step = v.share;
     const more = `Allow another ${step}%`;
     void tell(
       $,
@@ -1036,7 +1064,12 @@ async function runSetup($: EngineInterface): Promise<string> {
       );
       c.basis = "discount";
       c.discountPct = Math.min(95, Math.max(0, pct ?? 0));
-    } else c.basis = pay.startsWith("Subscription") ? "subscription" : "list";
+    } else if (pay.startsWith("Subscription")) c.basis = "subscription";
+    else {
+      // List prices were chosen: a discount on record is given up, not kept for later.
+      c.basis = "list";
+      c.discountPct = 0;
+    }
 
     if (c.basis === "subscription") {
       const share = amountOf(

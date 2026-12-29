@@ -92,7 +92,11 @@ export type Active = {
   project: string | null;
   /** How full the plan's 5-hour limit was when the task started, in percent; null off a subscription or with no reading yet. */
   planStart: number | null;
-  /** How many percentage points of that limit the task may use before it pauses; null for no pause. */
+  /** The last reading of that limit. A lower one means the window has reset. */
+  planLast: number | null;
+  /** The share of that limit one task was allowed when this one started, in percentage points; null for no pause. */
+  planShare: number | null;
+  /** How many percentage points the task may use before it pauses: the share, plus what was allowed at pauses. */
   planAllow: number | null;
   /** Input tokens across every request of the task, subagents included: read from the cache, written to it, and neither. */
   cacheRead: number;
