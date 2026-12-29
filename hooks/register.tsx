@@ -1708,6 +1708,9 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
   );
 }
 
+/** The most days /spend prune takes: far more than any ledger holds, and still a date when counted back. */
+const PRUNE_MAX_DAYS = 36_500;
+
 /**
  * /spend prune <days>: removes tasks older than that from the ledger, after
  * asking. What the days cost in all, and what estimates have learned, are kept
@@ -1715,10 +1718,16 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
  */
 async function pruneCommand($: EngineInterface, typed: string | undefined): Promise<string> {
   const days = /^\d+$/.test(typed ?? "") ? Number(typed) : 0;
-  if (!Number.isSafeInteger(days) || days < 1)
-    return "Give a whole number of days, for example /spend prune 90. It removes tasks older than that from the ledger, after asking.";
-  const before = dayBefore(await $.clock.now(), days);
-  const found = await pruneLedger($, before, true);
+  const before = days >= 1 && days <= PRUNE_MAX_DAYS ? dayBefore(await $.clock.now(), days) : "";
+  // The day is compared as text with each task's. One that is not a date would sort
+  // after every task there is, and so remove them all.
+  if (!/^\d{4}-\d\d-\d\d$/.test(before))
+    return `Give a whole number of days, up to ${PRUNE_MAX_DAYS}, for example /spend prune 90. It removes tasks older than that from the ledger, after asking.`;
+  const files = (n: number) => `${n} ledger file${n === 1 ? "" : "s"} could not be`;
+  const found = await pruneLedger($, before, true).catch(() => null);
+  // The number put to the person must be the whole of it. With a file unread, it is not.
+  if (!found || found.failed > 0)
+    return `${found ? `${files(found.failed)} read` : "The ledger's folder could not be read"}, so nothing was removed. Try /spend prune again.`;
   const tasks = (n: number) => `${n} task${n === 1 ? "" : "s"}`;
   if (found.removed === 0)
     return `No tasks are older than ${days} days, so there is nothing to remove.`;
@@ -1730,12 +1739,13 @@ async function pruneCommand($: EngineInterface, typed: string | undefined): Prom
     )
     .catch(() => null);
   if (ans !== yes) return "Nothing was removed.";
-  const done = await pruneLedger($, before, false);
+  const done = await pruneLedger($, before, false).catch(() => null);
+  if (!done) return "The ledger's folder could not be read, so nothing was removed.";
   const failed =
     done.failed > 0
-      ? ` ${done.failed} ledger file${done.failed === 1 ? "" : "s"} could not be changed and ${done.failed === 1 ? "was" : "were"} left as ${done.failed === 1 ? "it was" : "they were"}.`
-      : "";
-  return `Removed ${tasks(done.removed)} older than ${days} days. ${done.kept} ${done.kept === 1 ? "is" : "are"} kept.${failed} A dashboard or export saved earlier still holds them until it is saved again.`;
+      ? ` ${files(done.failed)} changed, and every task in ${done.failed === 1 ? "it" : "them"} is still there.`
+      : ` ${done.kept} ${done.kept === 1 ? "is" : "are"} kept.`;
+  return `Removed ${tasks(done.removed)} older than ${days} days.${failed} A dashboard or export saved earlier still holds what it held until it is saved again.`;
 }
 
 /** Where the last finished task's money went, in a few lines. */

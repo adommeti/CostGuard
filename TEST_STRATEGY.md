@@ -271,7 +271,10 @@ it is and still counted; a prune that removes three old tasks from four files,
 deleting the two it empties, rewriting the one that mixes old and new, and
 leaving the fourth untouched down to a line that is no task; an answer of no,
 and no answer; nothing old enough; days given as nothing, `0`, `1,000` and a
-word; a task logged by another session between the prune's read and its write.
+word; a task logged by another session between the prune's read and its write; a
+number of days too large to count back to a date; a line with a day that is no
+task; files that carry no version, left whole; a ledger that cannot be read,
+with nothing asked.
 
 ## 4. Known gaps in automated coverage
 

@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 243 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 246 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -364,8 +364,10 @@ Listed in `TEST_STRATEGY.md` section 4.
 - `/spend prune <days>` removes tasks older than that from the ledger. It says
   how many, asks first, and cannot be undone. It removes only those tasks: a
   task logged while it runs is kept, and so is any line that is not a task.
-  Daily totals and what estimates have learned are not touched. Covered by hook
-  tests; not run against a real ledger.
+  Daily totals and what estimates have learned are not touched. If any ledger
+  file cannot be read, nothing is asked and nothing removed; a file that cannot
+  be changed safely is left whole and the reply says so. Covered by hook tests;
+  not run against a real ledger.
 
 ### 0.5.2
 

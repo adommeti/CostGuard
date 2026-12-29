@@ -91,10 +91,15 @@ const MONTHLY = /^ledger-(\d{4}-\d\d)(?:-(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ))?\.js
  * written. With `since`, months that ended before that day are left out; the
  * earlier releases' files say nothing of their dates and are always given.
  */
-async function ledgerNames($: EngineInterface, dir: string, since?: string): Promise<string[]> {
-  const names = (await $.fs.list(dir).catch(() => []))
-    .filter((f) => f.kind === "file")
-    .map((f) => f.name);
+async function ledgerNames(
+  $: EngineInterface,
+  dir: string,
+  since?: string,
+  isStrict = false,
+): Promise<string[]> {
+  // A reader makes do with what it can list. A prune must see every file or none.
+  const listed = isStrict ? await $.fs.list(dir) : await $.fs.list(dir).catch(() => []);
+  const names = listed.filter((f) => f.kind === "file").map((f) => f.name);
   const months = names
     .map((name) => ({ name, at: MONTHLY.exec(name) }))
     .filter((x) => x.at && (!since || x.at[1]! >= since.slice(0, 7)))
@@ -128,12 +133,21 @@ export async function readLedger<T>($: EngineInterface, since?: string): Promise
   }
 }
 
-/** The day of the task a line of a ledger holds; null for a line that is no task. */
+/**
+ * The day of the task a line of a ledger holds; null for a line that is no
+ * task. A task has a day written as a date, a kind and a cost: a line with a
+ * day and nothing else of a task is somebody's note, and is not ours to remove.
+ */
 function dayOfLine(line: string): string | null {
   try {
-    const row: unknown = JSON.parse(line);
-    const at = row && typeof row === "object" ? (row as { day?: unknown }).day : undefined;
-    return typeof at === "string" ? at : null;
+    const row = JSON.parse(line) as { day?: unknown; kind?: unknown; actual?: unknown } | null;
+    if (!row || typeof row !== "object") return null;
+    const isTask =
+      typeof row.day === "string" &&
+      /^\d{4}-\d\d-\d\d$/.test(row.day) &&
+      typeof row.kind === "string" &&
+      typeof row.actual === "number";
+    return isTask ? (row.day as string) : null;
   } catch {
     return null;
   }
@@ -141,11 +155,13 @@ function dayOfLine(line: string): string | null {
 
 /**
  * Removes from the ledger every task from before a day, at the person's asking,
- * or with `isDry` only counts them. Each file is written back on the condition
- * that nobody has written it meanwhile, so a task logged while this runs is
- * kept, and so is every line that is not a task from before that day (ADR-010).
- * A file with nothing left is removed. `failed` counts files that could not be
- * changed and were left as they were.
+ * or with `isDry` only counts them. It removes nothing else, and risks nothing
+ * else (ADR-010): each file is changed only on the condition that nobody has
+ * written it since it was read, so a task logged while this runs is kept. A
+ * file that reports no version cannot be changed on that condition and is left
+ * alone. A file with nothing left is removed. `failed` counts files that could
+ * not be read or changed and were left as they were. Rejects when the ledger's
+ * folder cannot be listed, since a prune must see every file or none.
  */
 export async function pruneLedger(
   $: EngineInterface,
@@ -154,35 +170,32 @@ export async function pruneLedger(
 ): Promise<{ removed: number; kept: number; failed: number }> {
   const dir = await dataDir($);
   const sum = { removed: 0, kept: 0, failed: 0 };
-  for (const name of await ledgerNames($, dir)) {
+  for (const name of await ledgerNames($, dir, undefined, true)) {
     const path = `${dir}/${name}`;
-    if (!(await $.fs.exists(path).catch(() => false))) continue;
     let isDone = false;
-    for (let tries = 0; tries < APPEND_TRIES && !isDone; tries += 1) {
-      try {
+    try {
+      if (!(await $.fs.exists(path))) continue;
+      for (let tries = 0; tries < APPEND_TRIES && !isDone; tries += 1) {
         const st = await $.fs.stat(path);
         const lines = String(await $.fs.read(path)).split("\n");
         // A line that is no task is never removed: nobody asked for that.
         const stay = lines.filter((line) => !((dayOfLine(line) ?? before) < before));
         const gone = lines.length - stay.length;
-        const left = stay.filter((line) => dayOfLine(line) !== null).length;
         if (gone > 0 && !isDry) {
-          const isEmpty = !stay.some((line) => line.trim());
-          const isChanged =
-            st.version === undefined
-              ? (await (isEmpty ? $.fs.remove(path) : $.fs.write(path, stay.join("\n"))), true)
-              : isEmpty
-                ? (await $.fs.remove(path, { ifVersion: st.version })).isDeleted
-                : (await $.fs.write(path, stay.join("\n"), { ifVersion: st.version })).isSet;
+          // With no version there is nothing to make the change conditional on.
+          if (st.version === undefined) break;
+          const isChanged = stay.some((line) => line.trim())
+            ? (await $.fs.write(path, stay.join("\n"), { ifVersion: st.version })).isSet
+            : (await $.fs.remove(path, { ifVersion: st.version })).isDeleted;
           // Written by someone else meanwhile: read it again and start over.
           if (!isChanged) continue;
         }
         sum.removed += gone;
-        sum.kept += left;
+        sum.kept += stay.filter((line) => dayOfLine(line) !== null).length;
         isDone = true;
-      } catch {
-        break;
       }
+    } catch {
+      // Left as it was.
     }
     if (!isDone) sum.failed += 1;
   }

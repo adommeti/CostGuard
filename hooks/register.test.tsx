@@ -4493,7 +4493,7 @@ const mixedLedgers = () => ({
 
 test("/spend prune asks, then removes tasks older than the days given and nothing else", async ($, on) => {
   const w = world(on, ["Remove them"]);
-  const f = folder(on, mixedLedgers());
+  const f = versioned(on, mixedLedgers()).f;
   const out = (await $.command.run(spend("prune 30"))).text;
   // Thirty days before 24 November is 25 October.
   expect(w.asked[0]).toContain("3 tasks from before 2025-10-25");
@@ -4510,7 +4510,7 @@ test("/spend prune asks, then removes tasks older than the days given and nothin
 
 test("/spend prune removes nothing when the answer is no, or there is none", async ($, on) => {
   const w = world(on, ["Keep them"]);
-  const f = folder(on, mixedLedgers());
+  const f = versioned(on, mixedLedgers()).f;
   expect((await $.command.run(spend("prune 30"))).text).toContain("Nothing was removed");
   // The second time nobody answers.
   expect((await $.command.run(spend("prune 30"))).text).toContain("Nothing was removed");
@@ -4520,7 +4520,7 @@ test("/spend prune removes nothing when the answer is no, or there is none", asy
 
 test("/spend prune says so when nothing is old enough, and asks nothing", async ($, on) => {
   const w = world(on, ["Remove them"]);
-  const f = folder(on, mixedLedgers());
+  const f = versioned(on, mixedLedgers()).f;
   expect((await $.command.run(spend("prune 365"))).text).toContain(
     "No tasks are older than 365 days",
   );
@@ -4530,8 +4530,9 @@ test("/spend prune says so when nothing is old enough, and asks nothing", async 
 
 test("/spend prune needs a whole number of days, and other words after prune are a task", async ($, on) => {
   const w = world(on, ["Remove them"]);
-  const f = folder(on, mixedLedgers());
-  for (const typed of ["prune", "prune 0", "prune 1,000", "prune ninety"])
+  const f = versioned(on, mixedLedgers()).f;
+  // A number of days too large to be a date would otherwise match every task there is.
+  for (const typed of ["prune", "prune 0", "prune 1,000", "prune ninety", "prune 999999999"])
     expect((await $.command.run(spend(typed))).text).toContain("whole number of days");
   expect((await $.command.run(spend("prune the dead feature flags"))).text).toContain(
     "Estimate for this",
@@ -4558,4 +4559,38 @@ test("a task logged while old ones are being removed is kept", async ($, on) => 
   await $.command.run(spend("prune 30"));
   expect(reads).toBe(1);
   expect(d.f[path]).toBe(`${kept}\n${theirs}\n`);
+});
+
+test("a line that has a day and is no task is not pruned", async ($, on) => {
+  world(on, ["Remove them"]);
+  const note = '{"day":"2025-01-01","note":"imported from the old machine"}';
+  const blank = '{"day":"","actual":1,"kind":"code"}';
+  const path = `${DATA}/ledger-2025-01.jsonl`;
+  const old = logged({ day: "2025-01-05", actual: 3 });
+  const f = versioned(on, { [path]: `${note}\n${blank}\n${old}\n` }).f;
+  expect((await $.command.run(spend("prune 30"))).text).toContain("Removed 1 task ");
+  expect(f[path]).toBe(`${note}\n${blank}\n`);
+});
+
+test("a ledger that cannot be written on a condition is not pruned", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  // This folder's files carry no version, so a write cannot be made to depend on one.
+  const f = folder(on, mixedLedgers());
+  const out = (await $.command.run(spend("prune 30"))).text;
+  expect(out).toContain("could not be changed");
+  expect(out).toContain("Removed 0 tasks");
+  expect(f).toEqual(mixedLedgers());
+  expect(w.asked.length).toBe(1);
+});
+
+test("with a ledger that cannot be read, nothing is asked and nothing is removed", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  const d = versioned(on, mixedLedgers());
+  d.failRead = `${DATA}/ledger-2025-09.jsonl`;
+  const out = (await $.command.run(spend("prune 30"))).text;
+  // The count to confirm would leave that file out: no question is put on a partial count.
+  expect(out).toContain("could not be read");
+  expect(out).toContain("nothing was removed");
+  expect(w.asked.length).toBe(0);
+  expect(d.f).toEqual(mixedLedgers());
 });
