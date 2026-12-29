@@ -142,6 +142,9 @@ Team reporting is out of scope (section 8).
 
 - FR-26: Each task is logged with the project folder the session was started in.
   Reports show the last seven days by project.
+- FR-45: Tasks are logged to one ledger file a month. `/spend prune <days>`
+  removes tasks older than that from the ledger, after asking, and removes
+  nothing else. Ledgers written by earlier releases are still read (ADR-010).
 - FR-44: Each task is logged with the git branch checked out in that folder when
   it started. Reports show the last seven days by branch, for the project the
   session is in. No branch is logged with `prompts` off.

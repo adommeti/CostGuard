@@ -65,12 +65,15 @@ import {
   autoLimitOf,
   cacheOf,
   dataDir,
+  dayBefore,
   dayOf,
   dropSample,
   estimate,
   lastDays,
   loadHistory,
+  ledgerPathOf,
   loadTracked,
+  pruneLedger,
   readLedger,
   recentSince,
   saveHistory,
@@ -131,6 +134,7 @@ const HELP = [
   "  /spend export             save the dashboard as an HTML page and open it",
   "  /spend export json | csv  save tasks and daily totals as files for other tools",
   "  /spend learn | forget     use, or stop using, your past chats for estimates",
+  "  /spend prune <days>       remove tasks older than that from the ledger, after asking",
   "  /spend stop               stop watching the current task",
   "All figures are estimates; your bill is the authority.",
   `Prices are from ${TABLE_DATE}. Tips were last gone over on ${REVIEWED.date}, for ${reviewedFor()}.`,
@@ -902,7 +906,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
       ? { subShare: round2(a.subRough / a.rough), topShare: round2(a.topRough / a.rough) }
       : {}),
   };
-  await appendLine($, `${await dataDir($)}/ledger.jsonl`, JSON.stringify(row)).catch(() =>
+  await appendLine($, ledgerPathOf(await dataDir($), row.day), JSON.stringify(row)).catch(() =>
     // Reports are built from the ledger, so a task missing from it is said, not hidden.
     $.ui.toast(
       `Cost Guard could not add that task to its ledger, so reports will not show it (about ${m(actual)}).`,
@@ -1688,7 +1692,8 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
     () => false,
   );
   if (!isMarked) return;
-  const rows = await readLedger<LedgerRow>($);
+  // Last week's tasks are in this month's ledger or the one before.
+  const rows = await readLedger<LedgerRow>($, dayBefore(week.startMs, 8));
   // The seven days that ended on Sunday.
   const d = digestOf(rows, week.startMs - 86_400_000, fmt(c));
   if (d.tasks === 0) return;
@@ -1701,6 +1706,36 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
   $.ui.toast(
     `Cost Guard: last week cost ${m(d.total)} over ${d.tasks} task${d.tasks === 1 ? "" : "s"}. ${more}`,
   );
+}
+
+/**
+ * /spend prune <days>: removes tasks older than that from the ledger, after
+ * asking. What the days cost in all, and what estimates have learned, are kept
+ * elsewhere and are not touched.
+ */
+async function pruneCommand($: EngineInterface, typed: string | undefined): Promise<string> {
+  const days = /^\d+$/.test(typed ?? "") ? Number(typed) : 0;
+  if (!Number.isSafeInteger(days) || days < 1)
+    return "Give a whole number of days, for example /spend prune 90. It removes tasks older than that from the ledger, after asking.";
+  const before = dayBefore(await $.clock.now(), days);
+  const found = await pruneLedger($, before, true);
+  const tasks = (n: number) => `${n} task${n === 1 ? "" : "s"}`;
+  if (found.removed === 0)
+    return `No tasks are older than ${days} days, so there is nothing to remove.`;
+  const yes = "Remove them";
+  const ans = await $.ui
+    .ask(
+      `Cost Guard: remove ${tasks(found.removed)} from before ${before} from the ledger? This cannot be undone. Daily totals, and what estimates have learned, are kept.`,
+      { options: [yes, "Keep them"], header: "Prune" },
+    )
+    .catch(() => null);
+  if (ans !== yes) return "Nothing was removed.";
+  const done = await pruneLedger($, before, false);
+  const failed =
+    done.failed > 0
+      ? ` ${done.failed} ledger file${done.failed === 1 ? "" : "s"} could not be changed and ${done.failed === 1 ? "was" : "were"} left as ${done.failed === 1 ? "it was" : "they were"}.`
+      : "";
+  return `Removed ${tasks(done.removed)} older than ${days} days. ${done.kept} ${done.kept === 1 ? "is" : "are"} kept.${failed} A dashboard or export saved earlier still holds them until it is saved again.`;
 }
 
 /** Where the last finished task's money went, in a few lines. */
@@ -2156,6 +2191,9 @@ export const register: Register = (on, options) => {
     const lim = /^limit(?:\s+(\$?\d+(?:\.\d+)?\$?|off|none))?$/i.exec(args);
     if (lim) return say(await limitNow($, lim[1]));
     if (word === "why") return say(await whyLast($));
+    // "/spend prune 90". More words after "prune" are a task.
+    const prune = /^prune(?:\s+(\S+))?$/i.exec(args);
+    if (prune) return say(await pruneCommand($, prune[1]));
     // "/spend tips", or one kind turned off or brought back. Other words after "tips" are a task.
     const tips = /^tips(?:\s+(reset|off)(?:\s+(\S+))?)?$/i.exec(args);
     if (tips) return say(await tipsCommand($, tips[1]?.toLowerCase(), tips[2]));

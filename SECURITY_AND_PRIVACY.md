@@ -56,12 +56,12 @@ Guard adds a second, smaller request; it adds no new recipient.
 
 ## 5. Data stored locally
 
-| Data                                | Location                                                      | Contains prompt text                         |
-| ----------------------------------- | ------------------------------------------------------------- | -------------------------------------------- |
-| Settings, totals, history, counters | Claude Code's plugin store                                    | No                                           |
-| Ledger                              | `~/.claude/cost-guard/ledger.jsonl`                           | Yes: the first 160 characters of each prompt |
-| Earlier parts of the ledger         | `ledger-<time>.jsonl`, `ledger.jsonl.old`, in the same folder | Yes: the same                                |
-| Dashboard                           | `~/.claude/cost-guard/dashboard.html`                         | Yes: the same openings, for recent tasks     |
+| Data                                                       | Location                                                                      | Contains prompt text                         |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------- |
+| Settings, totals, history, counters                        | Claude Code's plugin store                                                    | No                                           |
+| Ledger                                                     | `~/.claude/cost-guard/ledger-<year>-<month>.jsonl`, one file a month          | Yes: the first 160 characters of each prompt |
+| Ledgers from before the monthly files, and files set aside | `ledger.jsonl`, `ledger.jsonl.old`, `ledger-<time>.jsonl`, in the same folder | Yes: the same                                |
+| Dashboard                                                  | `~/.claude/cost-guard/dashboard.html`                                         | Yes: the same openings, for recent tasks     |
 
 The exports (`export.json`, `tasks.csv`) hold the same rows as the ledger. From
 0.5.0 each row also holds the full path of the project folder, which can name a
@@ -79,7 +79,9 @@ reply is kept in the transcript, and in a log where a script runs it.
 The ledger, the dashboard and the exports are the only places prompt text is
 kept. Past 3 MB the ledger is set aside under a name that says when, and a fresh
 one started; nothing removes the files set aside. Treat them all like the
-transcripts they summarise. Deleting the files clears them.
+transcripts they summarise. Deleting the files clears them, and
+`/spend prune <days>` removes every task older than that from all of them, after
+asking. A dashboard or export saved before a prune still holds what it held.
 
 `/spend set prompts off` stops prompt text being kept at all. From then on a
 task is logged by its kind and size ("small code task") in place of its prompt,

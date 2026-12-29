@@ -490,16 +490,23 @@ async function until(isDone: () => boolean): Promise<void> {
 
 /** A ledger kept in memory, and a home folder. */
 function disk(on: any) {
-  const d = { ledger: "" };
-  // The one file kept is the ledger. Nothing else is there to be read.
-  const isLedger = (e: any) => String(e.path).endsWith("/ledger.jsonl");
+  // `name` is the month's file the ledger was last written as.
+  const d = { ledger: "", name: "" };
+  // The one file kept is the ledger for the month. Nothing else is there to be read.
+  const isLedger = (e: any) => /\/ledger-\d{4}-\d\d\.jsonl$/.test(String(e.path));
   on("fs.exists", (_: unknown, e: any) => ({ value: isLedger(e) && d.ledger !== "" }));
   on("fs.read", (_: unknown, e: any) => ({ value: isLedger(e) ? d.ledger : "" }));
   on("fs.stat", () => ({
     value: { kind: "file" as const, size: d.ledger.length, mtimeMs: 0, isLink: false },
   }));
+  on("fs.list", () => ({
+    value: d.name
+      ? [{ kind: "file" as const, name: d.name, size: d.ledger.length, mtimeMs: 0, isLink: false }]
+      : [],
+  }));
   on("fs.write", (_: unknown, e: any) => {
     d.ledger = String(e.text ?? e.content ?? "");
+    if (isLedger(e)) d.name = String(e.path).slice(String(e.path).lastIndexOf("/") + 1);
     return { value: undefined };
   });
   on("env.get", () => ({ value: "/Users/me" }));
@@ -586,7 +593,6 @@ test("session costs stored before 0.4.1 are read as dollars in the cost basis", 
 test("/spend learn and /spend forget leave what was learned from tracked tasks", async ($, on) => {
   const w = world(on);
   disk(on);
-  on("fs.list", () => ({ value: [] }));
   w.store.config = { taskLimit: null };
   await $.turn.start({ turnId: "t1", text: "fix the bug" });
   await step($, 0);
@@ -732,11 +738,28 @@ function folder(on: any, start: Record<string, string> = {}) {
     f[e.path] = String(e.text ?? e.content ?? "");
     return { value: undefined };
   });
+  on("fs.list", (_: unknown, e: any) => ({
+    value: Object.keys(f)
+      .filter((p) => p.slice(0, p.lastIndexOf("/")) === e.path)
+      .map((p) => ({
+        kind: "file" as const,
+        name: p.slice(p.lastIndexOf("/") + 1),
+        size: f[p]!.length,
+        mtimeMs: 0,
+        isLink: false,
+      })),
+  }));
+  on("fs.remove", (_: unknown, e: any) => {
+    delete f[e.path];
+    return { value: undefined };
+  });
   on("env.get", () => ({ value: "/Users/me" }));
   on("process.run", () => ({ value: { code: 0, stdout: "", stderr: "" } as never }));
   return f;
 }
 const DATA = "/Users/me/.claude/cost-guard";
+/** Where a task finished on the tests' day is logged: the ledger for November 2025. */
+const MONTH = `${DATA}/ledger-2025-11.jsonl`;
 
 test("a task is logged with its project, and the week is shown by project", async ($, on) => {
   const w = world(on);
@@ -745,7 +768,7 @@ test("a task is logged with its project, and the week is shown by project", asyn
   await $.turn.start({ turnId: "t1", text: "fix the bug" });
   await step($, 0);
   await finish($);
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"project":"/Users/me/work/billing"');
+  expect(f[MONTH]).toContain('"project":"/Users/me/work/billing"');
   await $.command.run(spend("report"));
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
   // Only the folder's own name is shown.
@@ -770,7 +793,7 @@ test("the report says how much input came from the cache and what that saved", a
   await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
   await step($, 0);
   await finish($);
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"saved":0.76');
+  expect(f[MONTH]).toContain('"saved":0.76');
   await $.command.run(spend("report"));
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
   expect(
@@ -852,7 +875,7 @@ test("a prices file corrects a rate, and a bad one is set aside", async ($, on) 
   await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
   await step($, 0);
   await finish($);
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"saved":1.52');
+  expect(f[MONTH]).toContain('"saved":1.52');
   await $.command.run(spend("report"));
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
   expect(await ui.find({ type: "Text", text: /your own prices file/ })).toBeTruthy();
@@ -864,7 +887,7 @@ test("a prices file corrects a rate, and a bad one is set aside", async ($, on) 
   await $.turn.start({ turnId: "t2", text: "carry on with the refactor" });
   await step($, 0, "t2");
   await finish($, "t2");
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"saved":0.76'); // built-in rates again
+  expect(f[MONTH]).toContain('"saved":0.76'); // built-in rates again
 });
 
 test("a model the price table does not know is named in the report", async ($, on) => {
@@ -1496,7 +1519,7 @@ test("a task is logged with the session it ran in", async ($, on) => {
   await $.turn.start({ turnId: "t1", text: "fix the bug" });
   await step($, 0);
   await finish($);
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"session":"s1"');
+  expect(f[MONTH]).toContain('"session":"s1"');
   await $.command.run(spend("export json"));
   expect(JSON.parse(f[`${DATA}/export.json`] ?? "{}").tasks[0].session).toBe("s1");
 });
@@ -1609,7 +1632,7 @@ test("on a subscription, a task that has used its share of the 5-hour limit paus
   ]);
   expect(w.modelCalls).toBe(2);
   await finish($);
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"stoppedBy":"plan"');
+  expect(f[MONTH]).toContain('"stoppedBy":"plan"');
   await $.command.run(spend("export csv"));
   expect(f[`${DATA}/tasks.csv`]).toContain("paused at plan limit");
 });
@@ -3188,6 +3211,14 @@ function versioned(on: any, start: Record<string, string> = {}) {
     delete d.v[e.from];
     return { value: undefined };
   });
+  on("fs.remove", (_: unknown, e: any) => {
+    const at = d.v[e.path] ?? 0;
+    if (e.ifVersion !== undefined && e.ifVersion !== at)
+      return { value: { isDeleted: false, version: at } };
+    delete d.f[e.path];
+    delete d.v[e.path];
+    return { value: e.ifVersion === undefined ? undefined : { isDeleted: true, version: 0 } };
+  });
   on("fs.list", (_: unknown, e: any) => ({
     value: Object.keys(d.f)
       .filter((p) => p.slice(0, p.lastIndexOf("/")) === e.path)
@@ -3197,7 +3228,9 @@ function versioned(on: any, start: Record<string, string> = {}) {
   on("process.run", () => ({ value: { code: 0, stdout: "", stderr: "" } as never }));
   return d;
 }
-const LEDGER = `${DATA}/ledger.jsonl`;
+const LEDGER = MONTH;
+/** Where releases before 0.6.0 kept everything, and the one earlier file they kept. */
+const OLD_LEDGER = `${DATA}/ledger.jsonl`;
 
 /** One task from start to finish: a single request at $1.20. */
 async function oneTask($: any): Promise<void> {
@@ -3236,12 +3269,12 @@ test("a ledger past 3 MB is set aside under a name of its own, and an earlier on
   const w = world(on);
   const earliest = `${logged({ actual: 1, text: "from long ago" })}\n`;
   const big = `${logged({ actual: 2, text: "x".repeat(3_000_001) })}\n`;
-  const d = versioned(on, { [`${LEDGER}.old`]: earliest, [LEDGER]: big });
+  const d = versioned(on, { [`${OLD_LEDGER}.old`]: earliest, [LEDGER]: big });
   w.store.config = { taskLimit: null };
   await oneTask($);
-  expect(d.f[`${LEDGER}.old`]).toBe(earliest);
+  expect(d.f[`${OLD_LEDGER}.old`]).toBe(earliest);
   // Named for when it was set aside: 2025-11-24 at 16:00 UTC.
-  expect(d.f[`${DATA}/ledger-2025-11-24T16-00-00Z.jsonl`]).toBe(big);
+  expect(d.f[`${DATA}/ledger-2025-11-2025-11-24T16-00-00Z.jsonl`]).toBe(big);
   expect(d.f[LEDGER]!.trim().split("\n").length).toBe(1);
   expect(d.f[LEDGER]).toContain('"text":"fix the bug"');
 });
@@ -3249,7 +3282,7 @@ test("a ledger past 3 MB is set aside under a name of its own, and an earlier on
 test("the report and the export count tasks from ledgers that were set aside", async ($, on) => {
   world(on);
   const d = versioned(on, {
-    [`${LEDGER}.old`]: `${logged({ actual: 1, tier: "opus" })}\n`,
+    [`${OLD_LEDGER}.old`]: `${logged({ actual: 1, tier: "opus" })}\n`,
     [`${DATA}/ledger-2025-11-20T10-00-00Z.jsonl`]: `${logged({ actual: 2, tier: "opus" })}\n`,
     [LEDGER]: `${logged({ actual: 2.4, tier: "opus" })}\n`,
   });
@@ -3278,7 +3311,7 @@ test("two sessions setting a large ledger aside in the same second keep all of i
   const big = `${logged({ actual: 2, text: "x".repeat(3_000_001) })}\n`;
   const d = versioned(on, { [LEDGER]: big });
   w.store.config = { taskLimit: null };
-  const aside = `${DATA}/ledger-2025-11-24T16-00-00Z.jsonl`;
+  const aside = `${DATA}/ledger-2025-11-2025-11-24T16-00-00Z.jsonl`;
   const theirs = `${logged({ actual: 7.7, text: "the other session's task" })}\n`;
   // Both sessions saw the ledger was large. The other one moves it first and starts a fresh one.
   d.afterStat = () => {
@@ -4325,7 +4358,7 @@ async function loggedTask($: any, f: Record<string, string>): Promise<string> {
   await $.turn.start({ turnId: "t1", text: "fix the bug" });
   await step($, 0);
   await finish($);
-  return f[`${DATA}/ledger.jsonl`] ?? "";
+  return f[MONTH] ?? "";
 }
 
 test("a task is logged with the branch that was checked out when it started", async ($, on) => {
@@ -4357,7 +4390,7 @@ test("no branch is logged outside a repository, or with no branch checked out", 
   await $.turn.start({ turnId: "t2", text: "fix the bug" });
   await step($, 0, "t2");
   await finish($, "t2");
-  expect(f[`${DATA}/ledger.jsonl`]).not.toContain('"branch"');
+  expect(f[MONTH]).not.toContain('"branch"');
 });
 
 test("with prompts off, no branch is logged", async ($, on) => {
@@ -4404,8 +4437,8 @@ test("where the settings cannot be read as a task starts, the branch is not read
   w.failGet = null;
   await step($, 0);
   await finish($);
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"actual":1.2');
-  expect(f[`${DATA}/ledger.jsonl`]).not.toContain("acme");
+  expect(f[MONTH]).toContain('"actual":1.2');
+  expect(f[MONTH]).not.toContain("acme");
 });
 
 test("a git file too large to be what it should be is not read for a branch", async ($, on) => {
@@ -4414,4 +4447,115 @@ test("a git file too large to be what it should be is not read for a branch", as
   const f = folder(on, { [`${ROOT}/.git/HEAD`]: `ref: refs/heads/${"x".repeat(5000)}\n` });
   w.store.config = { taskLimit: null };
   expect(await loggedTask($, f)).not.toContain('"branch"');
+});
+
+// ---------------------------------------------------------------- 0.6.0: a ledger a month, and pruning
+
+test("a finished task is written to the ledger for its month, and a new month starts a new file", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.store.config = { taskLimit: null };
+  await loggedTask($, f);
+  expect(f[MONTH]).toContain('"day":"2025-11-24"');
+  expect(f[OLD_LEDGER]).toBe(undefined);
+  // Ten days on it is December.
+  w.now += 10 * DAY;
+  await $.turn.start({ turnId: "t2", text: "fix the bug" });
+  await step($, 0, "t2");
+  await finish($, "t2");
+  expect(f[`${DATA}/ledger-2025-12.jsonl`]).toContain('"day":"2025-12-04"');
+  expect(f[MONTH]!.trim().split("\n").length).toBe(1);
+});
+
+test("a ledger from before the monthly files is left where it is, and still counted", async ($, on) => {
+  const w = world(on);
+  const before = `${logged({ actual: 2, tier: "opus" })}\n`;
+  const f = folder(on, { [OLD_LEDGER]: before });
+  w.store.config = { taskLimit: null };
+  await loggedTask($, f);
+  expect(f[OLD_LEDGER]).toBe(before);
+  // $2.00 from before and $1.20 now.
+  expect((await $.command.run(spend("report text"))).text).toContain(
+    "This week: $3.20 over 2 tasks",
+  );
+});
+
+/** Ledgers holding five tasks: three from long ago, and two recent. One file mixes both. */
+const mixedLedgers = () => ({
+  [OLD_LEDGER]: `${logged({ day: "2025-08-01", actual: 1 })}\n`,
+  [`${DATA}/ledger-2025-09.jsonl`]: `${logged({ day: "2025-09-10", actual: 2 })}\n`,
+  [`${DATA}/ledger-2025-10.jsonl`]: `${[
+    logged({ day: "2025-10-01", actual: 3 }),
+    logged({ day: "2025-10-28", actual: 4 }),
+  ].join("\n")}\n`,
+  [MONTH]: `${logged({ day: "2025-11-20", actual: 5 })}\nnot a task\n`,
+});
+
+test("/spend prune asks, then removes tasks older than the days given and nothing else", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  const f = folder(on, mixedLedgers());
+  const out = (await $.command.run(spend("prune 30"))).text;
+  // Thirty days before 24 November is 25 October.
+  expect(w.asked[0]).toContain("3 tasks from before 2025-10-25");
+  expect(w.options[0]).toEqual(["Remove them", "Keep them"]);
+  expect(out).toContain("Removed 3 tasks");
+  expect(out).toContain("2 are kept");
+  // Files with nothing left are gone. The one that mixed old and new keeps its new line.
+  expect(f[OLD_LEDGER]).toBe(undefined);
+  expect(f[`${DATA}/ledger-2025-09.jsonl`]).toBe(undefined);
+  expect(f[`${DATA}/ledger-2025-10.jsonl`]).toBe(`${logged({ day: "2025-10-28", actual: 4 })}\n`);
+  // A file with nothing to remove is not touched, down to the line that is no task.
+  expect(f[MONTH]).toBe(mixedLedgers()[MONTH]);
+});
+
+test("/spend prune removes nothing when the answer is no, or there is none", async ($, on) => {
+  const w = world(on, ["Keep them"]);
+  const f = folder(on, mixedLedgers());
+  expect((await $.command.run(spend("prune 30"))).text).toContain("Nothing was removed");
+  // The second time nobody answers.
+  expect((await $.command.run(spend("prune 30"))).text).toContain("Nothing was removed");
+  expect(w.asked.length).toBe(2);
+  expect(f).toEqual(mixedLedgers());
+});
+
+test("/spend prune says so when nothing is old enough, and asks nothing", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  const f = folder(on, mixedLedgers());
+  expect((await $.command.run(spend("prune 365"))).text).toContain(
+    "No tasks are older than 365 days",
+  );
+  expect(w.asked.length).toBe(0);
+  expect(f).toEqual(mixedLedgers());
+});
+
+test("/spend prune needs a whole number of days, and other words after prune are a task", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  const f = folder(on, mixedLedgers());
+  for (const typed of ["prune", "prune 0", "prune 1,000", "prune ninety"])
+    expect((await $.command.run(spend(typed))).text).toContain("whole number of days");
+  expect((await $.command.run(spend("prune the dead feature flags"))).text).toContain(
+    "Estimate for this",
+  );
+  expect(w.asked.length).toBe(0);
+  expect(f).toEqual(mixedLedgers());
+});
+
+test("a task logged while old ones are being removed is kept", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  const old = logged({ day: "2025-10-01", actual: 3 });
+  const kept = logged({ day: "2025-10-28", actual: 4 });
+  const path = `${DATA}/ledger-2025-10.jsonl`;
+  const d = versioned(on, { [path]: `${old}\n${kept}\n` });
+  // Another session adds a line after the file was read to be pruned, before it is written back.
+  const theirs = logged({ day: "2025-11-24", actual: 7.7, text: "the other session's task" });
+  let reads = 0;
+  w.whileAsked = async () => {
+    d.afterRead = () => {
+      reads += 1;
+      d.put(path, `${d.f[path]}${theirs}\n`);
+    };
+  };
+  await $.command.run(spend("prune 30"));
+  expect(reads).toBe(1);
+  expect(d.f[path]).toBe(`${kept}\n${theirs}\n`);
 });

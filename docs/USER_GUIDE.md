@@ -330,6 +330,13 @@ and what it would save. The note covers Monday to Sunday; `/spend report` covers
 the last seven days, so the two can differ. `/spend set tips off` turns the note
 off with the other tips.
 
+**Keeping the ledger in order.** Tasks are logged to one file a month in
+`~/.claude/cost-guard/`, named `ledger-2026-12.jsonl` and so on. To drop old
+ones, `/spend prune 90` removes every task older than 90 days, after showing how
+many and asking. It cannot be undone. What each day cost in all, and what
+estimates have learned, are kept elsewhere and are not touched; a dashboard or
+export you saved earlier still holds the old tasks until you save it again.
+
 **By project.** Each task is logged with the folder the session was started in,
 and the week is shown by project, by the folder's name. Tasks from before 0.5.0
 have no project.
@@ -396,6 +403,7 @@ be shares of only part of the task.
 | `/spend export`              | The report as an HTML page                                              |
 | `/spend export json` / `csv` | Tasks and daily totals as files for other tools                         |
 | `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates                       |
+| `/spend prune <days>`        | Remove tasks older than that from the ledger, after asking              |
 | `/spend stop`                | Stop watching the current task                                          |
 | `/spend help`                | List the commands, and say how old the prices and tips are              |
 

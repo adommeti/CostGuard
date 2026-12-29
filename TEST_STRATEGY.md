@@ -265,6 +265,14 @@ alone, with tasks that recorded none named beside the rest; the branch as the
 last column of `tasks.csv`; settings that cannot be read as a task starts; a
 `HEAD` too large to be one.
 
+Added in 0.6.0, for a ledger a month and pruning: a task written to its month's
+file and a new month starting a new one; an earlier release's ledger left where
+it is and still counted; a prune that removes three old tasks from four files,
+deleting the two it empties, rewriting the one that mixes old and new, and
+leaving the fourth untouched down to a line that is no task; an answer of no,
+and no answer; nothing old enough; days given as nothing, `0`, `1,000` and a
+word; a task logged by another session between the prune's read and its write.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
