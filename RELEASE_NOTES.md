@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 209 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 257 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -319,6 +319,65 @@ Listed in `TEST_STRATEGY.md` section 4.
   one plain number (`25`, `$25`, `.50`, `20%`), in `/spend set` and in setup,
   and the reply says so otherwise. In setup, a discount that cannot be read now
   changes nothing; before, it switched to a discount of 0%.
+- **Changed by default:** a pause question left unanswered for 60 minutes now
+  stops the task, as closing the question does. Before, it waited without limit.
+  `/spend set unattended <minutes>` changes the wait and
+  `/spend set unattended off` brings back waiting without limit (ADR-011).
+  Covered by hook tests. Not checked in an interactive session: a question
+  cannot be taken off the screen once asked, so it may still be showing after
+  the task has stopped, and the stop message says it no longer does anything.
+- **Changed:** at a task's limit, "Wrap up" takes the place of "Double the
+  limit". It tells the task to stop and say where it got to: what is done, what
+  is not, and the next step. The main chat gets two more requests for that and
+  is then stopped, and the task is logged as stopped at its limit, marked
+  `wrapped`. To double a limit, type the amount under Other. "Wrap up" is also
+  offered at a task's share of the plan limit and at its limits on requests and
+  minutes (ADR-012). Covered by hook tests; not checked in an interactive
+  session.
+- Fixed: an answer to a pause question could land on the wrong task. When a
+  subagent raised the question and its task ended before the answer came, the
+  answer was applied to whatever task was running by then: a dollar added to its
+  limit, or the task stopped. An answer now changes only the task its question
+  was about.
+- `/spend set prompts off` keeps no prompt text and no folder path. A task is
+  logged by its kind and size, and its project by the folder's own name, so the
+  ledger, the dashboard and the exports can be shared or backed up without
+  reading them first. It does not reach back to rows already written, and the
+  reply says how to clear those. On by default, as before. If the settings
+  cannot be read when a task finishes, no prompt text is kept.
+- Fixed: `/spend setup` wrote back every setting as it stood when setup began,
+  so a setting changed in another session while setup was open was undone. Setup
+  now changes only what it asks about.
+- Each task is logged with the git branch checked out when it started, and the
+  report shows the week by branch for the project the session is in, so you can
+  say what a feature branch cost. `tasks.csv` gains a last column, `branch`.
+  This reads one more file than before, the project's `.git/HEAD`, and nothing
+  else of the repository; `SECURITY_AND_PRIVACY.md` section 2 says so. With
+  `prompts` off no branch is logged. Covered by hook tests against a mocked
+  folder, and run once against a real repository (`claude -p`, the mod loaded
+  from its folder) on 2026-12-29, where the task's line carried its branch.
+- Tasks are logged to one ledger file a month, `ledger-<year>-<month>.jsonl`, so
+  each write is of a small file. The `ledger.jsonl` an earlier release wrote is
+  left where it is and still read; nothing is moved or rewritten. Run once in a
+  real session (`claude -p`, the mod loaded from its folder) on 2026-12-29: the
+  month's file was created, and the report counted it with the earlier ledger.
+- `/spend prune <days>` removes tasks older than that from the ledger. It says
+  how many, asks first, and cannot be undone. It removes only those tasks: a
+  task logged while it runs is kept, and so is any line that is not a task.
+  Daily totals and what estimates have learned are not touched. If any ledger
+  file cannot be read, nothing is asked and nothing removed; a file that cannot
+  be changed safely is left whole and the reply says so. Covered by hook tests;
+  not run against a real ledger.
+- A weekly and a monthly budget can both be set: `/spend set weekly 100` and
+  `/spend set monthly 400`. Before, they shared one setting and setting one
+  replaced the other. A task pauses at whichever is reached, and carrying on
+  past one for the day leaves the other in force. The pane shows the pace of
+  each, and what is safe to spend today is the lesser of what they leave.
+  Settings stored before this still load, and are stored the new way from the
+  next change.
+- `/spend set warn 50,80` chooses the shares of a daily or longer budget at
+  which a notice is given, in place of the one at 80%. `off` gives none. Covered
+  by hook tests; not checked in an interactive session.
 
 ### 0.5.2
 

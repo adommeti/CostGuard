@@ -8,18 +8,21 @@ type Money = (n: number) => string;
 
 export function resultOf(t: Report["tasks"][number]): string {
   if (t.isStopped && t.stoppedBy === "cancelled") return "not started";
-  if (t.isStopped)
-    return t.stoppedBy === "day"
-      ? "paused at daily budget"
-      : t.stoppedBy === "period"
-        ? "paused at longer budget"
-        : t.stoppedBy === "plan"
-          ? "paused at plan limit"
-          : t.stoppedBy === "steps"
-            ? "paused at request limit"
-            : t.stoppedBy === "minutes"
-              ? "paused at time limit"
-              : "paused at limit";
+  if (t.isStopped) {
+    const at =
+      t.stoppedBy === "day"
+        ? "paused at daily budget"
+        : t.stoppedBy === "period"
+          ? "paused at longer budget"
+          : t.stoppedBy === "plan"
+            ? "paused at plan limit"
+            : t.stoppedBy === "steps"
+              ? "paused at request limit"
+              : t.stoppedBy === "minutes"
+                ? "paused at time limit"
+                : "paused at limit";
+    return t.wrapped ? `${at}, wrapped up` : at;
+  }
   return t.isAborted ? "cut short" : "finished";
 }
 
@@ -92,6 +95,10 @@ export function reportText(r: Report, usd: Money): string {
           ...split(
             "By effort",
             d.byEffort.map((x) => ({ name: x.effort, usd: x.usd })),
+          ),
+          ...split(
+            `By branch in ${d.project ?? "this project"}`,
+            d.byBranch.map((x) => ({ name: x.branch, usd: x.usd })),
           ),
           ...d.habits.map(
             (h) => `Habit: ${h.text}${h.saves > 0 ? ` About ${usd(h.saves)} a week.` : ""}`,
@@ -172,6 +179,7 @@ ${
 ${r.digest.byProject.length ? `<p style="margin:0 0 8px">By project: ${r.digest.byProject.map((p) => `${esc(p.project)} ${usd(p.usd)}`).join(", ")}.</p>` : ""}
 ${r.digest.byModel.length ? `<p style="margin:0 0 8px">By model: ${r.digest.byModel.map((x) => `${esc(x.model)} ${usd(x.usd)}`).join(", ")}.</p>` : ""}
 ${r.digest.byEffort.length ? `<p style="margin:0 0 8px">By effort: ${r.digest.byEffort.map((x) => `${esc(x.effort)} ${usd(x.usd)}`).join(", ")}.</p>` : ""}
+${r.digest.byBranch.length ? `<p style="margin:0 0 8px">By branch in ${esc(r.digest.project ?? "this project")}: ${r.digest.byBranch.map((x) => `${esc(x.branch)} ${usd(x.usd)}`).join(", ")}.</p>` : ""}
 <p style="margin:0 0 4px"><b>Costliest tasks</b></p><ul style="margin:0 0 8px;padding-left:20px">${r.digest.top.map((t) => `<li>${usd(t.usd)}: ${esc(t.text)}${t.project ? ` <span style="color:var(--dim)">(${esc(t.project)})</span>` : ""}</li>`).join("")}</ul>
 ${r.digest.habits.length ? `<p style="margin:0 0 4px"><b>Habits that would save the most</b> (rough figures)</p><ul style="margin:0;padding-left:20px">${r.digest.habits.map((h) => `<li>${esc(h.text)}${h.saves > 0 ? ` Could save about ${usd(h.saves)} a week.` : ""}</li>`).join("")}</ul>` : '<p style="margin:0">No costly habits stood out this week.</p>'}`
     : '<p style="margin:0">No tasks recorded in the last seven days.</p>'

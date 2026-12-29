@@ -16,7 +16,7 @@ function cell(v: string | number | null | undefined): string {
 }
 
 const TASK_COLUMNS =
-  "at,day,project,kind,size,model,effort,estimate,eighty,limit,actual,result,text";
+  "at,day,project,kind,size,model,effort,estimate,eighty,limit,actual,result,text,branch";
 
 export function tasksCsv(rows: readonly LedgerRow[]): string {
   const lines = rows.map((r) =>
@@ -34,6 +34,8 @@ export function tasksCsv(rows: readonly LedgerRow[]): string {
       r.actual,
       resultOf(r),
       cell(r.text),
+      // Added last, so a reader that takes columns by position still finds the others.
+      cell(r.branch),
     ].join(","),
   );
   return `${[TASK_COLUMNS, ...lines].join("\n")}\n`;

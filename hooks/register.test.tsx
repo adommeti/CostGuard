@@ -59,6 +59,18 @@ function world(on: any, answers: string[] = []) {
     failSet: null as null | string,
     /** A store key that cannot be read. */
     failGet: null as null | string,
+    /** Timers the mod has set, each with the time it falls due. */
+    timers: [] as { at: number; fire: () => void }[],
+    /** Moves the clock on, and lets every timer that has fallen due fire. */
+    async pass(ms: number) {
+      w.now += ms;
+      const due = w.timers.filter((t) => t.at <= w.now);
+      w.timers = w.timers.filter((t) => t.at > w.now);
+      for (const t of due) t.fire();
+      await settle();
+    },
+    /** Nobody is there: a question is left open, and no answer ever comes. */
+    isAway: false,
     /** While set, a model request does not come back until this settles. */
     hold: null as null | Promise<void>,
     /** How many times each store key has been written, as the engine's versions count. */
@@ -74,6 +86,8 @@ function world(on: any, answers: string[] = []) {
     whileAsked: null as null | (() => Promise<void>),
     /** A prompt the mod sends is refused. */
     dropSubmit: false,
+    /** Every prompt the mod has sent. */
+    submitted: [] as { text: string; wait?: boolean }[],
   };
   // A key a test set directly stands at version 1; one never set, at 0.
   const versionOf = (key: string): number =>
@@ -104,9 +118,17 @@ function world(on: any, answers: string[] = []) {
       if (a === undefined) return { deny: "dismissed" };
       return { result: { questions: e.questions, answers: { [question]: a } } };
     };
+    if (w.isAway) return new Promise<never>(() => {});
     return w.whileAsked ? w.whileAsked().then(answer) : answer();
   });
   on("clock.now", () => ({ value: w.now }));
+  on(
+    "clock.after",
+    (_: unknown, e: any) =>
+      new Promise<{ value: undefined }>((resolve) => {
+        w.timers.push({ at: w.now + Number(e.ms), fire: () => resolve({ value: undefined }) });
+      }),
+  );
   on("session.id", () => ({ value: "s1" }));
   on("session.usage", () => ({
     value: {
@@ -138,9 +160,10 @@ function world(on: any, answers: string[] = []) {
     delete w.store[e.key];
     return { value: undefined };
   });
-  on("prompt.submit", (_: unknown, e: any) =>
-    w.dropSubmit ? { drop: "refused" } : { text: e.text },
-  );
+  on("prompt.submit", (_: unknown, e: any) => {
+    w.submitted.push({ text: String(e.text), wait: e.wait });
+    return w.dropSubmit ? { drop: "refused" } : { text: e.text };
+  });
   on("turn.start", (_: unknown, e: any) => ({ turnId: e.turnId }));
   on("turn.complete", (_: unknown, e: any) => ({ text: e.answer }));
   on("turn.step", async function* (_: unknown, e: any) {
@@ -467,16 +490,23 @@ async function until(isDone: () => boolean): Promise<void> {
 
 /** A ledger kept in memory, and a home folder. */
 function disk(on: any) {
-  const d = { ledger: "" };
-  // The one file kept is the ledger. Nothing else is there to be read.
-  const isLedger = (e: any) => String(e.path).endsWith("/ledger.jsonl");
+  // `name` is the month's file the ledger was last written as.
+  const d = { ledger: "", name: "" };
+  // The one file kept is the ledger for the month. Nothing else is there to be read.
+  const isLedger = (e: any) => /\/ledger-\d{4}-\d\d\.jsonl$/.test(String(e.path));
   on("fs.exists", (_: unknown, e: any) => ({ value: isLedger(e) && d.ledger !== "" }));
   on("fs.read", (_: unknown, e: any) => ({ value: isLedger(e) ? d.ledger : "" }));
   on("fs.stat", () => ({
     value: { kind: "file" as const, size: d.ledger.length, mtimeMs: 0, isLink: false },
   }));
+  on("fs.list", () => ({
+    value: d.name
+      ? [{ kind: "file" as const, name: d.name, size: d.ledger.length, mtimeMs: 0, isLink: false }]
+      : [],
+  }));
   on("fs.write", (_: unknown, e: any) => {
     d.ledger = String(e.text ?? e.content ?? "");
+    if (isLedger(e)) d.name = String(e.path).slice(String(e.path).lastIndexOf("/") + 1);
     return { value: undefined };
   });
   on("env.get", () => ({ value: "/Users/me" }));
@@ -501,7 +531,7 @@ test("a hand-off to Sonnet stays in the main chat, and the next pause offers Add
   await subStep($, "haiku"); // 3.60 + 1.20 passes 4.50: asks, $5 added
   expect(w.models).toEqual(["opus", "opus", "sonnet", "haiku"]);
   // The task is on a cheap model now, so "Finish on Sonnet" is not offered again.
-  expect(w.options[1]).toEqual(["Add $1", "Double the limit", "Add $5", "Stop the task"]);
+  expect(w.options[1]).toEqual(["Add $1", "Wrap up", "Add $5", "Stop the task"]);
   await ui.unmount();
 });
 
@@ -563,7 +593,6 @@ test("session costs stored before 0.4.1 are read as dollars in the cost basis", 
 test("/spend learn and /spend forget leave what was learned from tracked tasks", async ($, on) => {
   const w = world(on);
   disk(on);
-  on("fs.list", () => ({ value: [] }));
   w.store.config = { taskLimit: null };
   await $.turn.start({ turnId: "t1", text: "fix the bug" });
   await step($, 0);
@@ -692,11 +721,36 @@ function folder(on: any, start: Record<string, string> = {}) {
   const f = { ...start } as Record<string, string>;
   on("fs.exists", (_: unknown, e: any) => ({ value: f[e.path] !== undefined }));
   on("fs.read", (_: unknown, e: any) => ({ value: f[e.path] ?? "" }));
-  on("fs.stat", (_: unknown, e: any) => ({
-    value: { kind: "file" as const, size: (f[e.path] ?? "").length, mtimeMs: 0, isLink: false },
-  }));
+  on("fs.stat", (_: unknown, e: any) => {
+    // A path with files beneath it is a folder. One that is not there at all cannot be looked at.
+    const isDir = Object.keys(f).some((p) => p.startsWith(`${e.path}/`));
+    if (!isDir && f[e.path] === undefined) throw new Error("no such file");
+    return {
+      value: {
+        kind: isDir ? ("dir" as const) : ("file" as const),
+        size: (f[e.path] ?? "").length,
+        mtimeMs: 0,
+        isLink: false,
+      },
+    };
+  });
   on("fs.write", (_: unknown, e: any) => {
     f[e.path] = String(e.text ?? e.content ?? "");
+    return { value: undefined };
+  });
+  on("fs.list", (_: unknown, e: any) => ({
+    value: Object.keys(f)
+      .filter((p) => p.slice(0, p.lastIndexOf("/")) === e.path)
+      .map((p) => ({
+        kind: "file" as const,
+        name: p.slice(p.lastIndexOf("/") + 1),
+        size: f[p]!.length,
+        mtimeMs: 0,
+        isLink: false,
+      })),
+  }));
+  on("fs.remove", (_: unknown, e: any) => {
+    delete f[e.path];
     return { value: undefined };
   });
   on("env.get", () => ({ value: "/Users/me" }));
@@ -704,6 +758,8 @@ function folder(on: any, start: Record<string, string> = {}) {
   return f;
 }
 const DATA = "/Users/me/.claude/cost-guard";
+/** Where a task finished on the tests' day is logged: the ledger for November 2025. */
+const MONTH = `${DATA}/ledger-2025-11.jsonl`;
 
 test("a task is logged with its project, and the week is shown by project", async ($, on) => {
   const w = world(on);
@@ -712,7 +768,7 @@ test("a task is logged with its project, and the week is shown by project", asyn
   await $.turn.start({ turnId: "t1", text: "fix the bug" });
   await step($, 0);
   await finish($);
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"project":"/Users/me/work/billing"');
+  expect(f[MONTH]).toContain('"project":"/Users/me/work/billing"');
   await $.command.run(spend("report"));
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
   // Only the folder's own name is shown.
@@ -737,7 +793,7 @@ test("the report says how much input came from the cache and what that saved", a
   await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
   await step($, 0);
   await finish($);
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"saved":0.76');
+  expect(f[MONTH]).toContain('"saved":0.76');
   await $.command.run(spend("report"));
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
   expect(
@@ -819,7 +875,7 @@ test("a prices file corrects a rate, and a bad one is set aside", async ($, on) 
   await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
   await step($, 0);
   await finish($);
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"saved":1.52');
+  expect(f[MONTH]).toContain('"saved":1.52');
   await $.command.run(spend("report"));
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
   expect(await ui.find({ type: "Text", text: /your own prices file/ })).toBeTruthy();
@@ -831,7 +887,7 @@ test("a prices file corrects a rate, and a bad one is set aside", async ($, on) 
   await $.turn.start({ turnId: "t2", text: "carry on with the refactor" });
   await step($, 0, "t2");
   await finish($, "t2");
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"saved":0.76'); // built-in rates again
+  expect(f[MONTH]).toContain('"saved":0.76'); // built-in rates again
 });
 
 test("a model the price table does not know is named in the report", async ($, on) => {
@@ -1082,9 +1138,9 @@ test("turning off the longer budget that is not set leaves the other alone", asy
   await $.command.run(spend("set monthly 400"));
   const out = await $.command.run(spend("set weekly off"));
   expect(out.text).toContain("No weekly budget is set");
-  expect((w.store.config as any).period).toEqual({ kind: "month", usd: 400 });
+  expect((w.store.config as any).monthly).toBe(400);
   await $.command.run(spend("set monthly off"));
-  expect((w.store.config as any).period).toBe(null);
+  expect((w.store.config as any).monthly).toBe(null);
 });
 
 test("an on/off setting takes only on or off", async ($, on) => {
@@ -1142,7 +1198,7 @@ test("on auto, a large task is given room past $5", async ($, on) => {
 });
 
 test("on auto, a limit the person raised stands when the task is sized later", async ($, on) => {
-  const w = world(on, ["Double the limit"]);
+  const w = world(on, ["7"]);
   // The small model's reply is held back until the test lets it go.
   let reply: (v: any) => void = () => undefined;
   on(
@@ -1158,7 +1214,7 @@ test("on auto, a limit the person raised stands when the task is sized later", a
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
   await step($, 0);
   await step($, 1); // $6.00 spent
-  await step($, 2); // another $3.00 would pass $7.00: asked, and doubled to $14.00
+  await step($, 2); // another $3.00 would pass $7.00: asked, and $7.00 added to make $14.00
   expect(w.asked[0]).toContain("$7.00 limit");
   // The small model now says the task is small, which alone would mean a $3.50 limit.
   reply({ value: { isAnswered: true, text: "code small clear", usage: USAGE } });
@@ -1173,7 +1229,7 @@ test("on auto, a limit the person raised stands when the task is sized later", a
 });
 
 test("on auto, an answer at a pause applies to the limit the question showed", async ($, on) => {
-  const w = world(on, ["Double the limit"]);
+  const w = world(on, ["7"]);
   let reply: (v: any) => void = () => undefined;
   on(
     "model.complete",
@@ -1463,7 +1519,7 @@ test("a task is logged with the session it ran in", async ($, on) => {
   await $.turn.start({ turnId: "t1", text: "fix the bug" });
   await step($, 0);
   await finish($);
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"session":"s1"');
+  expect(f[MONTH]).toContain('"session":"s1"');
   await $.command.run(spend("export json"));
   expect(JSON.parse(f[`${DATA}/export.json`] ?? "{}").tasks[0].session).toBe("s1");
 });
@@ -1568,10 +1624,15 @@ test("on a subscription, a task that has used its share of the 5-hour limit paus
   expect(await step($, 2)).toContain("Cost Guard paused");
   expect(w.asked[0]).toContain("about 21% of your 5-hour plan limit");
   expect(w.asked[0]).toContain("now 61% used");
-  expect(w.options[0]).toEqual(["Allow another 20%", "Finish on Sonnet", "Stop the task"]);
+  expect(w.options[0]).toEqual([
+    "Allow another 20%",
+    "Wrap up",
+    "Finish on Sonnet",
+    "Stop the task",
+  ]);
   expect(w.modelCalls).toBe(2);
   await finish($);
-  expect(f[`${DATA}/ledger.jsonl`]).toContain('"stoppedBy":"plan"');
+  expect(f[MONTH]).toContain('"stoppedBy":"plan"');
   await $.command.run(spend("export csv"));
   expect(f[`${DATA}/tasks.csv`]).toContain("paused at plan limit");
 });
@@ -1744,7 +1805,7 @@ test("a subagent on Opus reaching a limit does not offer to move a Haiku chat up
   await mainStep($, 0, "haiku");
   await mainStep($, 1, "haiku"); // $2.40 of $3
   await subStep($, "opus"); // the subagent's request is the one that meets the limit
-  expect(w.options[0]).toEqual(["Add $1", "Double the limit", "Add $5", "Stop the task"]);
+  expect(w.options[0]).toEqual(["Add $1", "Wrap up", "Add $5", "Stop the task"]);
 });
 
 test("the same holds at a plan pause", async ($, on) => {
@@ -1756,7 +1817,7 @@ test("the same holds at a plan pause", async ($, on) => {
   await mainStep($, 0, "haiku");
   w.rateLimits = fiveHour(61);
   await subStep($, "opus");
-  expect(w.options[0]).toEqual(["Allow another 20%", "Stop the task"]);
+  expect(w.options[0]).toEqual(["Allow another 20%", "Wrap up", "Stop the task"]);
 });
 
 // ---------------------------------------------------------------- 0.6.0: when a plan limit will be full
@@ -3150,6 +3211,14 @@ function versioned(on: any, start: Record<string, string> = {}) {
     delete d.v[e.from];
     return { value: undefined };
   });
+  on("fs.remove", (_: unknown, e: any) => {
+    const at = d.v[e.path] ?? 0;
+    if (e.ifVersion !== undefined && e.ifVersion !== at)
+      return { value: { isDeleted: false, version: at } };
+    delete d.f[e.path];
+    delete d.v[e.path];
+    return { value: e.ifVersion === undefined ? undefined : { isDeleted: true, version: 0 } };
+  });
   on("fs.list", (_: unknown, e: any) => ({
     value: Object.keys(d.f)
       .filter((p) => p.slice(0, p.lastIndexOf("/")) === e.path)
@@ -3159,7 +3228,9 @@ function versioned(on: any, start: Record<string, string> = {}) {
   on("process.run", () => ({ value: { code: 0, stdout: "", stderr: "" } as never }));
   return d;
 }
-const LEDGER = `${DATA}/ledger.jsonl`;
+const LEDGER = MONTH;
+/** Where releases before 0.6.0 kept everything, and the one earlier file they kept. */
+const OLD_LEDGER = `${DATA}/ledger.jsonl`;
 
 /** One task from start to finish: a single request at $1.20. */
 async function oneTask($: any): Promise<void> {
@@ -3198,12 +3269,12 @@ test("a ledger past 3 MB is set aside under a name of its own, and an earlier on
   const w = world(on);
   const earliest = `${logged({ actual: 1, text: "from long ago" })}\n`;
   const big = `${logged({ actual: 2, text: "x".repeat(3_000_001) })}\n`;
-  const d = versioned(on, { [`${LEDGER}.old`]: earliest, [LEDGER]: big });
+  const d = versioned(on, { [`${OLD_LEDGER}.old`]: earliest, [LEDGER]: big });
   w.store.config = { taskLimit: null };
   await oneTask($);
-  expect(d.f[`${LEDGER}.old`]).toBe(earliest);
+  expect(d.f[`${OLD_LEDGER}.old`]).toBe(earliest);
   // Named for when it was set aside: 2025-11-24 at 16:00 UTC.
-  expect(d.f[`${DATA}/ledger-2025-11-24T16-00-00Z.jsonl`]).toBe(big);
+  expect(d.f[`${DATA}/ledger-2025-11-2025-11-24T16-00-00Z.jsonl`]).toBe(big);
   expect(d.f[LEDGER]!.trim().split("\n").length).toBe(1);
   expect(d.f[LEDGER]).toContain('"text":"fix the bug"');
 });
@@ -3211,7 +3282,7 @@ test("a ledger past 3 MB is set aside under a name of its own, and an earlier on
 test("the report and the export count tasks from ledgers that were set aside", async ($, on) => {
   world(on);
   const d = versioned(on, {
-    [`${LEDGER}.old`]: `${logged({ actual: 1, tier: "opus" })}\n`,
+    [`${OLD_LEDGER}.old`]: `${logged({ actual: 1, tier: "opus" })}\n`,
     [`${DATA}/ledger-2025-11-20T10-00-00Z.jsonl`]: `${logged({ actual: 2, tier: "opus" })}\n`,
     [LEDGER]: `${logged({ actual: 2.4, tier: "opus" })}\n`,
   });
@@ -3240,7 +3311,7 @@ test("two sessions setting a large ledger aside in the same second keep all of i
   const big = `${logged({ actual: 2, text: "x".repeat(3_000_001) })}\n`;
   const d = versioned(on, { [LEDGER]: big });
   w.store.config = { taskLimit: null };
-  const aside = `${DATA}/ledger-2025-11-24T16-00-00Z.jsonl`;
+  const aside = `${DATA}/ledger-2025-11-2025-11-24T16-00-00Z.jsonl`;
   const theirs = `${logged({ actual: 7.7, text: "the other session's task" })}\n`;
   // Both sessions saw the ledger was large. The other one moves it first and starts a fresh one.
   d.afterStat = () => {
@@ -3717,7 +3788,11 @@ test("a notice marked while another session marks a different one keeps both mar
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
   await step($, 0);
   expect(dailyNotices(w).length).toBe(1);
-  expect(w.store.noticed).toEqual({ period: "week:2025-11-24", day: "2025-11-24" });
+  expect(w.store.noticed).toEqual({
+    period: "week:2025-11-24",
+    day: "2025-11-24",
+    dayPct: 80,
+  });
 });
 
 const MINUTE = 60_000;
@@ -3731,7 +3806,7 @@ test("a task pauses after the requests it is allowed, and asks", async ($, on) =
   expect(await step($, 3)).toContain("Cost Guard paused this task");
   expect(w.modelCalls).toBe(3);
   expect(w.asked[0]).toContain("has made 3 model requests, the most allowed for one task");
-  expect(w.options[0]).toEqual(["Allow another 3 requests", "Stop the task"]);
+  expect(w.options[0]).toEqual(["Allow another 3 requests", "Wrap up", "Stop the task"]);
   await finish($);
   expect(d.ledger).toContain('"stoppedBy":"steps"');
 });
@@ -3770,7 +3845,7 @@ test("a task pauses after the minutes it is allowed, and asks", async ($, on) =>
   w.now += 2 * MINUTE; // 31 minutes since it started
   expect(await step($, 2)).toContain("Cost Guard paused this task");
   expect(w.asked[0]).toContain("has run for 31 minutes, past the 30 allowed for one task");
-  expect(w.options[0]).toEqual(["Allow another 30 minutes", "Stop the task"]);
+  expect(w.options[0]).toEqual(["Allow another 30 minutes", "Wrap up", "Stop the task"]);
   await finish($);
   expect(d.ledger).toContain('"stoppedBy":"minutes"');
 });
@@ -3919,7 +3994,7 @@ test("in setup, an amount typed with a comma changes nothing, and a longer budge
   await $.command.run(spend("setup"));
   const c = w.store.config as any;
   expect(c.dailyBudget).toBe(40); // not $1
-  expect(c.period).toEqual({ kind: "week", usd: 150 });
+  expect(c.weekly).toBe(150);
 });
 
 test("in setup, a discount that cannot be read leaves how costs are figured", async ($, on) => {
@@ -3956,4 +4031,717 @@ test("in setup, a discount of nothing ends a discount", async ($, on) => {
   const c = w.store.config as any;
   expect(c.basis).toBe("list");
   expect(c.discountPct).toBe(0);
+});
+
+// ---------------------------------------------------------------- 0.6.0: questions nobody answers
+
+/** A task at its $5 limit, its question open, and nobody there to answer it. */
+async function leftWaiting($: any, w: any): Promise<{ fifth: Promise<string> }> {
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
+  w.isAway = true;
+  // Handed back inside an object: a promise returned bare would be waited for here.
+  const fifth = step($, 4);
+  // Until the question is open, and whatever timer goes with it is set.
+  for (let i = 0; i < 50 && w.asked.length === 0; i += 1) await settle();
+  await settle();
+  return { fifth };
+}
+
+test("a pause question nobody answers stops the task after an hour", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  const { fifth } = await leftWaiting($, w);
+  expect(w.asked.length).toBe(1);
+  await w.pass(59 * MINUTE);
+  expect(w.modelCalls).toBe(4);
+  expect(w.toasts.some((t) => t.includes("nobody answered"))).toBe(false);
+  await w.pass(MINUTE);
+  const text = await fifth;
+  expect(text).toContain("went unanswered for 60 minutes");
+  // The question may still be on the screen. It is said to do nothing now.
+  expect(text).toContain("no longer does anything");
+  expect(w.modelCalls).toBe(4);
+  expect(w.toasts.filter((t) => t.includes("nobody answered")).length).toBe(1);
+  await finish($);
+  expect(d.ledger).toContain('"isStopped":true');
+  expect(d.ledger).toContain('"stoppedBy":"task"');
+});
+
+test("with notify on, a task stopped for want of an answer sends a notice", async ($, on) => {
+  const w = world(on);
+  w.store.config = { notify: true };
+  const { fifth } = await leftWaiting($, w);
+  await w.pass(60 * MINUTE);
+  await fifth;
+  expect(w.notes.some((n) => n.includes("nobody answered"))).toBe(true);
+});
+
+test("/spend set unattended changes how long a question waits, and off waits without limit", async ($, on) => {
+  const w = world(on);
+  expect((await $.command.run(spend("set unattended 10"))).text).toContain(
+    "an unanswered question stops a task after 10 minutes",
+  );
+  let { fifth } = await leftWaiting($, w);
+  await w.pass(10 * MINUTE);
+  expect(await fifth).toContain("went unanswered for 10 minutes");
+  await finish($);
+
+  w.isAway = false;
+  expect((await $.command.run(spend("set unattended off"))).text).not.toContain(
+    "unanswered question",
+  );
+  expect((w.store.config as any).unattendedMin).toBe(null);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i);
+  w.isAway = true;
+  let isDone = false;
+  fifth = step($, 4).then((t) => {
+    isDone = true;
+    return t;
+  });
+  // The question is open before the clock moves, or a timer set late would be missed.
+  for (let i = 0; i < 20 && w.asked.length < 2; i += 1) await settle();
+  expect(w.asked.length).toBe(2);
+  await w.pass(24 * 60 * MINUTE);
+  // Given every chance to end, it has not: a day on, the question still holds the task.
+  await until(() => isDone);
+  expect(isDone).toBe(false);
+  expect((await $.command.run(spend("set unattended 2.5"))).text).toContain("whole number");
+});
+
+test("an answer given in time is acted on, and the wait is forgotten", async ($, on) => {
+  const w = world(on, ["Add $5"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i);
+  // Answered after half an hour.
+  w.whileAsked = () => w.pass(30 * MINUTE);
+  expect(await step($, 4)).toBe("");
+  w.whileAsked = null;
+  // The hour comes round with no question open: nothing is stopped.
+  await w.pass(45 * MINUTE);
+  expect(w.toasts.some((t) => t.includes("nobody answered"))).toBe(false);
+  expect(w.modelCalls).toBe(5);
+});
+
+test("a question before a task starts, left unanswered, does not start the task", async ($, on) => {
+  const w = world(on);
+  on("model.complete", () => ({
+    value: { isAnswered: true, text: "code large clear", usage: USAGE },
+  }));
+  w.store.config = { askAbove: 0.5 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  w.isAway = true;
+  const first = step($, 0);
+  for (let i = 0; i < 20 && w.asked.length === 0; i += 1) await settle();
+  expect(w.asked.length).toBe(1);
+  await w.pass(60 * MINUTE);
+  expect(await first).toContain("Cost Guard did not start this task");
+  expect(w.modelCalls).toBe(0);
+});
+
+// ---------------------------------------------------------------- 0.6.0: wrap up
+
+/** A task at its $5 limit: four requests made, and the next would pass it. */
+async function atItsLimit($: any): Promise<void> {
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i);
+}
+
+test('"Wrap up" asks for a summary, allows two more requests from the main chat, and stops', async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  const d = disk(on);
+  await atItsLimit($);
+  expect(await step($, 4)).toBe(""); // the request that was held goes
+  expect(w.options[0]).toEqual(["Add $1", "Wrap up", "Finish on Sonnet (+$2.50)", "Stop the task"]);
+  // The instruction goes into the turn that is running, not after it.
+  expect(w.submitted.length).toBe(1);
+  expect(w.submitted[0]!.text).toContain("summary");
+  expect(w.submitted[0]!.wait).toBe(false);
+  expect(await step($, 5)).toBe(""); // the one that carries the instruction
+  expect(await step($, 6)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(6);
+  expect(w.asked.length).toBe(1);
+  await finish($);
+  expect(d.ledger).toContain('"stoppedBy":"task"');
+  expect(d.ledger).toContain('"wrapped":true');
+  expect(d.ledger).toContain('"actual":7.2');
+});
+
+test("a task that ends by itself after Wrap up is still logged as stopped at its limit", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  const d = disk(on);
+  await atItsLimit($);
+  await step($, 4);
+  await finish($); // the model summarised and ended the turn
+  expect(d.ledger).toContain('"isStopped":true');
+  expect(d.ledger).toContain('"wrapped":true');
+  // A stopped task teaches nothing.
+  expect(w.store.samples).toBe(undefined);
+});
+
+test("while a task wraps up, a subagent's request does not go", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  await atItsLimit($);
+  await step($, 4);
+  await subStep($, "sonnet");
+  expect(w.modelCalls).toBe(5);
+  expect(await step($, 5)).toBe(""); // the main chat still has its second request
+  expect(w.modelCalls).toBe(6);
+  expect(w.asked.length).toBe(1);
+});
+
+test("when the instruction cannot be sent, Wrap up stops the task and says why", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  await atItsLimit($);
+  w.dropSubmit = true;
+  expect(await step($, 4)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(4);
+  expect(w.toasts.some((t) => t.includes("could not ask for a summary"))).toBe(true);
+});
+
+test("Wrap up is offered at the limit on requests, and logged under that limit", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, stepLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 5; i += 1) expect(await step($, i)).toBe(""); // three, then two to wrap up
+  expect(await step($, 5)).toContain("Cost Guard paused this task");
+  await finish($);
+  expect(d.ledger).toContain('"stoppedBy":"steps"');
+  expect(d.ledger).toContain('"wrapped":true');
+});
+
+test("the exported dashboard says a task wrapped up at its limit", async ($, on) => {
+  world(on);
+  const row = logged({ actual: 6, isStopped: true, stoppedBy: "task", wrapped: true });
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${row}\n` });
+  await $.command.run(spend("export"));
+  expect(f[`${DATA}/dashboard.html`] ?? "").toContain("paused at limit, wrapped up");
+});
+
+/** A subagent's request raises the question at t1's limit; t1 ends and t2 starts before it is answered. */
+async function answeredTooLate($: any, w: any): Promise<void> {
+  await atItsLimit($);
+  w.whileAsked = async () => {
+    await finish($);
+    await $.turn.start({ turnId: "t2", text: "fix the bug" });
+  };
+  await subStep($, "sonnet");
+  w.whileAsked = null;
+}
+
+test("Wrap up, answered after its task has ended, touches no other task", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  await answeredTooLate($, w);
+  expect(w.submitted.length).toBe(0);
+  expect(w.modelCalls).toBe(4); // the subagent's request did not go
+  // The task that is running now has its own limit, and all of it.
+  for (let i = 0; i < 4; i += 1) expect(await step($, i, "t2")).toBe("");
+  expect(w.asked.length).toBe(1);
+});
+
+test('"Stop the task", answered after its task has ended, stops no other task', async ($, on) => {
+  const w = world(on, ["Stop the task", "Stop the task"]);
+  await answeredTooLate($, w);
+  expect(w.modelCalls).toBe(4); // the subagent's request did not go
+  // The task now running is not stopped: $4.80 goes, and the next request is asked about.
+  for (let i = 0; i < 4; i += 1) expect(await step($, i, "t2")).toBe("");
+  expect(await step($, 4, "t2")).toContain("Cost Guard paused this task");
+  expect(w.asked[1]).toContain("$5.00 limit");
+});
+
+test('"Add $1", answered after its task has ended, raises no other task\'s limit', async ($, on) => {
+  const w = world(on, ["Add $1", "Stop the task"]);
+  await answeredTooLate($, w);
+  // The subagent's request goes, and is the running task's to pay for: $1.20.
+  expect(w.modelCalls).toBe(5);
+  for (let i = 0; i < 3; i += 1) expect(await step($, i, "t2")).toBe(""); // $4.80
+  // Asked about its own $5.00, not a limit a dollar higher.
+  expect(await step($, 3, "t2")).toContain("Cost Guard paused this task");
+  expect(w.asked[1]).toContain("$5.00 limit");
+});
+
+// ---------------------------------------------------------------- 0.6.0: no prompt text kept
+
+test("with prompts off, the ledger keeps no prompt text and only the project folder's name", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, prompts: false };
+  await $.turn.start({ turnId: "t1", text: "fix the login bug for the Acme contract" });
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).not.toContain("Acme");
+  expect(d.ledger).not.toContain("login");
+  // What it was, in place of what was asked.
+  expect(d.ledger).toContain('"text":"debug task"');
+  // "/Users/me/work/billing" could name a client. The folder's own name does not show the path.
+  expect(d.ledger).toContain('"project":"billing"');
+  expect(d.ledger).not.toContain("/Users/me");
+});
+
+test("with prompts off, a sized task is logged by its size and kind, and the receipt names it so", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  on("model.complete", () => ({
+    value: { isAnswered: true, text: "code small clear", usage: USAGE },
+  }));
+  w.store.config = { taskLimit: null, prompts: false };
+  await $.turn.start({ turnId: "t1", text: "rename the helper in the payroll module" });
+  await settle();
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).toContain('"text":"small code task"');
+  expect((await $.command.run(spend("why"))).text).toContain("Last task: small code task");
+});
+
+test("/spend set prompts off says what it does not reach back to, and leaves rows already written", async ($, on) => {
+  const w = world(on);
+  const before = `${logged({ actual: 2.4, text: "an earlier prompt" })}\n`;
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: before });
+  const out = (await $.command.run(spend("set prompts off"))).text;
+  expect(out).toContain("no prompt text is kept");
+  expect(out).toContain("Rows already written are left as they are");
+  expect((w.store.config as any).prompts).toBe(false);
+  expect(f[`${DATA}/ledger.jsonl`]).toBe(before);
+  // And back on, nothing is said about old rows.
+  expect((await $.command.run(spend("set prompts on"))).text).not.toContain("already written");
+});
+
+test("prompt text is kept unless it is turned off", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the login bug" });
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).toContain('"text":"fix the login bug"');
+  expect(d.ledger).toContain('"project":"/Users/me/work/billing"');
+});
+
+test("where the settings cannot be read, no prompt text is kept", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, prompts: false };
+  await $.turn.start({ turnId: "t1", text: "fix the login bug for the Acme contract" });
+  await step($, 0);
+  // The person turned prompts off. Whether they did cannot be seen just now.
+  w.failGet = "config";
+  await finish($);
+  expect(d.ledger).toContain('"actual":1.2');
+  expect(d.ledger).not.toContain("Acme");
+  expect(d.ledger).not.toContain("/Users/me");
+});
+
+test("setup changes what it asks about, and leaves a setting changed while it was open", async ($, on) => {
+  const w = world(on, [
+    "API or Enterprise at list prices",
+    "$10",
+    "No daily budget",
+    "No longer budget",
+  ]);
+  w.store.config = { alertUsd: 2 };
+  // While setup's first question is open, another session turns prompts off.
+  let isFirst = true;
+  w.whileAsked = async () => {
+    if (isFirst) w.put("config", { alertUsd: 2, prompts: false });
+    isFirst = false;
+  };
+  await $.command.run(spend("setup"));
+  const c = w.store.config as any;
+  expect(c.taskLimit).toBe(10); // what setup was asked to change
+  expect(c.prompts).toBe(false); // what it was not
+  expect(c.alertUsd).toBe(2);
+});
+
+// ---------------------------------------------------------------- 0.6.0: spend by branch
+
+const ROOT = "/Users/me/work/billing";
+/** One task from start to finish, and the line it left in the ledger. */
+async function loggedTask($: any, f: Record<string, string>): Promise<string> {
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  await finish($);
+  return f[MONTH] ?? "";
+}
+
+test("a task is logged with the branch that was checked out when it started", async ($, on) => {
+  const w = world(on);
+  const f = folder(on, { [`${ROOT}/.git/HEAD`]: "ref: refs/heads/feat/login\n" });
+  w.store.config = { taskLimit: null };
+  expect(await loggedTask($, f)).toContain('"branch":"feat/login"');
+});
+
+test("in a worktree, the branch is read from where the worktree says its git folder is", async ($, on) => {
+  const w = world(on);
+  const f = folder(on, {
+    [`${ROOT}/.git`]: "gitdir: /Users/me/work/main/.git/worktrees/billing\n",
+    "/Users/me/work/main/.git/worktrees/billing/HEAD": "ref: refs/heads/fix/totals\n",
+  });
+  w.store.config = { taskLimit: null };
+  expect(await loggedTask($, f)).toContain('"branch":"fix/totals"');
+});
+
+test("no branch is logged outside a repository, or with no branch checked out", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  const f = folder(on);
+  const bare = await loggedTask($, f);
+  expect(bare).toContain('"actual":1.2');
+  expect(bare).not.toContain('"branch"');
+  // A commit checked out by its hash: there is no branch to name.
+  f[`${ROOT}/.git/HEAD`] = "4b825dc642cb6eb9a060e54bf8d69288fbee4904\n";
+  await $.turn.start({ turnId: "t2", text: "fix the bug" });
+  await step($, 0, "t2");
+  await finish($, "t2");
+  expect(f[MONTH]).not.toContain('"branch"');
+});
+
+test("with prompts off, no branch is logged", async ($, on) => {
+  const w = world(on);
+  const f = folder(on, { [`${ROOT}/.git/HEAD`]: "ref: refs/heads/acme-contract\n" });
+  w.store.config = { taskLimit: null, prompts: false };
+  expect(await loggedTask($, f)).not.toContain("acme");
+});
+
+test("the report shows the week by branch, for the project the session is in", async ($, on) => {
+  world(on);
+  const rows = [
+    logged({ actual: 2, project: ROOT, branch: "feat/login" }),
+    logged({ actual: 1, project: ROOT, branch: "main" }),
+    logged({ actual: 0.5, project: ROOT, branch: "feat/login" }),
+    // Another project's branch, and a task with none recorded.
+    logged({ actual: 5, project: "/Users/me/work/site", branch: "redesign" }),
+    logged({ actual: 0.25, project: ROOT }),
+  ];
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${rows.join("\n")}\n` });
+  // $2.00 + $0.50 on the feature branch, $1.00 on main, and $0.25 with none.
+  const line = "By branch in billing: feat/login $2.50, main $1.00, none recorded $0.25";
+  expect((await $.command.run(spend("report text"))).text).toContain(line);
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({ type: "Text", text: /By branch in billing: feat\/login \$2\.50/ }),
+  ).toBeTruthy();
+  await ui.unmount();
+  await $.command.run(spend("export"));
+  expect(f[`${DATA}/dashboard.html`] ?? "").toContain(`${line}.`);
+  await $.command.run(spend("export csv"));
+  const csv = (f[`${DATA}/tasks.csv`] ?? "").split("\n");
+  expect(csv[0]!.endsWith(",text,branch")).toBe(true);
+  expect(csv[1]!.endsWith(',"feat/login"')).toBe(true);
+});
+
+test("where the settings cannot be read as a task starts, the branch is not read", async ($, on) => {
+  const w = world(on);
+  const f = folder(on, { [`${ROOT}/.git/HEAD`]: "ref: refs/heads/acme-contract\n" });
+  // Whether prompts are off cannot be seen as the task starts. By the time it ends, it can.
+  w.failGet = "config";
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  w.failGet = null;
+  await step($, 0);
+  await finish($);
+  expect(f[MONTH]).toContain('"actual":1.2');
+  expect(f[MONTH]).not.toContain("acme");
+});
+
+test("a git file too large to be what it should be is not read for a branch", async ($, on) => {
+  const w = world(on);
+  // One line, as it should be, and far longer than any branch's name.
+  const f = folder(on, { [`${ROOT}/.git/HEAD`]: `ref: refs/heads/${"x".repeat(5000)}\n` });
+  w.store.config = { taskLimit: null };
+  expect(await loggedTask($, f)).not.toContain('"branch"');
+});
+
+// ---------------------------------------------------------------- 0.6.0: a ledger a month, and pruning
+
+test("a finished task is written to the ledger for its month, and a new month starts a new file", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.store.config = { taskLimit: null };
+  await loggedTask($, f);
+  expect(f[MONTH]).toContain('"day":"2025-11-24"');
+  expect(f[OLD_LEDGER]).toBe(undefined);
+  // Ten days on it is December.
+  w.now += 10 * DAY;
+  await $.turn.start({ turnId: "t2", text: "fix the bug" });
+  await step($, 0, "t2");
+  await finish($, "t2");
+  expect(f[`${DATA}/ledger-2025-12.jsonl`]).toContain('"day":"2025-12-04"');
+  expect(f[MONTH]!.trim().split("\n").length).toBe(1);
+});
+
+test("a ledger from before the monthly files is left where it is, and still counted", async ($, on) => {
+  const w = world(on);
+  const before = `${logged({ actual: 2, tier: "opus" })}\n`;
+  const f = folder(on, { [OLD_LEDGER]: before });
+  w.store.config = { taskLimit: null };
+  await loggedTask($, f);
+  expect(f[OLD_LEDGER]).toBe(before);
+  // $2.00 from before and $1.20 now.
+  expect((await $.command.run(spend("report text"))).text).toContain(
+    "This week: $3.20 over 2 tasks",
+  );
+});
+
+/** Ledgers holding five tasks: three from long ago, and two recent. One file mixes both. */
+const mixedLedgers = () => ({
+  [OLD_LEDGER]: `${logged({ day: "2025-08-01", actual: 1 })}\n`,
+  [`${DATA}/ledger-2025-09.jsonl`]: `${logged({ day: "2025-09-10", actual: 2 })}\n`,
+  [`${DATA}/ledger-2025-10.jsonl`]: `${[
+    logged({ day: "2025-10-01", actual: 3 }),
+    logged({ day: "2025-10-28", actual: 4 }),
+  ].join("\n")}\n`,
+  [MONTH]: `${logged({ day: "2025-11-20", actual: 5 })}\nnot a task\n`,
+});
+
+test("/spend prune asks, then removes tasks older than the days given and nothing else", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  const f = versioned(on, mixedLedgers()).f;
+  const out = (await $.command.run(spend("prune 30"))).text;
+  // Thirty days before 24 November is 25 October.
+  expect(w.asked[0]).toContain("3 tasks from before 2025-10-25");
+  expect(w.options[0]).toEqual(["Remove them", "Keep them"]);
+  expect(out).toContain("Removed 3 tasks");
+  expect(out).toContain("2 are kept");
+  // Files with nothing left are gone. The one that mixed old and new keeps its new line.
+  expect(f[OLD_LEDGER]).toBe(undefined);
+  expect(f[`${DATA}/ledger-2025-09.jsonl`]).toBe(undefined);
+  expect(f[`${DATA}/ledger-2025-10.jsonl`]).toBe(`${logged({ day: "2025-10-28", actual: 4 })}\n`);
+  // A file with nothing to remove is not touched, down to the line that is no task.
+  expect(f[MONTH]).toBe(mixedLedgers()[MONTH]);
+});
+
+test("/spend prune removes nothing when the answer is no, or there is none", async ($, on) => {
+  const w = world(on, ["Keep them"]);
+  const f = versioned(on, mixedLedgers()).f;
+  expect((await $.command.run(spend("prune 30"))).text).toContain("Nothing was removed");
+  // The second time nobody answers.
+  expect((await $.command.run(spend("prune 30"))).text).toContain("Nothing was removed");
+  expect(w.asked.length).toBe(2);
+  expect(f).toEqual(mixedLedgers());
+});
+
+test("/spend prune says so when nothing is old enough, and asks nothing", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  const f = versioned(on, mixedLedgers()).f;
+  expect((await $.command.run(spend("prune 365"))).text).toContain(
+    "No tasks are older than 365 days",
+  );
+  expect(w.asked.length).toBe(0);
+  expect(f).toEqual(mixedLedgers());
+});
+
+test("/spend prune needs a whole number of days, and other words after prune are a task", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  const f = versioned(on, mixedLedgers()).f;
+  // A number of days too large to be a date would otherwise match every task there is.
+  for (const typed of ["prune", "prune 0", "prune 1,000", "prune ninety", "prune 999999999"])
+    expect((await $.command.run(spend(typed))).text).toContain("whole number of days");
+  expect((await $.command.run(spend("prune the dead feature flags"))).text).toContain(
+    "Estimate for this",
+  );
+  expect(w.asked.length).toBe(0);
+  expect(f).toEqual(mixedLedgers());
+});
+
+test("a task logged while old ones are being removed is kept", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  const old = logged({ day: "2025-10-01", actual: 3 });
+  const kept = logged({ day: "2025-10-28", actual: 4 });
+  const path = `${DATA}/ledger-2025-10.jsonl`;
+  const d = versioned(on, { [path]: `${old}\n${kept}\n` });
+  // Another session adds a line after the file was read to be pruned, before it is written back.
+  const theirs = logged({ day: "2025-11-24", actual: 7.7, text: "the other session's task" });
+  let reads = 0;
+  w.whileAsked = async () => {
+    d.afterRead = () => {
+      reads += 1;
+      d.put(path, `${d.f[path]}${theirs}\n`);
+    };
+  };
+  await $.command.run(spend("prune 30"));
+  expect(reads).toBe(1);
+  expect(d.f[path]).toBe(`${kept}\n${theirs}\n`);
+});
+
+test("a line that has a day and is no task is not pruned", async ($, on) => {
+  world(on, ["Remove them"]);
+  const note = '{"day":"2025-01-01","note":"imported from the old machine"}';
+  const blank = '{"day":"","actual":1,"kind":"code"}';
+  const path = `${DATA}/ledger-2025-01.jsonl`;
+  const old = logged({ day: "2025-01-05", actual: 3 });
+  const f = versioned(on, { [path]: `${note}\n${blank}\n${old}\n` }).f;
+  expect((await $.command.run(spend("prune 30"))).text).toContain("Removed 1 task ");
+  expect(f[path]).toBe(`${note}\n${blank}\n`);
+});
+
+test("a ledger that cannot be written on a condition is not pruned", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  // This folder's files carry no version, so a write cannot be made to depend on one.
+  const f = folder(on, mixedLedgers());
+  const out = (await $.command.run(spend("prune 30"))).text;
+  expect(out).toContain("could not be changed");
+  expect(out).toContain("Removed 0 tasks");
+  expect(f).toEqual(mixedLedgers());
+  expect(w.asked.length).toBe(1);
+});
+
+test("with a ledger that cannot be read, nothing is asked and nothing is removed", async ($, on) => {
+  const w = world(on, ["Remove them"]);
+  const d = versioned(on, mixedLedgers());
+  d.failRead = `${DATA}/ledger-2025-09.jsonl`;
+  const out = (await $.command.run(spend("prune 30"))).text;
+  // The count to confirm would leave that file out: no question is put on a partial count.
+  expect(out).toContain("could not be read");
+  expect(out).toContain("nothing was removed");
+  expect(w.asked.length).toBe(0);
+  expect(d.f).toEqual(mixedLedgers());
+});
+
+// ---------------------------------------------------------------- 0.6.0: a weekly and a monthly budget together
+
+/** Wednesday 26 November, with $49 spent this week and $149 this month. */
+function midWeek(w: any): void {
+  w.now += 2 * DAY;
+  w.store.spend = {
+    days: { "2025-11-10": 100, "2025-11-24": 30, "2025-11-25": 19 },
+    sess: { s1: 0 },
+  };
+}
+
+test("a weekly and a monthly budget can both be set, and the settings show both", async ($, on) => {
+  const w = world(on);
+  await $.command.run(spend("set weekly 50"));
+  const out = (await $.command.run(spend("set monthly 400"))).text;
+  expect(out).toContain("$50.00 a week and $400.00 a month");
+  const c = w.store.config as any;
+  expect([c.weekly, c.monthly]).toEqual([50, 400]);
+  // Turning one off leaves the other.
+  await $.command.run(spend("set weekly off"));
+  expect([(w.store.config as any).weekly, (w.store.config as any).monthly]).toEqual([null, 400]);
+});
+
+test("a task pauses at the weekly budget while the monthly one has room", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 50, monthly: 400 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $50.20 this week
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("spend this week is about $50.20, at the $50.00 weekly budget");
+});
+
+test("a task pauses at the monthly budget while the weekly one has room", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 500, monthly: 150 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $150.20 this month
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("spend this month is about $150.20, at the $150.00 monthly budget");
+});
+
+test("carrying on past the weekly budget still stops at the monthly one", async ($, on) => {
+  const w = world(on, ["Carry on today", "Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 50, monthly: 150 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(2);
+  expect(w.asked[0]).toContain("weekly budget");
+  expect(w.asked[1]).toContain("monthly budget");
+});
+
+test("a longer budget stored before both could be set still loads, and is stored the new way", async ($, on) => {
+  const w = world(on);
+  w.store.config = { period: { kind: "month", usd: 400 } };
+  const out = (await $.command.run(spend("set weekly 50"))).text;
+  expect(out).toContain("$50.00 a week and $400.00 a month");
+  const c = w.store.config as any;
+  expect([c.weekly, c.monthly]).toEqual([50, 400]);
+  expect("period" in c).toBe(false);
+});
+
+test("the home pane shows each longer budget, and the tighter of what they leave for today", async ($, on) => {
+  const w = world(on);
+  w.now += 2 * DAY;
+  w.store.config = { weekly: 70, monthly: 400 };
+  w.store.spend = { days: { "2025-11-24": 20, "2025-11-25": 10 }, sess: { s1: 0 } };
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /This week \$30\.00 of \$70\.00/ })).toBeTruthy();
+  expect(await ui.find({ type: "Text", text: /This month \$30\.00 of \$400\.00/ })).toBeTruthy();
+  // The week leaves $40 for five days, $8.00 a day. The month leaves $370 for the same five, $74.00.
+  expect(await ui.find({ type: "Text", text: /Safe to spend today: \$8\.00/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+const budgetNotices = (w: any) => w.toasts.filter((t: string) => t.includes("daily budget"));
+
+test("/spend set warn chooses the shares of a budget at which a notice is given", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10 };
+  expect((await $.command.run(spend("set warn 50,80"))).text).toContain("notices at 50% and 80%");
+  expect((w.store.config as any).warnAt).toEqual([50, 80]);
+  w.stepUsd = 3;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $3.00: 30%
+  expect(budgetNotices(w).length).toBe(0);
+  await step($, 1); // $6.00: past 50%
+  expect(budgetNotices(w).length).toBe(1);
+  await step($, 2); // $9.00: past 80%
+  expect(budgetNotices(w).length).toBe(2);
+  expect((w.store.noticed as any).dayPct).toBe(80);
+});
+
+test("a budget that passes two shares at once gives one notice, and warn off gives none", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10, warnAt: [50, 80] };
+  w.stepUsd = 9;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $9.00 in one request: past both
+  expect(budgetNotices(w).length).toBe(1);
+  await finish($);
+  w.now += DAY;
+  expect((await $.command.run(spend("set warn off"))).text).toContain("no notices");
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(budgetNotices(w).length).toBe(1);
+});
+
+test("/spend set warn takes whole shares between 1 and 99", async ($, on) => {
+  const w = world(on);
+  for (const typed of ["warn 150", "warn half", "warn 0", "warn 12.5", "warn 100"])
+    expect((await $.command.run(spend(`set ${typed}`))).text).toContain("shares");
+  expect(w.store.config).toBe(undefined);
+  // Given in any order, with spaces or commas.
+  await $.command.run(spend("set warn 90 50, 75"));
+  expect((w.store.config as any).warnAt).toEqual([50, 75, 90]);
+  // And with the sign people write a share with.
+  await $.command.run(spend("set warn 50%, 80%"));
+  expect((w.store.config as any).warnAt).toEqual([50, 80]);
+});
+
+test("a weekly budget lowered in another session is the one the next request is held to", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 100 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $50.20 this week, of $100
+  // Another session halves the budget.
+  w.put("config", { taskLimit: null, weekly: 50 });
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("at the $50.00 weekly budget");
+});
+
+test("a notice is given when spend lands exactly on a chosen share", async ($, on) => {
+  const w = world(on);
+  // 90% of $1.10 is $0.99, which a computer works out as a hair more.
+  w.store.config = { taskLimit: null, dailyBudget: 1.1, warnAt: [90] };
+  w.stepUsd = 0.99;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(w.toasts.filter((t) => t.includes("daily budget")).length).toBe(1);
 });

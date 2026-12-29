@@ -74,32 +74,132 @@ export async function appendLine($: EngineInterface, path: string, line: string)
   throw new Error("the file kept changing, so the line was not added");
 }
 
-/** A ledger that was set aside, as `appendLine` names it. */
-const ASIDE = /^ledger-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ\.jsonl$/;
+/** Where a task finished on this day is logged: one ledger file a month. */
+export const ledgerPathOf = (dir: string, day: string): string =>
+  `${dir}/ledger-${day.slice(0, 7)}.jsonl`;
+
+/** Where releases before the monthly files kept everything, and the one earlier file they kept beside it. */
+const OLD_LEDGER = "ledger.jsonl";
+/** One of those set aside when it grew large: named for the moment. */
+const OLD_ASIDE = /^ledger-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ\.jsonl$/;
+/** A month's ledger, or one of a month's set aside when it grew large: named for the month, then the moment. */
+const MONTHLY = /^ledger-(\d{4}-\d\d)(?:-(\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ))?\.jsonl$/;
 
 /**
- * Every task on record, oldest first: the ledger, and before it the files it
- * was set aside as when it grew large. `ledger.jsonl.old` is where releases
- * before 0.6.0 put the one earlier file they kept.
+ * The names of the ledger's files, oldest first: what earlier releases left,
+ * then each month, a month's files set aside before the one still being
+ * written. With `since`, months that ended before that day are left out; the
+ * earlier releases' files say nothing of their dates and are always given.
  */
-export async function readLedger<T>($: EngineInterface): Promise<T[]> {
+async function ledgerNames(
+  $: EngineInterface,
+  dir: string,
+  since?: string,
+  isStrict = false,
+): Promise<string[]> {
+  // A reader makes do with what it can list. A prune must see every file or none.
+  const listed = isStrict ? await $.fs.list(dir) : await $.fs.list(dir).catch(() => []);
+  const names = listed.filter((f) => f.kind === "file").map((f) => f.name);
+  const months = names
+    .map((name) => ({ name, at: MONTHLY.exec(name) }))
+    .filter((x) => x.at && (!since || x.at[1]! >= since.slice(0, 7)))
+    .map((x) => ({ name: x.name, key: `${x.at![1]} ${x.at![2] ? `0${x.at![2]}` : "1"}` }))
+    .sort((a, b) => (a.key < b.key ? -1 : 1))
+    .map((x) => x.name);
+  return [
+    `${OLD_LEDGER}.old`,
+    ...names.filter((n) => OLD_ASIDE.test(n)).sort(),
+    OLD_LEDGER,
+    ...months,
+  ];
+}
+
+/**
+ * Every task on record, oldest first: each file of the ledger, read in one
+ * place (ADR-010). `since` is for a reader that needs only recent tasks: months
+ * that ended before that day are not read.
+ */
+export async function readLedger<T>($: EngineInterface, since?: string): Promise<T[]> {
   const dir = await dataDir($);
-  const asideNow = async () =>
-    (await $.fs.list(dir).catch(() => []))
-      .filter((f) => f.kind === "file" && ASIDE.test(f.name))
-      .map((f) => f.name)
-      .sort();
-  let aside = await asideNow();
+  let names = await ledgerNames($, dir, since);
   for (let tries = 0; ; tries += 1) {
     const rows: T[] = [];
-    for (const name of ["ledger.jsonl.old", ...aside, "ledger.jsonl"])
-      rows.push(...(await readJsonLines<T>($, `${dir}/${name}`)));
-    // Another session may have set the ledger aside while this was reading: its tasks
-    // are then in a file that was not on the list. Read again if so.
-    const after = await asideNow();
-    if (after.join() === aside.join() || tries >= 2) return rows;
-    aside = after;
+    for (const name of names) rows.push(...(await readJsonLines<T>($, `${dir}/${name}`)));
+    // Another session may have set a ledger aside, or started a new month, while this
+    // was reading: its tasks are then in a file that was not on the list. Read again if so.
+    const after = await ledgerNames($, dir, since);
+    if (after.join() === names.join() || tries >= 2) return rows;
+    names = after;
   }
+}
+
+/**
+ * The day of the task a line of a ledger holds; null for a line that is no
+ * task. A task has a day written as a date, a kind and a cost: a line with a
+ * day and nothing else of a task is somebody's note, and is not ours to remove.
+ */
+function dayOfLine(line: string): string | null {
+  try {
+    const row = JSON.parse(line) as { day?: unknown; kind?: unknown; actual?: unknown } | null;
+    if (!row || typeof row !== "object") return null;
+    const isTask =
+      typeof row.day === "string" &&
+      /^\d{4}-\d\d-\d\d$/.test(row.day) &&
+      typeof row.kind === "string" &&
+      typeof row.actual === "number";
+    return isTask ? (row.day as string) : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Removes from the ledger every task from before a day, at the person's asking,
+ * or with `isDry` only counts them. It removes nothing else, and risks nothing
+ * else (ADR-010): each file is changed only on the condition that nobody has
+ * written it since it was read, so a task logged while this runs is kept. A
+ * file that reports no version cannot be changed on that condition and is left
+ * alone. A file with nothing left is removed. `failed` counts files that could
+ * not be read or changed and were left as they were. Rejects when the ledger's
+ * folder cannot be listed, since a prune must see every file or none.
+ */
+export async function pruneLedger(
+  $: EngineInterface,
+  before: string,
+  isDry: boolean,
+): Promise<{ removed: number; kept: number; failed: number }> {
+  const dir = await dataDir($);
+  const sum = { removed: 0, kept: 0, failed: 0 };
+  for (const name of await ledgerNames($, dir, undefined, true)) {
+    const path = `${dir}/${name}`;
+    let isDone = false;
+    try {
+      if (!(await $.fs.exists(path))) continue;
+      for (let tries = 0; tries < APPEND_TRIES && !isDone; tries += 1) {
+        const st = await $.fs.stat(path);
+        const lines = String(await $.fs.read(path)).split("\n");
+        // A line that is no task is never removed: nobody asked for that.
+        const stay = lines.filter((line) => !((dayOfLine(line) ?? before) < before));
+        const gone = lines.length - stay.length;
+        if (gone > 0 && !isDry) {
+          // With no version there is nothing to make the change conditional on.
+          if (st.version === undefined) break;
+          const isChanged = stay.some((line) => line.trim())
+            ? (await $.fs.write(path, stay.join("\n"), { ifVersion: st.version })).isSet
+            : (await $.fs.remove(path, { ifVersion: st.version })).isDeleted;
+          // Written by someone else meanwhile: read it again and start over.
+          if (!isChanged) continue;
+        }
+        sum.removed += gone;
+        sum.kept += stay.filter((line) => dayOfLine(line) !== null).length;
+        isDone = true;
+      }
+    } catch {
+      // Left as it was.
+    }
+    if (!isDone) sum.failed += 1;
+  }
+  return sum;
 }
 
 async function readJsonLines<T>($: EngineInterface, path: string): Promise<T[]> {
@@ -685,6 +785,9 @@ export function effortOf(r: LedgerRow): string {
   return r.effortTo && r.effortTo !== r.effort ? "mixed" : r.effort;
 }
 
+/** How tasks with no branch recorded are named beside those that have one. */
+const NO_BRANCH = "none recorded";
+
 /**
  * Where the money went over the seven days that end on the day of `nowMs`, and
  * the habits that would save the most. Savings are rough. `usd` writes a dollar
@@ -694,6 +797,7 @@ export function digestOf(
   rows: readonly LedgerRow[],
   nowMs: number,
   usd: (n: number) => string,
+  project: string | null = null,
 ): Digest {
   const from = dayBefore(nowMs, 6);
   const to = dayOf(nowMs);
@@ -708,6 +812,7 @@ export function digestOf(
       .map((name) => ({ name, usd: round2(sum(week.filter((r) => of(r) === name))) }))
       .sort((a, b) => b.usd - a.usd);
 
+  const here = project ? week.filter((r) => r.project === project) : [];
   const reread = week.reduce((s, r) => s + (r.reread ?? 0), 0);
   if (total > 0 && reread >= total * 0.15) {
     habits.push({
@@ -795,6 +900,17 @@ export function digestOf(
           usd: cost,
         }))
       : [],
+    // A branch means something only inside its own repository, so this is for the
+    // project the session is in and no other.
+    byBranch: here.some((r) => r.branch)
+      ? [...new Set(here.map((r) => r.branch ?? NO_BRANCH))]
+          .map((branch) => ({
+            branch,
+            usd: round2(sum(here.filter((r) => (r.branch ?? NO_BRANCH) === branch))),
+          }))
+          .sort((a, b) => b.usd - a.usd)
+      : [],
+    project: project ? projectName(project) : null,
     top: [...week]
       .sort((a, b) => b.actual - a.actual)
       .slice(0, 3)

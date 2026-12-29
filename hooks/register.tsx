@@ -30,6 +30,7 @@ import {
   flushSpend,
   fmt,
   listNow,
+  budgetsOf,
   loadConfig,
   loadSpend,
   markOf,
@@ -65,12 +66,15 @@ import {
   autoLimitOf,
   cacheOf,
   dataDir,
+  dayBefore,
   dayOf,
   dropSample,
   estimate,
   lastDays,
   loadHistory,
+  ledgerPathOf,
   loadTracked,
+  pruneLedger,
   readLedger,
   recentSince,
   saveHistory,
@@ -80,7 +84,7 @@ import {
   sumDays,
   tierOf,
 } from "./history";
-import { digestOf, isRoutine } from "./history";
+import { digestOf, isRoutine, projectName } from "./history";
 import {
   costOf,
   isCustom,
@@ -95,16 +99,16 @@ import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
-const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-6" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-14" });
+const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-7" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-17" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-2" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
-const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-3" });
-const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-1" });
+const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-4" });
+const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-2" });
 
 const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -117,11 +121,13 @@ const HELP = [
   "  /spend setup              how you pay, default task limit, daily and longer budgets",
   "  /spend set <name> <value> one setting: task (dollars, auto or off),",
   "                            daily, weekly, monthly (dollars or off),",
+  "                            warn (shares of a budget to be told at, such as 50,80, or off),",
   "                            plan (subscription or api), window (percent or off),",
   "                            ask (dollars or off),",
   "                            steps, minutes (a count for one task, or off),",
+  "                            unattended (minutes a question waits, or off),",
   "                            alert (dollars), discount (percent),",
-  "                            emoji, sizing, feedback, tips, notify (on or off)",
+  "                            emoji, sizing, feedback, tips, notify, prompts (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
   "  /spend why                where the last task's money went",
   "  /spend tips               each kind of tip, and: off <kind>, reset <kind>",
@@ -130,6 +136,7 @@ const HELP = [
   "  /spend export             save the dashboard as an HTML page and open it",
   "  /spend export json | csv  save tasks and daily totals as files for other tools",
   "  /spend learn | forget     use, or stop using, your past chats for estimates",
+  "  /spend prune <days>       remove tasks older than that from the ledger, after asking",
   "  /spend stop               stop watching the current task",
   "All figures are estimates; your bill is the authority.",
   `Prices are from ${TABLE_DATE}. Tips were last gone over on ${REVIEWED.date}, for ${reviewedFor()}.`,
@@ -183,7 +190,7 @@ async function gateOf($: EngineInterface): Promise<Gate> {
   const g = await read($, gate);
   return g && g.day === day
     ? g
-    : { day, dayExtra: 0, isDayIgnored: false, isPeriodIgnored: false, warned: [] };
+    : { day, dayExtra: 0, isDayIgnored: false, carriedOn: [], warned: [] };
 }
 
 async function recentDays($: EngineInterface, count: number): Promise<DayCost[]> {
@@ -656,6 +663,7 @@ function taskOf(
     reread: 0,
     stepReread: 0,
     project: null,
+    branch: null,
     planStart: null,
     planLast: null,
     planShare: null,
@@ -663,6 +671,9 @@ function taskOf(
     stepAllow: null,
     minuteAllow: null,
     sent: 0,
+    unanswered: null,
+    wrapUp: 0,
+    isWrapped: false,
     cacheRead: 0,
     cacheWrite: 0,
     fresh: 0,
@@ -685,6 +696,41 @@ async function projectOf($: EngineInterface): Promise<string | null> {
     .catch(() => $.session.cwd())
     .catch(() => "");
   return root || null;
+}
+
+/**
+ * The git branch checked out in a project folder: what its `.git/HEAD` names.
+ * Null where the folder is not a repository, no branch is checked out, or the
+ * file cannot be read. In a worktree `.git` is a file that says where the git
+ * folder is. Nothing else of the repository is read.
+ */
+async function branchOf($: EngineInterface, root: string | null): Promise<string | null> {
+  if (!root) return null;
+  // Both files are a line of text. Anything else at those names is not read: this runs
+  // as every task starts, and must not be made slow by a folder that is not what it seems.
+  const line = async (path: string): Promise<string | null> => {
+    const st = await $.fs.stat(path);
+    return st.kind === "file" && st.size <= 4096 ? String(await $.fs.read(path)).trim() : null;
+  };
+  try {
+    let dir = `${root}/.git`;
+    if ((await $.fs.stat(dir)).kind === "file") {
+      const to = /^gitdir:\s*(.+)$/m.exec((await line(dir)) ?? "")?.[1]?.trim();
+      if (!to) return null;
+      dir = /^(\/|[A-Za-z]:[\\/])/.test(to) ? to : `${root}/${to}`;
+    }
+    return /^ref:\s*refs\/heads\/(.+)$/.exec((await line(`${dir}/HEAD`)) ?? "")?.[1] ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Where a task starting now is: its project folder, and the branch there unless prompts are off. */
+async function placeOf($: EngineInterface): Promise<Pick<Active, "project" | "branch">> {
+  const project = await projectOf($);
+  // A branch can name a client or a ticket, as a prompt can. Where the setting cannot
+  // be read, the branch is not.
+  return { project, branch: (await keepsPrompts($)) ? await branchOf($, project) : null };
 }
 
 /**
@@ -801,6 +847,17 @@ async function compactNote(
   await update($, tip, (): Tip => ({ kind: "compact", text, turnId, isInfo: true }));
 }
 
+/**
+ * Whether the ledger may keep prompt text and folder paths. Settings that cannot
+ * be read fall back to the defaults everywhere else. Here that would keep what
+ * the person may have asked not to be kept, so an unreadable setting keeps none.
+ */
+const keepsPrompts = ($: EngineInterface): Promise<boolean> =>
+  $.store.get("config").then(
+    (v) => !(v && typeof v === "object" && (v as Partial<Config>).prompts === false),
+    () => false,
+  );
+
 async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Promise<void> {
   const c = await loadConfig($);
   const m = fmt(c);
@@ -810,10 +867,12 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   if (actual < 0.0005) return;
   const now = await $.clock.now();
   const session = await $.session.id().catch(() => "");
+  const keeps = await keepsPrompts($);
   const row: LedgerRow = {
     at: new Date(now).toISOString(),
     day: dayOf(now),
-    text: short(a.text, 160),
+    // With prompts off, what the task was stands in for what was asked.
+    text: keeps ? short(a.text, 160) : `${a.size ? `${a.size} ` : ""}${a.kind} task`,
     kind: a.kind,
     p50: a.p50,
     p80: a.p80,
@@ -821,6 +880,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     actual,
     isStopped: a.isStopped,
     ...(a.isStopped && a.stoppedBy ? { stoppedBy: a.stoppedBy } : {}),
+    ...(a.isWrapped ? { wrapped: true } : {}),
     ...(isAborted ? { isAborted: true } : {}),
     isExplicit: a.isExplicit,
     ...(a.size ? { size: a.size } : {}),
@@ -831,7 +891,9 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.reread ? { reread: Math.round(a.reread * 10_000) / 10_000 } : {}),
     ...(a.model ? { handed: a.model } : {}),
     ...(a.effortTo ? { effortTo: a.effortTo } : {}),
-    ...(a.project ? { project: a.project } : {}),
+    // A path can name a client or an employer. The folder's own name is what reports show anyway.
+    ...(a.project ? { project: keeps ? a.project : projectName(a.project) } : {}),
+    ...(a.branch && keeps ? { branch: a.branch } : {}),
     ...(session ? { session } : {}),
     ...(a.cacheRead ? { cacheRead: a.cacheRead } : {}),
     ...(a.cacheWrite ? { cacheWrite: a.cacheWrite } : {}),
@@ -846,7 +908,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
       ? { subShare: round2(a.subRough / a.rough), topShare: round2(a.topRough / a.rough) }
       : {}),
   };
-  await appendLine($, `${await dataDir($)}/ledger.jsonl`, JSON.stringify(row)).catch(() =>
+  await appendLine($, ledgerPathOf(await dataDir($), row.day), JSON.stringify(row)).catch(() =>
     // Reports are built from the ledger, so a task missing from it is said, not hidden.
     $.ui.toast(
       `Cost Guard could not add that task to its ledger, so reports will not show it (about ${m(actual)}).`,
@@ -927,7 +989,7 @@ type Verdict =
   | { kind: "stopped" }
   | { kind: "task"; spent: number; limit: number }
   | { kind: "day"; today: number; budget: number }
-  | { kind: "period"; total: number; budget: number }
+  | { kind: "period"; which: "week" | "month"; total: number; budget: number }
   | {
       kind: "plan";
       used: number;
@@ -941,11 +1003,13 @@ type Verdict =
   | { kind: "steps"; used: number; more: number }
   | { kind: "minutes"; used: number; allow: number; more: number };
 
-/** Whether the next model request may go, and if not, which limit is in the way. */
-async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
+/** Whether the next model request may go, and if not, which limit is in the way. `isMain`: the request is the main chat's. */
+async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promise<Verdict> {
   const a = await read($, active);
   if (a) {
-    if (a.isStopped) return { kind: "stopped" };
+    // A task told to wrap up is stopped but for the main chat's last few requests,
+    // which are let through whatever limit stands: they were asked for.
+    if (a.isStopped) return a.wrapUp > 0 && isMain ? { kind: "ok" } : { kind: "stopped" };
     const spent = await spentOf($, c, a);
     // The next request will cost about what the last one did.
     if (a.limit !== null && spent + Math.max(a.lastStep, 0.005) >= a.limit)
@@ -995,10 +1059,57 @@ async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
     if (c.dailyBudget !== null && !g.isDayIgnored && t.today >= c.dailyBudget + g.dayExtra) {
       return { kind: "day", today: t.today, budget: c.dailyBudget + g.dayExtra };
     }
-    if (c.period && !g.isPeriodIgnored && t.period >= c.period.usd)
-      return { kind: "period", total: t.period, budget: c.period.usd };
+    // Each longer budget is its own limit: carrying on past the week's leaves the month's.
+    // The amount is the setting as it stands now, which another session may have changed
+    // since the totals were last worked out; the spend is from those totals.
+    for (const b of budgetsOf(c)) {
+      const spent = t.periods.find((p) => p.kind === b.kind)?.spent;
+      if (spent !== undefined && !g.carriedOn.includes(b.kind) && spent >= b.usd)
+        return { kind: "period", which: b.kind, total: spent, budget: b.usd };
+    }
   }
   return { kind: "ok" };
+}
+
+/**
+ * Once told to wrap up, the main chat may make this many more requests: the one
+ * that was being held, and one more. An instruction put into a running turn
+ * arrives at its next step, which may be either.
+ */
+const WRAP_UP_REQUESTS = 2;
+
+const WRAP_UP =
+  "Cost Guard: this task has reached its limit and is being stopped. Make no more tool calls. Reply now with a short summary of what is done, what is not, and the next step.";
+const WRAP_UP_CHOICE = { id: "wrap" as const, label: "Wrap up" };
+const NO_WRAP_UP = "Cost Guard could not ask for a summary, so the task was stopped as it stood.";
+
+/**
+ * Tells the turn that is running to say where it got to, and lets the main chat
+ * make the requests that takes. The task is stopped at its limit from here: it
+ * is logged as that even if the model then ends the turn by itself. False when
+ * the instruction could not be sent, and then nothing is changed.
+ */
+async function wrapUp(
+  $: EngineInterface,
+  stoppedBy: StopCause,
+  isSame: (x: Active | null) => x is Active,
+): Promise<boolean> {
+  // The task the question was about may have ended, and the turn now running be another
+  // task's. A read here shows the task as it stood when this hook began, so the test is
+  // made where the change is: an update is given the task as it stands now.
+  let isMine = false;
+  await update($, active, (x) => {
+    isMine = isSame(x);
+    return isSame(x)
+      ? { ...x, isStopped: true, stoppedBy, wrapUp: WRAP_UP_REQUESTS, isWrapped: true }
+      : x;
+  });
+  if (!isMine) return false;
+  const sent = await $.prompt.submit({ text: WRAP_UP, wait: false }).catch(() => null);
+  if (sent && sent.drop === undefined) return true;
+  // Nothing was asked of the model, so the task is not wrapping up.
+  await update($, active, (x) => (isSame(x) ? { ...x, wrapUp: 0, isWrapped: false } : x));
+  return false;
 }
 
 /** One answer a question offers: what it means, and how it is worded. */
@@ -1007,22 +1118,49 @@ type Choice<K extends string> = { id: K; label: string };
 /**
  * Asks, and says which answer was picked by what it means, never by how it is
  * worded. `typed` is what the person wrote under Other. Null when the question
- * was dismissed, or there was nobody to ask.
+ * was dismissed, or there was nobody to ask, or nobody answered in the time a
+ * question may hold a task (`unattendedMin`).
+ *
+ * A question cannot be taken back once it is asked. When the time is up the
+ * wait is given up and the task is marked, so that what is said next can tell
+ * the person the question still on their screen no longer does anything.
  */
 async function choose<K extends string>(
   $: EngineInterface,
+  c: Config,
   question: string,
   choices: Choice<K>[],
   header: string,
 ): Promise<{ id: K | null; typed: string } | null> {
-  let ans: string;
-  try {
-    ans = await $.ui.ask(question, { options: choices.map((c) => c.label), header });
-  } catch {
+  const about = (await read($, active))?.turnId;
+  // Settles either way: an answer that comes after the wait was given up goes nowhere.
+  const asked = $.ui.ask(question, { options: choices.map((x) => x.label), header }).then(
+    (ans) => ({ ans }),
+    () => null,
+  );
+  let timer: { cancel: () => void } | undefined;
+  const isLate = Symbol("late");
+  const late = new Promise<typeof isLate>((resolve) => {
+    if (c.unattendedMin === null) return;
+    try {
+      timer = $.clock.after(c.unattendedMin * 60_000, () => resolve(isLate));
+    } catch {
+      // No timer to be had: the question waits as long as it takes.
+    }
+  });
+  const first = await Promise.race([asked, late]);
+  timer?.cancel();
+  if (first === isLate) {
+    const waited = c.unattendedMin ?? 0;
+    await update($, active, (x) => (x && x.turnId === about ? { ...x, unanswered: waited } : x));
+    const text = `Cost Guard: nobody answered for ${waited} minutes, so the task was stopped.`;
+    $.ui.toast(text);
+    void tell($, c, text);
     return null;
   }
-  const hit = choices.find((c) => c.label === ans);
-  return { id: hit?.id ?? null, typed: hit ? "" : ans };
+  if (first === null) return null;
+  const hit = choices.find((x) => x.label === first.ans);
+  return { id: hit?.id ?? null, typed: hit ? "" : first.ans };
 }
 
 /**
@@ -1055,25 +1193,32 @@ async function resolveGate(
   model: string,
 ): Promise<"go" | "stop"> {
   const m = fmt(c);
+  // The task the question is about. It can end while the question is open, as when a
+  // subagent raised it, and another can start: an answer then changes nothing of that one.
+  const asked = (await read($, active))?.turnId;
+  const isSame = (x: Active | null): x is Active => x !== null && x.turnId === asked;
   const stoppedBy: StopCause = v.kind === "ok" || v.kind === "stopped" ? "task" : v.kind;
   const stop = async (why: string) => {
-    await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
-    $.ui.toast(why);
+    await update($, active, (x) => (isSame(x) ? { ...x, isStopped: true, stoppedBy } : x));
+    // Stopped for want of an answer, that has been said already.
+    const now = await read($, active);
+    if (!isSame(now) || now.unanswered == null) $.ui.toast(why);
     return "stop" as const;
   };
   if (v.kind === "task") {
     // The person is about to be shown this limit. From here it no longer follows
     // the estimate, so their answer applies to the figure they saw.
-    await update($, active, (x) => (x ? { ...x, isAutoLimit: false, limit: v.limit } : x));
+    await update($, active, (x) => (isSame(x) ? { ...x, isAutoLimit: false, limit: v.limit } : x));
     const isCheap = await isOnCheapModel($, model);
     const bump = Math.max(0.5, round2(v.limit * 0.5));
     void tell($, c, `Cost Guard: a task is waiting at its ${m(v.limit)} limit.`);
     const ans = await choose(
       $,
+      c,
       `Cost Guard: this task has used about ${m(v.spent)} of its ${m(v.limit)} limit, and the next step would pass it. How should it continue? (Under Other, type a dollar amount to add.)`,
       [
         { id: "add1", label: "Add $1" },
-        { id: "double", label: "Double the limit" },
+        WRAP_UP_CHOICE,
         isCheap
           ? { id: "add5", label: "Add $5" }
           : { id: "sonnet", label: `Finish on Sonnet (+${m(bump)})` },
@@ -1089,15 +1234,16 @@ async function resolveGate(
           : ans?.id === null
             ? typedAmount(ans.typed)
             : null;
-    if (ans?.id === "double") {
-      await update($, active, (x) => (x ? { ...x, limit: round2((x.limit ?? v.limit) * 2) } : x));
-      await noteLowLimit($).catch(() => undefined);
+    if (ans?.id === "wrap") {
+      if (!(await wrapUp($, stoppedBy, isSame))) return stop(NO_WRAP_UP);
     } else if (ans?.id === "sonnet") {
       await update($, active, (x) =>
-        x ? { ...x, limit: round2((x.limit ?? v.limit) + bump), model: "sonnet" } : x,
+        isSame(x) ? { ...x, limit: round2((x.limit ?? v.limit) + bump), model: "sonnet" } : x,
       );
     } else if (add !== null) {
-      await update($, active, (x) => (x ? { ...x, limit: round2((x.limit ?? v.limit) + add) } : x));
+      await update($, active, (x) =>
+        isSame(x) ? { ...x, limit: round2((x.limit ?? v.limit) + add) } : x,
+      );
       await noteLowLimit($).catch(() => undefined);
     } else {
       return stop(`Cost Guard paused the task at about ${m(v.spent)}.`);
@@ -1116,23 +1262,27 @@ async function resolveGate(
     );
     const ans = await choose(
       $,
+      c,
       `Cost Guard: this task has used about ${v.used}% of your 5-hour plan limit, past the ${v.allow}% allowed for one task. The limit is now ${v.percent}% used${when ? ` and resets ${when}` : ""}. How should it continue? (Under Other, type a percentage to allow.)`,
       [
         { id: "more" as const, label: `Allow another ${step}%` },
+        WRAP_UP_CHOICE,
         ...(isCheap ? [] : [{ id: "sonnet" as const, label: "Finish on Sonnet" }]),
         { id: "stop" as const, label: "Stop the task" },
       ],
       "Plan limit",
     );
     const add = ans?.id === "more" ? step : ans?.id === null ? typedAmount(ans.typed) : null;
-    if (ans?.id === "sonnet") {
+    if (ans?.id === "wrap") {
+      if (!(await wrapUp($, stoppedBy, isSame))) return stop(NO_WRAP_UP);
+    } else if (ans?.id === "sonnet") {
       // A hand-off with no headroom would pause again at once.
       const room = Math.max(1, Math.round(step / 2));
       await update($, active, (x) =>
-        x ? { ...x, planAllow: v.allow + room, model: "sonnet" } : x,
+        isSame(x) ? { ...x, planAllow: v.allow + room, model: "sonnet" } : x,
       );
     } else if (add !== null) {
-      await update($, active, (x) => (x ? { ...x, planAllow: v.allow + add } : x));
+      await update($, active, (x) => (isSame(x) ? { ...x, planAllow: v.allow + add } : x));
     } else {
       return stop(
         `Cost Guard paused the task: it has used about ${v.used}% of the 5-hour plan limit.`,
@@ -1149,13 +1299,16 @@ async function resolveGate(
     void tell($, c, `Cost Guard: a task is waiting. It ${so}.`);
     const ans = await choose(
       $,
+      c,
       `Cost Guard: this task ${so}. How should it continue? (Under Other, type how many more ${unit} to allow.)`,
       [
         { id: "more", label: `Allow another ${v.more} ${unit}` },
+        WRAP_UP_CHOICE,
         { id: "stop", label: "Stop the task" },
       ],
       isSteps ? "Request limit" : "Time limit",
     );
+    if (ans?.id === "wrap") return (await wrapUp($, stoppedBy, isSame)) ? "go" : stop(NO_WRAP_UP);
     const typed = ans?.id === null ? typedAmount(ans.typed) : null;
     const add =
       ans?.id === "more" ? v.more : typed === null ? null : Math.max(1, Math.round(typed));
@@ -1168,7 +1321,7 @@ async function resolveGate(
     // just allowed, and nothing is rounded up into it.
     const now = await $.clock.now();
     await update($, active, (x) =>
-      x
+      isSame(x)
         ? isSteps
           ? { ...x, stepAllow: x.sent + add }
           : { ...x, minuteAllow: (now - x.startedAt) / 60_000 + add }
@@ -1180,6 +1333,7 @@ async function resolveGate(
     void tell($, c, `Cost Guard: a task is waiting at the ${m(v.budget)} daily budget.`);
     const ans = await choose(
       $,
+      c,
       `Cost Guard: today's spend is about ${m(v.today)}, at the ${m(v.budget)} daily budget. What now? (Under Other, type a dollar amount to add for today.)`,
       [
         { id: "add5", label: "Add $5 to today" },
@@ -1199,11 +1353,12 @@ async function resolveGate(
     return "go";
   }
   if (v.kind === "period") {
-    const name = c.period?.kind === "week" ? "weekly" : "monthly";
+    const name = v.which === "week" ? "weekly" : "monthly";
     void tell($, c, `Cost Guard: a task is waiting at the ${m(v.budget)} ${name} budget.`);
     const ans = await choose(
       $,
-      `Cost Guard: spend this ${c.period?.kind ?? "period"} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget. Carry on today? (Change the budget with /spend set ${name} <amount>.)`,
+      c,
+      `Cost Guard: spend this ${v.which} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget. Carry on today? (Change the budget with /spend set ${name} <amount>.)`,
       [
         { id: "carry", label: "Carry on today" },
         { id: "stop", label: "Stop" },
@@ -1213,7 +1368,7 @@ async function resolveGate(
     if (ans?.id !== "carry")
       return stop(`Cost Guard paused: the ${name} budget of ${m(v.budget)} is reached.`);
     const g = await gateOf($);
-    await update($, gate, () => ({ ...g, isPeriodIgnored: true }));
+    await update($, gate, () => ({ ...g, carriedOn: [...g.carriedOn, v.which] }));
     return "go";
   }
   return "go";
@@ -1287,6 +1442,7 @@ async function askFirst(
   void tell($, c, `Cost Guard: a task estimated at ${m(a.p50)} is waiting to start.`);
   const ans = await choose(
     $,
+    c,
     `Cost Guard: this looks like a ${a.size ? `${a.size} ` : ""}${a.kind} task, likely about ${m(a.p50)}; 80% of similar tasks cost under ${m(a.p80)}. Start it? (Under Other, type a dollar limit.)`,
     [
       { id: "limit" as const, label: `Start with a ${m(limit)} limit` },
@@ -1344,13 +1500,25 @@ const UNUSUAL_DAY = 2;
 
 /** The longer budget's period, and the plan windows, that an 80% notice has been given for, and the day last called unusual. */
 type Noticed = {
+  /** How a longer budget's one notice was marked before shares could be chosen: "week:2025-11-24". */
   period?: string;
+  /** For each longer budget, the period a notice was last given in and the highest share it was given at. */
+  periods?: Partial<Record<"week" | "month", { start: string; pct: number }>>;
   plans?: Record<string, string>;
-  /** The day the daily budget's 80% notice was last given. */
+  /** The day the daily budget's notice was last given, and the highest share it was given at: 80 where none is recorded. */
   day?: string;
+  dayPct?: number;
   /** The day last called unusual. */
   unusual?: string;
 };
+
+/** The highest of the chosen shares a budget has reached, while it is still short of the budget; 0 for none. */
+function shareReached(c: Config, spent: number, budget: number): number {
+  if (budget <= 0 || spent >= budget) return 0;
+  // In hundredths of a cent, as spend is kept: 90% of $1.10 must be reached by $0.99.
+  const at = Math.round(spent * 10_000);
+  return Math.max(0, ...c.warnAt.filter((pct) => at >= Math.round(budget * pct * 100)));
+}
 
 /** Whether two reset times name one plan window. The time can be reported a little differently each read. */
 function isSameWindow(a: string, b: string): boolean {
@@ -1397,14 +1565,15 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
     void tell($, c, text);
   };
   const { day } = t;
+  // One notice at each chosen share of a budget, and one where several are passed together.
+  const dayPct = c.dailyBudget === null ? 0 : shareReached(c, t.today, c.dailyBudget);
   if (
     c.dailyBudget !== null &&
-    t.today >= c.dailyBudget * 0.8 &&
-    t.today < c.dailyBudget &&
+    dayPct > 0 &&
     (await claimNotice(
       $,
-      (n) => n.day !== day,
-      (n) => ({ ...n, day }),
+      (n) => n.day !== day || (n.dayPct ?? 80) < dayPct,
+      (n) => ({ ...n, day, dayPct }),
     ))
   )
     say(`Cost Guard: today is at ${m(t.today)} of the ${m(c.dailyBudget)} daily budget.`);
@@ -1426,16 +1595,24 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
     );
 
   const now = await $.clock.now();
-  if (c.period && t.period >= c.period.usd * 0.8 && t.period < c.period.usd) {
-    const period = `${c.period.kind}:${periodDays(c.period.kind, now).days[0] ?? ""}`;
+  for (const p of t.periods) {
+    const pct = shareReached(c, p.spent, p.budget);
+    if (pct === 0) continue;
+    const start = periodDays(p.kind, now).days[0] ?? "";
+    // Before shares could be chosen, the one notice was marked as "week:<its first day>".
+    const given = (n: Noticed): number => {
+      const was = n.periods?.[p.kind];
+      if (was?.start === start) return was.pct;
+      return n.period === `${p.kind}:${start}` ? 80 : 0;
+    };
     if (
       await claimNotice(
         $,
-        (n) => n.period !== period,
-        (n) => ({ ...n, period }),
+        (n) => given(n) < pct,
+        (n) => ({ ...n, periods: { ...n.periods, [p.kind]: { start, pct } } }),
       )
     )
-      say(`Cost Guard: ${paceLine(t, c)}.`);
+      say(`Cost Guard: ${paceLine(p, c)}.`);
   }
 
   // A plan window nearly used up: once for each window.
@@ -1486,7 +1663,7 @@ async function buildReport($: EngineInterface, given?: Config): Promise<Report> 
     tasks,
     withinP80: judged.length ? within / judged.length : 0,
     score: scoreOf(rows),
-    digest: digestOf(rows, now, fmt(c)),
+    digest: digestOf(rows, now, fmt(c), await projectOf($)),
     cache: cacheOf(rows, now),
     unpriced,
   };
@@ -1544,7 +1721,8 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
     () => false,
   );
   if (!isMarked) return;
-  const rows = await readLedger<LedgerRow>($);
+  // Last week's tasks are in this month's ledger or the one before.
+  const rows = await readLedger<LedgerRow>($, dayBefore(week.startMs, 8));
   // The seven days that ended on Sunday.
   const d = digestOf(rows, week.startMs - 86_400_000, fmt(c));
   if (d.tasks === 0) return;
@@ -1557,6 +1735,46 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
   $.ui.toast(
     `Cost Guard: last week cost ${m(d.total)} over ${d.tasks} task${d.tasks === 1 ? "" : "s"}. ${more}`,
   );
+}
+
+/** The most days /spend prune takes: far more than any ledger holds, and still a date when counted back. */
+const PRUNE_MAX_DAYS = 36_500;
+
+/**
+ * /spend prune <days>: removes tasks older than that from the ledger, after
+ * asking. What the days cost in all, and what estimates have learned, are kept
+ * elsewhere and are not touched.
+ */
+async function pruneCommand($: EngineInterface, typed: string | undefined): Promise<string> {
+  const days = /^\d+$/.test(typed ?? "") ? Number(typed) : 0;
+  const before = days >= 1 && days <= PRUNE_MAX_DAYS ? dayBefore(await $.clock.now(), days) : "";
+  // The day is compared as text with each task's. One that is not a date would sort
+  // after every task there is, and so remove them all.
+  if (!/^\d{4}-\d\d-\d\d$/.test(before))
+    return `Give a whole number of days, up to ${PRUNE_MAX_DAYS}, for example /spend prune 90. It removes tasks older than that from the ledger, after asking.`;
+  const files = (n: number) => `${n} ledger file${n === 1 ? "" : "s"} could not be`;
+  const found = await pruneLedger($, before, true).catch(() => null);
+  // The number put to the person must be the whole of it. With a file unread, it is not.
+  if (!found || found.failed > 0)
+    return `${found ? `${files(found.failed)} read` : "The ledger's folder could not be read"}, so nothing was removed. Try /spend prune again.`;
+  const tasks = (n: number) => `${n} task${n === 1 ? "" : "s"}`;
+  if (found.removed === 0)
+    return `No tasks are older than ${days} days, so there is nothing to remove.`;
+  const yes = "Remove them";
+  const ans = await $.ui
+    .ask(
+      `Cost Guard: remove ${tasks(found.removed)} from before ${before} from the ledger? This cannot be undone. Daily totals, and what estimates have learned, are kept.`,
+      { options: [yes, "Keep them"], header: "Prune" },
+    )
+    .catch(() => null);
+  if (ans !== yes) return "Nothing was removed.";
+  const done = await pruneLedger($, before, false).catch(() => null);
+  if (!done) return "The ledger's folder could not be read, so nothing was removed.";
+  const failed =
+    done.failed > 0
+      ? ` ${files(done.failed)} changed, and every task in ${done.failed === 1 ? "it" : "them"} is still there.`
+      : ` ${done.kept} ${done.kept === 1 ? "is" : "are"} kept.`;
+  return `Removed ${tasks(done.removed)} older than ${days} days.${failed} A dashboard or export saved earlier still holds what it held until it is saved again.`;
 }
 
 /** Where the last finished task's money went, in a few lines. */
@@ -1604,7 +1822,15 @@ const UNSAVED = "That could not be saved, so nothing was changed.";
 function settingsLine(c: Config): string {
   const m = fmt(c);
   const off = (n: number | null) => (n === null ? "off" : m(n));
-  const longer = c.period ? `${m(c.period.usd)} a ${c.period.kind}` : "off";
+  const set = budgetsOf(c).map((b) => `${m(b.usd)} a ${b.kind}`);
+  const longer = set.length > 1 ? `s ${set.join(" and ")}` : ` ${set[0] ?? "off"}`;
+  // Said only where it is not the one notice at 80% that everyone starts with.
+  const shares =
+    c.warnAt.length === 0
+      ? " · no notices as a budget fills"
+      : c.warnAt.join() === "80"
+        ? ""
+        : ` · notices at ${c.warnAt.map((n) => `${n}%`).join(" and ")}`;
   const share =
     c.basis === "subscription" && c.windowShare !== null
       ? ` · a task may use ${c.windowShare}% of the 5-hour plan limit`
@@ -1612,8 +1838,12 @@ function settingsLine(c: Config): string {
   const first = c.askAbove !== null ? ` · asks first from ${m(c.askAbove)}` : "";
   const run =
     (c.stepLimit !== null ? ` · ${c.stepLimit} requests a task` : "") +
-    (c.minuteLimit !== null ? ` · ${c.minuteLimit} minutes a task` : "");
-  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
+    (c.minuteLimit !== null ? ` · ${c.minuteLimit} minutes a task` : "") +
+    (c.unattendedMin !== null
+      ? ` · an unanswered question stops a task after ${c.unattendedMin} minutes`
+      : "") +
+    (c.prompts ? "" : " · no prompt text is kept");
+  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget${longer}${shares} · band from ${m(c.alertUsd)}.`;
 }
 
 /**
@@ -1762,16 +1992,42 @@ async function runSetup($: EngineInterface): Promise<string> {
     );
     // Here, and only here, a period may follow the amount: "150 week", "$300 a month".
     const usd = amountOf(longer.trim().replace(/\s+(?:a\s+)?(?:week|month)$/i, ""));
-    if (usd === null) c.period = null;
-    else if (usd !== undefined) c.period = { kind: /month/i.test(longer) ? "month" : "week", usd };
+    // "No longer budget" is no weekly and no monthly one. An amount sets the one it names.
+    if (usd === null) {
+      c.weekly = null;
+      c.monthly = null;
+    } else if (usd !== undefined) {
+      if (/month/i.test(longer)) c.monthly = usd;
+      else c.weekly = usd;
+    }
   } catch {
     return "Setup cancelled; nothing was changed.";
   }
-  if (!(await saveConfig($, c))) return UNSAVED;
+  // Setup can sit open for a long time, and a setting may be changed elsewhere meanwhile.
+  // What it asked about and changed is laid over the settings as they now stand, so
+  // nothing it did not ask about is put back to what it was when setup began.
+  const now = { ...(await loadConfig($)) };
+  const asked = [
+    "basis",
+    "discountPct",
+    "windowShare",
+    "taskLimit",
+    "autoLimit",
+    "dailyBudget",
+    "weekly",
+    "monthly",
+  ] as const;
+  const next = {
+    ...now,
+    ...Object.fromEntries(
+      asked.filter((k) => JSON.stringify(c[k]) !== JSON.stringify(was[k])).map((k) => [k, c[k]]),
+    ),
+  } as Config;
+  if (!(await saveConfig($, next))) return UNSAVED;
   // Only a default that changed is passed on: the same answer again must not undo a limit raised at a pause.
-  if (c.taskLimit !== was.taskLimit || c.autoLimit !== was.autoLimit) await relimitTracked($, c);
-  await refreshTotals($, c).catch(() => undefined);
-  return `Saved. ${settingsLine(c)}`;
+  if (c.taskLimit !== was.taskLimit || c.autoLimit !== was.autoLimit) await relimitTracked($, next);
+  await refreshTotals($, next).catch(() => undefined);
+  return `Saved. ${settingsLine(next)}`;
 }
 
 async function setOne($: EngineInterface, name: string, value: string): Promise<string> {
@@ -1796,13 +2052,21 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     case "weekly":
     case "monthly": {
       if (amount === undefined) return need;
-      const kind = name === "weekly" ? "week" : "month";
-      if (amount !== null) c.period = { kind, usd: amount };
-      else if (c.period && c.period.kind !== kind) {
-        // The two share one setting: turning off the one that is not set must leave the other.
-        const other = kind === "week" ? "monthly" : "weekly";
-        return `No ${name} budget is set. The ${other} budget of ${fmt(c)(c.period.usd)} stands; remove it with /spend set ${other} off.`;
-      } else c.period = null;
+      const other = name === "weekly" ? "monthly" : "weekly";
+      // Nothing to turn off: say so, and say what the other one is, in case it was the one meant.
+      if (amount === null && c[name] === null)
+        return `No ${name} budget is set.${c[other] !== null ? ` The ${other} budget of ${fmt(c)(c[other])} stands; remove it with /spend set ${other} off.` : ""}`;
+      c[name] = amount;
+      break;
+    }
+    case "warn": {
+      // Whole shares of a budget, in percent: "50,80", "50 80", or "off" for no notices.
+      const typed = value.trim();
+      const parts = typed.split(/[\s,]+/).map((x) => x.replace(/%$/, ""));
+      const isOff = /^(off|none)$/i.test(typed);
+      if (!isOff && !parts.every((x) => /^\d{1,2}$/.test(x) && Number(x) >= 1))
+        return 'Give the shares of a budget at which to be told, as whole numbers from 1 to 99, for example /spend set warn 50,80. "off" gives no notices.';
+      c.warnAt = isOff ? [] : [...new Set(parts.map(Number))].sort((a, b) => a - b);
       break;
     }
     case "plan": {
@@ -1824,15 +2088,17 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       c.windowShare = amount === null ? null : shareOf(amount);
       break;
     case "steps":
-    case "minutes": {
+    case "minutes":
+    case "unattended": {
       // A count: the whole of what was typed is a whole number above zero, or it is "off".
       // "1,000" and "1e2" are not read for the 1 they begin with.
       const typed = value.trim();
       const count = /^\d+$/.test(typed) ? Number(typed) : /^(off|none)$/i.test(typed) ? null : 0;
       if (count === 0 || (count !== null && !Number.isSafeInteger(count)))
-        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "steps" ? 60 : 30}.`;
+        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "minutes" ? 30 : 60}.`;
       if (name === "steps") c.stepLimit = count;
-      else c.minuteLimit = count;
+      else if (name === "minutes") c.minuteLimit = count;
+      else c.unattendedMin = count;
       break;
     }
     case "alert":
@@ -1852,7 +2118,8 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     case "sizing":
     case "feedback":
     case "tips":
-    case "notify": {
+    case "notify":
+    case "prompts": {
       // A typo must not read as "off".
       const isOn = switchOf(value);
       if (isOn === undefined) return `Give on or off, for example /spend set ${name} on.`;
@@ -1860,7 +2127,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, steps, minutes, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, unattended, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
@@ -1876,7 +2143,12 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     name === "window" && c.windowShare !== null && c.basis !== "subscription"
       ? " It applies on a subscription: /spend set plan subscription."
       : "";
-  return `Saved. ${settingsLine(c)}${idle}`;
+  // Turning prompts off does not reach back: say where what was kept before still is.
+  const kept =
+    name === "prompts" && !c.prompts
+      ? ` Rows already written are left as they are: to clear them, delete the ledger files in ${await dataDir($)}, and the dashboard and exports beside them.`
+      : "";
+  return `Saved. ${settingsLine(c)}${idle}${kept}`;
 }
 
 // ---------------------------------------------------------------- module
@@ -1981,6 +2253,9 @@ export const register: Register = (on, options) => {
     const lim = /^limit(?:\s+(\$?\d+(?:\.\d+)?\$?|off|none))?$/i.exec(args);
     if (lim) return say(await limitNow($, lim[1]));
     if (word === "why") return say(await whyLast($));
+    // "/spend prune 90". More words after "prune" are a task.
+    const prune = /^prune(?:\s+(\S+))?$/i.exec(args);
+    if (prune) return say(await pruneCommand($, prune[1]));
     // "/spend tips", or one kind turned off or brought back. Other words after "tips" are a task.
     const tips = /^tips(?:\s+(reset|off)(?:\s+(\S+))?)?$/i.exec(args);
     if (tips) return say(await tipsCommand($, tips[1]?.toLowerCase(), tips[2]));
@@ -2034,7 +2309,7 @@ export const register: Register = (on, options) => {
         const task = {
           ...taskOf(p, p.limit, await listNow($), await $.clock.now(), e.turnId, true),
           model: p.model,
-          project: await projectOf($),
+          ...(await placeOf($)),
           ...(await planFields($, c)),
           ...runFields(c),
         };
@@ -2046,7 +2321,7 @@ export const register: Register = (on, options) => {
         const task = {
           ...taskOf(o, limit, await listNow($), await $.clock.now(), e.turnId, false),
           isAutoLimit: c.autoLimit,
-          project: await projectOf($),
+          ...(await placeOf($)),
           ...(await planFields($, c)),
           ...runFields(c),
         };
@@ -2074,7 +2349,7 @@ export const register: Register = (on, options) => {
       (await askFirst($, c, e.turnId, e.model, typeof e.effort === "string" ? e.effort : null)) ===
         "stop";
     for (let asks = 0; !isHalted; asks += 1) {
-      const v = await verdictOf($, c);
+      const v = await verdictOf($, c, e.agentId === undefined);
       if (v.kind === "ok") break;
       if (v.kind === "stopped") isHalted = true;
       else if (asks < 4) isHalted = (await askOnce(() => resolveGate($, c, v, e.model))) === "stop";
@@ -2087,10 +2362,16 @@ export const register: Register = (on, options) => {
       }
     }
     if (isHalted) {
+      const halted = await read($, active);
+      // A question cannot be taken off the screen, so one may still be showing.
+      const stale =
+        halted?.unanswered != null
+          ? ` Its question went unanswered for ${halted.unanswered} minutes. If that question is still on the screen, it no longer does anything.`
+          : "";
       const msg =
-        (await read($, active))?.stoppedBy === "cancelled"
-          ? "Cost Guard did not start this task. Send it again to start it, or use /spend <task> to see an estimate first."
-          : "Cost Guard paused this task at your limit. Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.";
+        halted?.stoppedBy === "cancelled"
+          ? `Cost Guard did not start this task.${stale} Send it again to start it, or use /spend <task> to see an estimate first.`
+          : `Cost Guard paused this task at your limit.${stale} Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.`;
       yield { kind: "text" as const, index: 0, text: msg };
       yield { kind: "stop" as const, stopReason: "end_turn" as const, usage: null };
       return {
@@ -2104,7 +2385,10 @@ export const register: Register = (on, options) => {
     }
 
     // This request is going out: count it now, before it is answered.
-    await update($, active, (x) => (x ? { ...x, sent: x.sent + 1 } : x));
+    const isMain = e.agentId === undefined;
+    await update($, active, (x) =>
+      x ? { ...x, sent: x.sent + 1, wrapUp: isMain ? Math.max(0, x.wrapUp - 1) : x.wrapUp } : x,
+    );
     let a = await read($, active);
     if (e.agentId === undefined) {
       // What the main chat runs on, for matching this task to past ones.
@@ -2279,7 +2563,11 @@ export const register: Register = (on, options) => {
     const rows: JSX.Element[] = [];
 
     const dayRatio = c.dailyBudget !== null && t ? t.today / c.dailyBudget : 0;
-    const periodRatio = c.period && t ? t.period / c.period.usd : 0;
+    // The longer budget that is fullest: the one worth a line when no task has one.
+    const fullest = [...(t?.periods ?? [])].sort(
+      (x, y) => y.spent / y.budget - x.spent / x.budget,
+    )[0];
+    const periodRatio = fullest ? fullest.spent / fullest.budget : 0;
     const todayText = t
       ? `today ${m(t.today)}${c.dailyBudget !== null ? `/${m(c.dailyBudget)}` : ""}`
       : "";
@@ -2323,7 +2611,9 @@ export const register: Register = (on, options) => {
           <Text dimColor>
             {isDay
               ? `Today ${m(t.today)} of ${m(c.dailyBudget ?? 0)} daily budget`
-              : paceLine(t, c)}
+              : fullest
+                ? paceLine(fullest, c)
+                : ""}
           </Text>
         </Box>,
       );
@@ -2482,7 +2772,6 @@ export const register: Register = (on, options) => {
     if (p.view === "home") {
       const taskRatio = a ? (a.limit ? a.spent / a.limit : a.spent / Math.max(a.p80, 0.01)) : 0;
       const dayRatio = c.dailyBudget !== null && t ? t.today / c.dailyBudget : 0;
-      const periodRatio = c.period && t ? t.period / c.period.usd : 0;
       const plan = c.basis === "subscription" ? await planLine($) : "";
       return (
         <Box flexDirection="column" gap={1}>
@@ -2520,12 +2809,12 @@ export const register: Register = (on, options) => {
                 </Text>
               )}
             </Text>
-            {c.period && t && (
+            {(t?.periods ?? []).map((x) => (
               <Text>
-                {markOf(c, periodRatio)}
-                {paceLine(t, c)}
+                {markOf(c, x.spent / x.budget)}
+                {paceLine(x, c)}
               </Text>
-            )}
+            ))}
             {t && safeLine(t, c) && <Text dimColor>{safeLine(t, c)}</Text>}
             {p.days.length > 0 && (
               <Text>
@@ -2663,6 +2952,14 @@ export const register: Register = (on, options) => {
               {r.digest.byEffort.length > 0 && (
                 <Text dimColor>
                   {`By effort: ${r.digest.byEffort.map((x) => `${x.effort} ${m(x.usd)}`).join(", ")}`}
+                </Text>
+              )}
+              {r.digest.byBranch.length > 0 && (
+                <Text dimColor>
+                  {`By branch in ${r.digest.project ?? "this project"}: ${r.digest.byBranch
+                    .slice(0, 5)
+                    .map((x) => `${x.branch} ${m(x.usd)}`)
+                    .join(", ")}`}
                 </Text>
               )}
               {r.digest.habits.map((hb) => (

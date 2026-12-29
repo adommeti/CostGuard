@@ -235,12 +235,62 @@ left as it was, a longer budget typed as `150 week` read, and a discount that
 cannot be read changing nothing; `150 week` refused as a daily budget; a
 discount of `0%` in setup ending a discount.
 
+Added in 0.6.0, for questions nobody answers: a pause question left for 59
+minutes and then 60, with the turn's last message, one toast and the ledger
+line; the notice with `notify` on; the wait changed, turned off, and refused as
+`2.5`; an answer given after half an hour, with the hour then passing; the
+question before a task starts. These use a test clock that fires the mod's
+timers.
+
+Added in 0.6.0, for "Wrap up": the instruction sent into the running turn, two
+more requests from the main chat and then a stop, with the cost of both in the
+ledger line; a task that ends by itself after it; a subagent's request refused
+meanwhile; the instruction refused; the same at the limit on requests; the
+exported dashboard's wording. The options of every question at a task's own
+limits are pinned. Also: "Wrap up", "Stop the task" and "Add $1" answered after
+the task they were asked about has ended and another has started.
+
+Added in 0.6.0, for keeping no prompt text: a ledger line with no word of the
+prompt and no part of the folder's path; a sized task logged by size and kind,
+and named so in the receipt; the reply that says rows already written are left,
+with those rows unchanged; prompt text kept when the setting is left alone;
+settings that cannot be read as a task finishes; setup left open while another
+session changes a setting it does not ask about.
+
+Added in 0.6.0, for spend by branch: the branch logged from `.git/HEAD`, and
+from a worktree's git folder; none logged outside a repository, with a commit
+checked out by its hash, or with prompts off; the week by branch in the text
+report, the pane and the exported dashboard, for the session's own project
+alone, with tasks that recorded none named beside the rest; the branch as the
+last column of `tasks.csv`; settings that cannot be read as a task starts; a
+`HEAD` too large to be one.
+
+Added in 0.6.0, for a ledger a month and pruning: a task written to its month's
+file and a new month starting a new one; an earlier release's ledger left where
+it is and still counted; a prune that removes three old tasks from four files,
+deleting the two it empties, rewriting the one that mixes old and new, and
+leaving the fourth untouched down to a line that is no task; an answer of no,
+and no answer; nothing old enough; days given as nothing, `0`, `1,000` and a
+word; a task logged by another session between the prune's read and its write; a
+number of days too large to count back to a date; a line with a day that is no
+task; files that carry no version, left whole; a ledger that cannot be read,
+with nothing asked.
+
+Added in 0.6.0, for a weekly and a monthly budget together: both set, shown and
+turned off singly; a pause at the weekly one with room in the month, and at the
+monthly one with room in the week; carrying on past one and stopping at the
+other; a longer budget stored the old way loaded and stored the new way; both
+pace lines in the pane, with the lesser allowance for today; notices at chosen
+shares, one where two are passed together, and none with `warn off`; shares
+given out of order, with a percent sign, and wrongly; a budget lowered in
+another session before the next request; spend that lands exactly on a share.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
 next change that touches its area.
 
-- Weekly and monthly budgets: the gate, pace line and 80% notice.
+- The monthly budget's pace line, and its notice.
 - Discount and subscription cost bases.
 - `/spend setup`, `/spend learn`, `/spend forget`, `/spend stop`,
   `/spend export`.
@@ -281,6 +331,13 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
 10. A task started from the `/spend` pane pauses at the limit chosen there, and
     one started while another task runs waits and then does the same. This shows
     that a turn reports the prompt's words as they were sent.
+11. With `/spend set unattended 1` and `/spend set task 0.01`, a task pauses and
+    its question is left alone. After a minute the task stops and says so. Note
+    whether the question is still on the screen, and what pressing it does.
+    `docs/adr/ADR-011` rests on the answer.
+12. With `/spend set task 0.50`, a task pauses; "Wrap up" is pressed. The task
+    replies with a summary and stops within two requests. Note how the
+    instruction reads in the transcript, and which request it reached.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

@@ -19,7 +19,11 @@ export type Config = {
   /** A prompt estimated at or above this is asked about before its first request; null for never. */
   askAbove: number | null;
   dailyBudget: number | null;
-  period: { kind: "week" | "month"; usd: number } | null;
+  /** The weekly budget and the monthly one; either, both or neither. */
+  weekly: number | null;
+  monthly: number | null;
+  /** The shares of a daily or longer budget, in percent and rising, at which a notice is given. None for no notices. */
+  warnAt: number[];
   /**
    * On a subscription: how much of the plan's 5-hour limit one task may use
    * before it pauses, in percentage points; null for no pause. API and
@@ -30,6 +34,8 @@ export type Config = {
   stepLimit: number | null;
   /** The most minutes one task may run before it pauses and asks; null for no limit. */
   minuteLimit: number | null;
+  /** How many minutes a question that holds a task waits for an answer before the task is stopped; null to wait without limit. */
+  unattendedMin: number | null;
   /** The band shows for tasks estimated at or above this. */
   alertUsd: number;
   emoji: boolean;
@@ -41,6 +47,12 @@ export type Config = {
   tips: boolean;
   /** Send a notice outside the terminal when a task waits at a limit or a budget is nearly spent. */
   notify: boolean;
+  /**
+   * Whether the ledger keeps the opening of each prompt and the path of the
+   * project folder. Off: a task is logged by its kind and size, and its project
+   * by the folder's own name.
+   */
+  prompts: boolean;
 };
 
 /** What the pre-start estimate says about a task. */
@@ -103,6 +115,8 @@ export type Active = {
   stepReread: number;
   /** The project folder the session was started in, or null when unknown. */
   project: string | null;
+  /** The git branch checked out there when the task started; null outside a repository, with no branch checked out, or with prompts off. */
+  branch: string | null;
   /** How full the plan's 5-hour limit was when the task started, in percent; null off a subscription or with no reading yet. */
   planStart: number | null;
   /** The last reading of that limit. A lower one means the window has reset. */
@@ -117,6 +131,12 @@ export type Active = {
   minuteAllow: number | null;
   /** Model requests sent for the task, those not yet answered among them. `steps` counts the ones that came back. */
   sent: number;
+  /** How many minutes a question about the task waited before the task was stopped for want of an answer; null where none did. */
+  unanswered: number | null;
+  /** Requests the main chat may still make to say where the task got to, once it has been told to wrap up; 0 otherwise. */
+  wrapUp: number;
+  /** The task was told to wrap up at its limit. */
+  isWrapped: boolean;
   /** Input tokens across every request of the task, subagents included: read from the cache, written to it, and neither. */
   cacheRead: number;
   cacheWrite: number;
@@ -164,6 +184,8 @@ export type LedgerRow = {
   isStopped: boolean;
   /** The limit a stopped task was stopped at. Rows from before 0.4.1 have none: read them as "task". */
   stoppedBy?: StopCause;
+  /** At its limit the task was told to say where it had got to, and stopped after that. */
+  wrapped?: boolean;
   /** The turn was cut short, so its cost is not what the task would have cost. */
   isAborted?: boolean;
   isExplicit?: boolean;
@@ -179,6 +201,8 @@ export type LedgerRow = {
   effortTo?: string;
   /** The project folder the session was started in. */
   project?: string;
+  /** The git branch checked out there when the task started. */
+  branch?: string;
   /** The id of the session the task ran in. */
   session?: string;
   cacheRead?: number;
@@ -210,22 +234,31 @@ export type Spend = {
 /** One of a subscription plan's rate-limit windows. */
 export type PlanLimit = { kind: string; percent: number; resetsAt: string | null };
 
+/** Where one longer budget stands. */
+export type PeriodTotal = {
+  kind: "week" | "month";
+  budget: number;
+  /** Spend in the current week or month. */
+  spent: number;
+  /** Where the period is heading at this pace. */
+  projected: number;
+  /** The day the budget is reached at this pace, or null. */
+  hitDay: string | null;
+  /** What was left of the budget as the day began, over the days left, today among them. Null with none left. */
+  safeToday: number | null;
+};
+
 /** Running totals for the band and the gates. */
 export type Totals = {
   day: string;
   today: number;
-  /** Spend in the current week or month; 0 with no longer budget. */
-  period: number;
-  /** Where the period is heading at this pace. */
-  projected: number;
-  /** The day the period budget is reached at this pace, or null. */
-  hitDay: string | null;
+  /** Each longer budget that is set: the week's before the month's. */
+  periods: PeriodTotal[];
   /** The fullest plan window, on a subscription basis; null otherwise. */
   plan: PlanLimit | null;
   /**
-   * What today can bear and still keep the longer budget: what was left of it as
-   * the day began, over the days left, today among them. Null with no longer
-   * budget, or with none of it left.
+   * What today can bear and still keep every longer budget: the least of what
+   * each leaves for today. Null with no longer budget, or with none left of one.
    */
   safeToday: number | null;
   /** What a usual day costs: the middle of the days with any spend among the fourteen before today. Null with fewer than five. */
@@ -256,7 +289,8 @@ export type Gate = {
   day: string;
   dayExtra: number;
   isDayIgnored: boolean;
-  isPeriodIgnored: boolean;
+  /** The longer budgets the person chose to carry on past today. */
+  carriedOn: ("week" | "month")[];
   warned: string[];
 };
 
@@ -299,6 +333,10 @@ export type Digest = {
   byModel: { model: string; usd: number }[];
   /** By effort level; empty when no task recorded one. */
   byEffort: { effort: string; usd: number }[];
+  /** By git branch, for the project the session is in alone; empty when none of its tasks recorded one. */
+  byBranch: { branch: string; usd: number }[];
+  /** The name of that project's folder, for the heading; null when the session's project is not known. */
+  project: string | null;
   top: { text: string; usd: number; project?: string }[];
   habits: { text: string; saves: number }[];
 };

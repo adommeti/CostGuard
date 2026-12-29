@@ -59,14 +59,28 @@ Before a model request that would pass the limit, the task pauses and asks.
 | Choice           | What happens                                                     |
 | ---------------- | ---------------------------------------------------------------- |
 | Add $1           | The limit rises by $1 and the task continues                     |
-| Double the limit | The limit doubles and the task continues                         |
+| Wrap up          | The task is told to say where it got to, and then stops          |
 | Finish on Sonnet | The rest of the task runs on Sonnet, and the limit rises by half |
 | Stop the task    | The turn ends with a note of what was spent                      |
 | Other            | Type an amount to add, such as `3`                               |
 
+"Wrap up" is for a task you do not want to pay more for but do not want to lose
+the thread of. It tells the task to make no more tool calls and to reply with
+what is done, what is not, and the next step. The main chat gets two more
+requests for that and is then stopped, so the limit is passed by a little, on
+purpose. The task is logged as stopped at its limit. To double a limit instead,
+type the amount under Other.
+
 Under Other, type the amount and nothing else: `3`, `$2.50` or `add 3`. Anything
 else typed there stops the task. Closing the question without answering stops
 the task. After a stop, your next message starts a new task with a fresh limit.
+
+A question left unanswered for an hour also stops the task, so that a session
+you have walked away from is not held for good. You are told by a toast, and
+outside the terminal with `notify` on. If the question is still on your screen
+when you come back, it no longer does anything: send a message to carry on.
+`/spend set unattended 30` changes the wait to 30 minutes, and
+`/spend set unattended off` waits as long as it takes.
 
 Raising limits often is a sign the default is low. After three raises Cost Guard
 suggests a higher default once.
@@ -121,10 +135,16 @@ about the right tasks. `/spend set ask off` turns it off, which is the default.
 | Daily              | `/spend set daily 25`                               | Pauses and asks: add $5, ignore today, or stop |
 | Weekly or monthly  | `/spend set weekly 100` or `/spend set monthly 400` | Pauses and asks: carry on today, or stop       |
 
-Use `off` in place of an amount to remove a budget. Weekly and monthly are
-alternatives; setting one replaces the other. The pane shows pace for the longer
-budget: projected spend, and the day the budget runs out at the current rate.
-Daily and longer budgets give one notice at 80%.
+Use `off` in place of an amount to remove a budget. A weekly and a monthly
+budget can both be set, so a month's amount can be held to so much a week. A
+task pauses at whichever is reached, and "Carry on today" lets it past that one
+and not the other. The pane shows pace for each: projected spend, and the day
+the budget runs out at the current rate.
+
+Daily and longer budgets give one notice at 80%. To be told earlier, or more
+than once, choose the shares: `/spend set warn 50,80` gives a notice at half and
+again at 80%. A budget that passes two shares in one go gives one notice.
+`/spend set warn off` gives none.
 
 With a weekly or monthly budget the pane also says what is safe to spend today:
 "Safe to spend today: $8.00, $5.60 of it left". It is what was left of the
@@ -316,9 +336,24 @@ and what it would save. The note covers Monday to Sunday; `/spend report` covers
 the last seven days, so the two can differ. `/spend set tips off` turns the note
 off with the other tips.
 
+**Keeping the ledger in order.** Tasks are logged to one file a month in
+`~/.claude/cost-guard/`, named `ledger-2026-12.jsonl` and so on. To drop old
+ones, `/spend prune 90` removes every task older than 90 days, after showing how
+many and asking. It cannot be undone. What each day cost in all, and what
+estimates have learned, are kept elsewhere and are not touched; a dashboard or
+export you saved earlier still holds the old tasks until you save it again.
+
 **By project.** Each task is logged with the folder the session was started in,
 and the week is shown by project, by the folder's name. Tasks from before 0.5.0
 have no project.
+
+**By branch.** Each task is also logged with the git branch that was checked out
+when it started, so the report can say what a feature branch has cost this week:
+"By branch in billing: feat/login $2.50, main $1.00". It covers the project the
+session is in, since a branch means nothing outside its own repository. A task
+that changes branch part-way stays under the one it started on. Cost Guard reads
+the branch's name from the project's `.git/HEAD` and reads nothing else there.
+With `prompts` off no branch is logged.
 
 **By model and effort.** The week is also shown by model family and by effort
 level, so you can see what each costs you in practice. A task that changed model
@@ -374,26 +409,32 @@ be shares of only part of the task.
 | `/spend export`              | The report as an HTML page                                              |
 | `/spend export json` / `csv` | Tasks and daily totals as files for other tools                         |
 | `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates                       |
+| `/spend prune <days>`        | Remove tasks older than that from the ledger, after asking              |
 | `/spend stop`                | Stop watching the current task                                          |
 | `/spend help`                | List the commands, and say how old the prices and tips are              |
 
 ## Settings
 
-| Name                 | Values                   | Default | Meaning                                                                               |
-| -------------------- | ------------------------ | ------- | ------------------------------------------------------------------------------------- |
-| `task`               | dollars, `auto` or `off` | 5       | Limit on every task; `auto` takes it from each task's estimate                        |
-| `ask`                | dollars or `off`         | off     | A prompt estimated at or above this is asked about before it starts                   |
-| `daily`              | dollars or `off`         | off     | Daily budget                                                                          |
-| `weekly` / `monthly` | dollars or `off`         | off     | Longer budget                                                                         |
-| `plan`               | `subscription` or `api`  | api     | Whether you are on a subscription, with its usage limits, or on API or Enterprise use |
-| `window`             | percent or `off`         | off     | On a subscription: the share of the 5-hour limit one task may use before it pauses    |
-| `alert`              | dollars                  | 1       | The band shows for tasks estimated at or above this                                   |
-| `discount`           | percent                  | 0       | Discount off list prices                                                              |
-| `emoji`              | `on` / `off`             | off     | Emoji marks in the band and pane                                                      |
-| `sizing`             | `on` / `off`             | on      | Small-model reading of each prompt                                                    |
-| `feedback`           | `on` / `off`             | on      | The one-tap question                                                                  |
-| `tips`               | `on` / `off`             | on      | Cost-saving tips                                                                      |
-| `notify`             | `on` / `off`             | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80%     |
+| Name                 | Values                                   | Default | Meaning                                                                                                                                                         |
+| -------------------- | ---------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task`               | dollars, `auto` or `off`                 | 5       | Limit on every task; `auto` takes it from each task's estimate                                                                                                  |
+| `ask`                | dollars or `off`                         | off     | A prompt estimated at or above this is asked about before it starts                                                                                             |
+| `steps`              | a whole number or `off`                  | off     | The most model requests one task may make before it pauses and asks                                                                                             |
+| `minutes`            | a whole number or `off`                  | off     | The most minutes one task may run before it pauses and asks                                                                                                     |
+| `unattended`         | a whole number or `off`                  | 60      | Minutes a pause question waits for an answer before the task is stopped; `off` waits without limit                                                              |
+| `daily`              | dollars or `off`                         | off     | Daily budget                                                                                                                                                    |
+| `weekly` / `monthly` | dollars or `off`                         | off     | Longer budgets; both can be set                                                                                                                                 |
+| `warn`               | whole percents such as `50,80`, or `off` | 80      | The shares of a daily or longer budget at which a notice is given                                                                                               |
+| `plan`               | `subscription` or `api`                  | api     | Whether you are on a subscription, with its usage limits, or on API or Enterprise use                                                                           |
+| `window`             | percent or `off`                         | off     | On a subscription: the share of the 5-hour limit one task may use before it pauses                                                                              |
+| `alert`              | dollars                                  | 1       | The band shows for tasks estimated at or above this                                                                                                             |
+| `discount`           | percent                                  | 0       | Discount off list prices                                                                                                                                        |
+| `emoji`              | `on` / `off`                             | off     | Emoji marks in the band and pane                                                                                                                                |
+| `sizing`             | `on` / `off`                             | on      | Small-model reading of each prompt                                                                                                                              |
+| `feedback`           | `on` / `off`                             | on      | The one-tap question                                                                                                                                            |
+| `tips`               | `on` / `off`                             | on      | Cost-saving tips                                                                                                                                                |
+| `notify`             | `on` / `off`                             | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80%                                                                               |
+| `prompts`            | `on` / `off`                             | on      | Whether the ledger keeps the opening of each prompt and the project folder's path. Off: a task is logged by its kind and size, its project by the folder's name |
 
 "Keep subagents on Sonnet or Haiku" is a plugin setting, changed under
 `/plugin`.

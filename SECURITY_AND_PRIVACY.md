@@ -18,6 +18,12 @@ its own.
 - Cost Guard reads only `~/.claude/projects` (with consent) and its own folder,
   `~/.claude/cost-guard`, which may hold a `prices.json` the person wrote.
 - It asks the engine for the session's project folder, to log it with each task.
+- From 0.6.0 it reads one file in that folder, `.git/HEAD`, as each task starts,
+  for the name of the branch checked out. In a worktree it first reads the
+  `.git` file that says where the git folder is. It reads nothing else of the
+  repository and runs no `git` command. With `prompts` off it reads neither, nor
+  where that setting cannot be read. A file at either name that is larger than a
+  line of text should be is not read.
 - It writes only to its own folder and the plugin store.
 - It runs one process: the operating system's opener for the exported dashboard.
 - It makes no HTTP requests. `plugin.json` declares no network hosts.
@@ -50,19 +56,21 @@ Guard adds a second, smaller request; it adds no new recipient.
 
 ## 5. Data stored locally
 
-| Data                                | Location                                                      | Contains prompt text                         |
-| ----------------------------------- | ------------------------------------------------------------- | -------------------------------------------- |
-| Settings, totals, history, counters | Claude Code's plugin store                                    | No                                           |
-| Ledger                              | `~/.claude/cost-guard/ledger.jsonl`                           | Yes: the first 160 characters of each prompt |
-| Earlier parts of the ledger         | `ledger-<time>.jsonl`, `ledger.jsonl.old`, in the same folder | Yes: the same                                |
-| Dashboard                           | `~/.claude/cost-guard/dashboard.html`                         | Yes: the same openings, for recent tasks     |
+| Data                                                       | Location                                                                      | Contains prompt text                         |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------- |
+| Settings, totals, history, counters                        | Claude Code's plugin store                                                    | No                                           |
+| Ledger                                                     | `~/.claude/cost-guard/ledger-<year>-<month>.jsonl`, one file a month          | Yes: the first 160 characters of each prompt |
+| Ledgers from before the monthly files, and files set aside | `ledger.jsonl`, `ledger.jsonl.old`, `ledger-<time>.jsonl`, in the same folder | Yes: the same                                |
+| Dashboard                                                  | `~/.claude/cost-guard/dashboard.html`                                         | Yes: the same openings, for recent tasks     |
 
 The exports (`export.json`, `tasks.csv`) hold the same rows as the ledger. From
 0.5.0 each row also holds the full path of the project folder, which can name a
 client or an employer. Reports show only the folder's own name. From 0.6.0 each
 row of the ledger and of `export.json` also holds the id Claude Code gives the
 session the task ran in, for other tools to group tasks by. It is shown nowhere,
-and `tasks.csv` does not carry it.
+and `tasks.csv` does not carry it. From 0.6.0 each row also holds the name of
+the git branch the task started on, which can name a client or a ticket as a
+folder can; `prompts off` keeps it out.
 
 The report as text (`/spend report text`, and the reply where no pane can be
 drawn) holds figures and the names of project folders, and no prompt text: a
@@ -71,8 +79,21 @@ reply is kept in the transcript, and in a log where a script runs it.
 The ledger, the dashboard and the exports are the only places prompt text is
 kept. Past 3 MB the ledger is set aside under a name that says when, and a fresh
 one started; nothing removes the files set aside. Treat them all like the
-transcripts they summarise. Deleting the files clears them. Do not attach the
-dashboard to a ticket or message without reading it first.
+transcripts they summarise. Deleting the files clears them, and
+`/spend prune <days>` removes every task older than that from all of them, after
+asking. A dashboard or export saved before a prune still holds what it held.
+
+`/spend set prompts off` stops prompt text being kept at all. From then on a
+task is logged by its kind and size ("small code task") in place of its prompt,
+and its project by the folder's own name in place of the path. The dashboard and
+the exports are made from the ledger, so they hold the same. If the settings
+cannot be read when a task finishes, the task is logged as if prompts were off.
+It does not reach back: rows written before it was turned off keep what they
+held, until the files are deleted. Two things it does not change: while a task
+runs, its prompt is held in the session's own state, which ends with the
+session; and with `sizing` on, the prompt is still sent to the small model to be
+read, by the provider the session already uses, and not stored. Do not attach
+the dashboard to a ticket or message without reading it first.
 
 ## 6. The exported dashboard
 

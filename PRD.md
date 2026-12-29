@@ -45,25 +45,38 @@ Team reporting is out of scope (section 8).
 
 ### 4.2 Budgets
 
-- FR-4: Four budgets: default task limit ($5), per-task limit, daily, and weekly
-  or monthly.
-- FR-5: The weekly or monthly budget shows pace: the projected spend and the day
-  the budget runs out. It also shows what is safe to spend today: what was left
-  of the budget as the day began, over the days left, today among them.
-- FR-6: Daily and longer budgets raise one notice at 80%. A day that costs more
-  than twice a usual one raises one notice, with or without a budget; a usual
-  day is the middle of the days with any spend among the last fourteen, and
-  nothing is said with fewer than five of them. It is off with `tips` off.
+- FR-4: Five budgets: default task limit ($5), per-task limit, daily, weekly and
+  monthly. The weekly and the monthly one can both be set, and a task pauses at
+  each.
+- FR-5: Each weekly or monthly budget shows pace: the projected spend and the
+  day the budget runs out. It also shows what is safe to spend today: what was
+  left of the budget as the day began, over the days left, today among them.
+- FR-6: Daily and longer budgets raise one notice at 80%.
+  `/spend set warn 50,80` chooses other shares, with one notice at each and one
+  where several are passed together; `off` gives none. With two longer budgets,
+  what is safe to spend today is the lesser of what each leaves. A day that
+  costs more than twice a usual one raises one notice, with or without a budget;
+  a usual day is the middle of the days with any spend among the last fourteen,
+  and nothing is said with fewer than five of them. It is off with `tips` off.
 
 ### 4.3 Limits
 
 - FR-7: Before each model request, if the request would pass a limit, the task
   pauses and asks.
-- FR-8: Task-limit choices: add $1, double the limit, finish on Sonnet, stop; a
-  typed amount is accepted. A typed answer that is not an amount stops the task:
-  an answer is never read for a number or a word it happens to contain.
+- FR-8: Task-limit choices: add $1, wrap up, finish on Sonnet, stop; a typed
+  amount is accepted. "Wrap up" asks the task to say where it got to, lets the
+  main chat make two more requests for that, and then stops it as stopped at its
+  limit (ADR-012). A typed answer that is not an amount stops the task: an
+  answer is never read for a number or a word it happens to contain.
 - FR-9: The task continues in place after an answer. Stop, or dismissing the
   question, ends the turn with a message.
+- FR-43: `/spend set prompts off` keeps no prompt text and no folder path: a
+  task is logged by its kind and size, and its project by the folder's own name.
+  Rows already written are not changed, and the reply says so.
+- FR-42: A question that holds a task waits 60 minutes for its answer by
+  default. After that the task is stopped as if the question had been dismissed,
+  and the person is told. `/spend set unattended <minutes>` changes the wait and
+  `off` waits without limit (ADR-011).
 - FR-41: A task can be limited by how many model requests it makes
   (`/spend set steps 60`) and by how many minutes it runs
   (`/spend set minutes 30`), for work where dollars say little, as on a
@@ -133,6 +146,12 @@ Team reporting is out of scope (section 8).
 
 - FR-26: Each task is logged with the project folder the session was started in.
   Reports show the last seven days by project.
+- FR-45: Tasks are logged to one ledger file a month. `/spend prune <days>`
+  removes tasks older than that from the ledger, after asking, and removes
+  nothing else. Ledgers written by earlier releases are still read (ADR-010).
+- FR-44: Each task is logged with the git branch checked out in that folder when
+  it started. Reports show the last seven days by branch, for the project the
+  session is in. No branch is logged with `prompts` off.
 - FR-27: Reports show the share of input read from the prompt cache, what that
   saved and what writing the cache cost, as rough figures.
 - FR-28: On a subscription basis, one notice when a plan window passes 80%, with

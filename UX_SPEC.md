@@ -107,8 +107,9 @@ prompt cannot be sent, a toast says so and nothing is started.
 ### 3.2 Report view sections
 
 In order: daily bars, recent tasks, This week (total, by kind, by project, by
-model, by effort, habits), Prompt cache, a line naming any model priced as a
-guess, Estimate accuracy. A section with nothing to show is left out.
+model, by effort, by branch in the session's own project, habits), Prompt cache,
+a line naming any model priced as a guess, Estimate accuracy. A section with
+nothing to show is left out.
 
 ```
 Prompt cache, last 7 days
@@ -129,18 +130,25 @@ else was typed, and is acted on only when it is an amount and nothing more: `3`,
 `$2.50`, `20%`, `add 3`. Any other typed answer stops the task, as dismissing
 the question does.
 
-| Limit                                   | Options                                                                        |
-| --------------------------------------- | ------------------------------------------------------------------------------ |
-| Task                                    | Add $1 · Double the limit · Finish on Sonnet (+half the limit) · Stop the task |
-| Task, already on a cheap model          | Add $1 · Double the limit · Add $5 · Stop the task                             |
-| Day                                     | Add $5 to today · Ignore the budget today · Stop                               |
-| Week or month                           | Carry on today · Stop                                                          |
-| A task's share of the 5-hour plan limit | Allow another N% · Finish on Sonnet · Stop the task                            |
-| Requests one task may make              | Allow another N requests · Stop the task                                       |
-| Minutes one task may run                | Allow another N minutes · Stop the task                                        |
+| Limit                                      | Options                                                               |
+| ------------------------------------------ | --------------------------------------------------------------------- |
+| Task                                       | Add $1 · Wrap up · Finish on Sonnet (+half the limit) · Stop the task |
+| Task, already on a cheap model             | Add $1 · Wrap up · Add $5 · Stop the task                             |
+| Day                                        | Add $5 to today · Ignore the budget today · Stop                      |
+| Week, or month: each asked about by itself | Carry on today · Stop                                                 |
+| A task's share of the 5-hour plan limit    | Allow another N% · Wrap up · Finish on Sonnet · Stop the task         |
+| Requests one task may make                 | Allow another N requests · Wrap up · Stop the task                    |
+| Minutes one task may run                   | Allow another N minutes · Wrap up · Stop the task                     |
 
-Dismissing the dialog is the same as Stop. Subagents that reach a limit together
-share one question.
+"Wrap up" puts an instruction into the running turn to stop and summarise, lets
+the main chat make two more requests, and then stops the task (ADR-012). To
+double a limit, type the amount under Other.
+
+Dismissing the dialog is the same as Stop. So is leaving it unanswered for the
+time set by `unattended`, 60 minutes by default: a toast says nobody answered,
+and the message that ends the turn says the question went unanswered and that,
+if it is still on the screen, it no longer does anything (ADR-011). Subagents
+that reach a limit together share one question.
 
 With `task auto` the limit named in the task question is the task's own, taken
 from its estimate. The question and its options are the same.

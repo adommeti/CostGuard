@@ -64,10 +64,18 @@ Tab to move to the pane first. A click works only in fullscreen rendering.
 ### A task stopped and I did not choose Stop
 
 **Cause:** the pause question was closed without an answer, which counts as
-Stop.
+Stop. Or it was left unanswered for an hour, which does too.
 
 **Fix:** send your next message to continue the work as a new task. To avoid
-frequent pauses, raise the default: `/spend set task 10`.
+frequent pauses, raise the default: `/spend set task 10`. To have a question
+wait longer, `/spend set unattended 180`, or `off` to wait without limit.
+
+### A question is on the screen and pressing it does nothing
+
+**Cause:** the task it asked about was stopped after the question went
+unanswered. Cost Guard cannot take a question off the screen once it is asked.
+
+**Fix:** close the question and send a message to carry on.
 
 ### A task went over its limit
 
