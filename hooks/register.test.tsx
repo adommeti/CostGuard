@@ -1299,3 +1299,23 @@ test("/spend set task leaves a /spend task the limit that was chosen for it", as
   expect(await step($, 2)).toContain("Cost Guard paused");
   expect(w.asked[0]).toContain("$3.00 limit");
 });
+
+test("/spend limit 0 is refused, and the task keeps its limit", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
+  expect((await $.command.run(spend("limit 0"))).text).toContain("above zero");
+  // Zero is not "off": the task is still asked about its $5 limit.
+  expect(await step($, 4)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$5.00 limit");
+});
+
+test("a default changed in /spend setup reaches a tracked task that is running", async ($, on) => {
+  const w = world(on, ["API at list prices", "$10", "No daily budget", "No longer budget"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
+  await $.command.run(spend("setup"));
+  expect((w.store.config as any).taskLimit).toBe(10);
+  expect(await step($, 4)).toBe(""); // would have been asked about $5
+  expect(w.modelCalls).toBe(5);
+});

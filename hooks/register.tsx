@@ -858,24 +858,41 @@ function amountOf(s: string): number | null | undefined {
 async function limitNow($: EngineInterface, value: string | undefined): Promise<string> {
   const c = await loadConfig($);
   const m = fmt(c);
+  const limit = value === undefined ? undefined : amountOf(value);
+  // Zero is not "off": taking a limit away has to be asked for by name.
+  if (value !== undefined && limit === undefined)
+    return 'Give an amount above zero, or "off", for example /spend limit 10.';
   const a = await read($, active);
   if (!a || a.isStopped)
     return "No task is being watched. Set the limit every task gets with /spend set task <amount>.";
+  // Nothing is awaited between reading the task and changing it, so the change lands on the task that was read.
+  if (limit !== undefined)
+    await update($, active, (x) =>
+      x && x.turnId === a.turnId ? { ...x, limit, isAutoLimit: false } : x,
+    );
   const spent = `About ${m(await spentOf($, c, a))} spent`;
-  if (value === undefined)
+  if (limit === undefined)
     return a.limit === null
       ? `This task has no limit. ${spent}.`
       : `This task's limit is ${m(a.limit)}. ${spent}.`;
-  const limit = amountOf(value) ?? null;
-  await update($, active, (x) =>
-    x && x.turnId === a.turnId ? { ...x, limit, isAutoLimit: false } : x,
-  );
   // Raising a limit by hand says the same as raising it at a pause.
   if (limit !== null && a.limit !== null && limit > a.limit)
     await noteLowLimit($).catch(() => undefined);
   return limit === null
     ? `This task now has no limit. ${spent}.`
     : `This task's limit is now ${m(limit)}. ${spent}.`;
+}
+
+/**
+ * A task tracked under the default limit takes a new default. A /spend task
+ * keeps the limit that was chosen for it.
+ */
+async function relimitTracked($: EngineInterface, c: Config): Promise<void> {
+  await update($, active, (x) =>
+    x && !x.isExplicit && !x.isStopped
+      ? { ...x, limit: c.autoLimit ? autoLimitOf(x.p80) : c.taskLimit, isAutoLimit: c.autoLimit }
+      : x,
+  );
 }
 
 /** "on" → true, "off" → false; undefined when it is neither. */
@@ -886,7 +903,8 @@ function switchOf(s: string): boolean | undefined {
 }
 
 async function runSetup($: EngineInterface): Promise<string> {
-  const c = { ...(await loadConfig($)) };
+  const was = await loadConfig($);
+  const c = { ...was };
   const q = (question: string, options: string[], header: string) =>
     $.ui.ask(question, { options, header });
   try {
@@ -940,6 +958,8 @@ async function runSetup($: EngineInterface): Promise<string> {
     return "Setup cancelled; nothing was changed.";
   }
   await saveConfig($, c);
+  // Only a default that changed is passed on: the same answer again must not undo a limit raised at a pause.
+  if (c.taskLimit !== was.taskLimit || c.autoLimit !== was.autoLimit) await relimitTracked($, c);
   await refreshTotals($, c).catch(() => undefined);
   return `Saved. ${settingsLine(c)}`;
 }
@@ -1003,14 +1023,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       return "Settings: task, daily, weekly, monthly, alert, discount, emoji, sizing, feedback, tips, notify. For how you pay, use /spend setup.";
   }
   await saveConfig($, c);
-  // A task tracked under the default takes the new default. A /spend task keeps
-  // the limit that was chosen for it.
-  if (name === "task")
-    await update($, active, (x) =>
-      x && !x.isExplicit && !x.isStopped
-        ? { ...x, limit: c.autoLimit ? autoLimitOf(x.p80) : c.taskLimit, isAutoLimit: c.autoLimit }
-        : x,
-    );
+  if (name === "task") await relimitTracked($, c);
   await refreshTotals($, c).catch(() => undefined);
   return `Saved. ${settingsLine(c)}`;
 }
