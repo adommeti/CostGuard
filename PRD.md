@@ -48,8 +48,12 @@ Team reporting is out of scope (section 8).
 - FR-4: Four budgets: default task limit ($5), per-task limit, daily, and weekly
   or monthly.
 - FR-5: The weekly or monthly budget shows pace: the projected spend and the day
-  the budget runs out.
-- FR-6: Daily and longer budgets raise one notice at 80%.
+  the budget runs out. It also shows what is safe to spend today: what was left
+  of the budget as the day began, over the days left, today among them.
+- FR-6: Daily and longer budgets raise one notice at 80%. A day that costs more
+  than twice a usual one raises one notice, with or without a budget; a usual
+  day is the middle of the days with any spend among the last fourteen, and
+  nothing is said with fewer than five of them. It is off with `tips` off.
 
 ### 4.3 Limits
 
@@ -101,6 +105,8 @@ Team reporting is out of scope (section 8).
 - FR-21: A weekly digest shows spend by kind, the costliest tasks, and up to
   three habits with rough savings.
 - FR-22: A kind of tip declined three times and never accepted stops appearing.
+  `/spend tips` lists each kind with what was done with it, turns one kind off,
+  and brings one back.
 
 ### 4.7 Subagents
 
@@ -111,7 +117,9 @@ Team reporting is out of scope (section 8).
 ### 4.8 Reporting
 
 - FR-24: `/spend` shows today, budgets and a 7-day sparkline. `/spend report`
-  shows 14 days, recent tasks, the digest and the scorecard.
+  shows 14 days, recent tasks, the digest and the scorecard. Where no pane can
+  be drawn, both answer with the report as text, and `/spend report text` asks
+  for that anywhere. The text holds no prompt text.
 - FR-25: `/spend export` writes a self-contained HTML dashboard with no scripts
   and no network requests.
 

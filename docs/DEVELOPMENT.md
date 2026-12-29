@@ -28,6 +28,12 @@ The mod loads from the folder and reloads at the end of any turn in which a file
 changed. A reload runs `register` and `session.start` again; session state and
 the plugin store are kept, and the module's own variables start over.
 
+A copy run from its folder keeps its own plugin store: its own settings, daily
+totals, budgets and learned history, starting from the defaults. It shares the
+files in `~/.claude/cost-guard/` with the installed copy, the ledger among them.
+So a report from the folder copy can show a week of tasks from the ledger beside
+daily totals near zero. That is the two stores, not a fault.
+
 If the installed copy of Cost Guard is also enabled, disable it first so the two
 do not both run:
 

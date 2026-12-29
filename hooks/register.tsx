@@ -40,13 +40,14 @@ import {
   planLine,
   planName,
   planOf,
+  safeLine,
   saveConfig,
   spark,
   toneOf,
   totalsOf,
   whenOf,
 } from "./config";
-import { dashboardHtml } from "./dashboard";
+import { dashboardHtml, reportText } from "./dashboard";
 import {
   COMPACT_CTX,
   COMPACT_SHARE,
@@ -102,7 +103,7 @@ const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-2" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
-const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-2" });
+const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-3" });
 const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-1" });
 
 const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
@@ -122,7 +123,9 @@ const HELP = [
   "                            emoji, sizing, feedback, tips, notify (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
   "  /spend why                where the last task's money went",
+  "  /spend tips               each kind of tip, and: off <kind>, reset <kind>",
   "  /spend report             14-day dashboard in the pane",
+  "  /spend report text        the report as text, as where no pane can be drawn",
   "  /spend export             save the dashboard as an HTML page and open it",
   "  /spend export json | csv  save tasks and daily totals as files for other tools",
   "  /spend learn | forget     use, or stop using, your past chats for estimates",
@@ -143,12 +146,23 @@ async function consentOf($: EngineInterface): Promise<"yes" | "no" | undefined> 
   return v === "yes" || v === "no" ? v : undefined;
 }
 
-async function showPane($: EngineInterface, p: Panel): Promise<void> {
+/** Opens the pane on a view, and says whether a surface is drawing it. */
+async function showPane($: EngineInterface, p: Panel): Promise<boolean> {
   await update($, panel, () => p);
   // A terminal pane takes no key until it has the keyboard, and takes a click
   // only in fullscreen rendering: ask for the keyboard, or no button can be pressed.
-  await $.ui.open({ id: PANE, title: TITLE, focus: true, closeOnEscape: true });
+  const { isPlaced } = await $.ui.open({
+    id: PANE,
+    title: TITLE,
+    focus: true,
+    closeOnEscape: true,
+  });
+  return isPlaced;
 }
+
+/** Whether the pane is showing this view. False where nothing draws a pane, or it cannot be opened. */
+const isShown = ($: EngineInterface, p: Panel): Promise<boolean> =>
+  showPane($, p).catch(() => false);
 
 /** Counts the session's new spend into today and refreshes the running totals. */
 async function refreshTotals($: EngineInterface, c: Config): Promise<Totals> {
@@ -274,7 +288,17 @@ async function rewriteOf($: EngineInterface, text: string): Promise<string | nul
 // ---------------------------------------------------------------- tips
 
 type TipKind = "model" | "effort" | "compact" | "cache" | "rewrite";
-type TipTally = Record<string, { yes: number; no: number }>;
+/** `isOff`: the person turned this kind off by name. */
+type TipTally = Record<string, { yes: number; no: number; isOff?: boolean }>;
+
+/** Each kind of tip, as /spend tips lists and names them. The last two are notes: nothing is taken or declined. */
+const TIP_KINDS: { kind: TipKind; what: string; isNote: boolean }[] = [
+  { kind: "model", what: "Sonnet for a routine task", isNote: false },
+  { kind: "effort", what: "less effort where more buys little", isNote: false },
+  { kind: "rewrite", what: "a tighter wording of a vague request", isNote: false },
+  { kind: "compact", what: "a long chat is costing a lot to re-read", isNote: true },
+  { kind: "cache", what: "the prompt cache had lapsed", isNote: true },
+];
 
 async function tipTally($: EngineInterface, kind: TipKind, isAccepted: boolean): Promise<void> {
   const all = ((await $.store.get("tips").catch(() => undefined)) as TipTally | undefined) ?? {};
@@ -287,10 +311,61 @@ async function tipTally($: EngineInterface, kind: TipKind, isAccepted: boolean):
     .catch(() => undefined);
 }
 
-/** A kind of tip the person has turned down three times and never taken is no longer shown. */
+const isSelfMuted = (one: TipTally[string] | undefined): boolean =>
+  (one?.no ?? 0) >= 3 && (one?.yes ?? 0) === 0;
+
+/**
+ * A kind of tip the person has turned down three times and never taken is no
+ * longer shown. Nor is one they turned off by name.
+ */
 async function isMuted($: EngineInterface, kind: TipKind): Promise<boolean> {
   const all = ((await $.store.get("tips").catch(() => undefined)) as TipTally | undefined) ?? {};
-  return (all[kind]?.no ?? 0) >= 3 && (all[kind]?.yes ?? 0) === 0;
+  return all[kind]?.isOff === true || isSelfMuted(all[kind]);
+}
+
+/** /spend tips: what each kind of tip is and what has been done with it, or one kind turned off or brought back. */
+async function tipsCommand($: EngineInterface, verb?: string, name?: string): Promise<string> {
+  // A read that failed is not an empty record: writing on top of it would clear every other kind.
+  const stored = await $.store.get("tips").then(
+    (v) => ({ tally: (v as TipTally | undefined) ?? {} }),
+    () => null,
+  );
+  if (!stored) return "Your tip settings could not be read just now, so nothing was changed.";
+  const all = stored.tally;
+  const how =
+    "/spend tips off <kind> stops one kind. /spend tips reset <kind> shows it again and clears its counts.";
+  if (!verb) {
+    const lines = TIP_KINDS.map(({ kind, what, isNote }) => {
+      const one = all[kind];
+      const state = one?.isOff
+        ? "off: you turned it off"
+        : isSelfMuted(one)
+          ? "muted: declined three times and never taken"
+          : "shown";
+      const counts = isNote ? "" : `taken ${one?.yes ?? 0}, declined ${one?.no ?? 0} `;
+      return `  ${kind.padEnd(8)} ${what.padEnd(40)} ${counts}· ${state}`;
+    });
+    const isAllOff = !(await loadConfig($)).tips;
+    return [
+      "Tips, by kind:",
+      ...lines,
+      ...(isAllOff ? ["All tips are off at present: /spend set tips on."] : []),
+      how,
+    ].join("\n");
+  }
+  const found = TIP_KINDS.find((k) => k.kind === (name ?? "").toLowerCase());
+  if (!found) return `Name a kind of tip: model, effort, rewrite, compact or cache. ${how}`;
+  const isOff = verb === "off";
+  // Turning a kind off keeps its counts. Bringing it back starts them again, or it
+  // would mute itself at once.
+  const next = isOff ? { ...(all[found.kind] ?? { yes: 0, no: 0 }), isOff: true } : undefined;
+  const { [found.kind]: _gone, ...rest } = all;
+  if (!(await keep($, "tips", next ? { ...rest, [found.kind]: next } : rest))) return UNSAVED;
+  // One of that kind may be showing in the band now.
+  if (isOff) await update($, tip, (t) => (t && t.kind === found.kind ? null : t));
+  return isOff
+    ? `Tips of the kind "${found.kind}" (${found.what}) are off. /spend tips reset ${found.kind} brings them back.`
+    : `Tips of the kind "${found.kind}" (${found.what}) will be shown again, with their counts cleared.`;
 }
 
 /** Sonnet's likely cost for a routine task that would run on Opus or Fable; null when there is no case for it. */
@@ -691,6 +766,7 @@ async function compactNote(
 ): Promise<void> {
   if (!c.tips || ctx < COMPACT_CTX || spent < c.alertUsd / 2 || reread < spent * COMPACT_SHARE)
     return;
+  if (await isMuted($, "compact")) return;
   const m = fmt(c);
   const share = Math.round((reread / spent) * 100);
   const chat = `${Math.round(ctx / 1000)}k tokens of chat history`;
@@ -1202,8 +1278,11 @@ function askOnce(fn: () => Promise<"go" | "stop">): Promise<"go" | "stop"> {
   return asking;
 }
 
-/** The longer budget's period, and the plan windows, that an 80% notice has been given for. */
-type Noticed = { period?: string; plans?: Record<string, string> };
+/** A day is unusual once it has cost this many times a usual one. */
+const UNUSUAL_DAY = 2;
+
+/** The longer budget's period, and the plan windows, that an 80% notice has been given for, and the day last called unusual. */
+type Noticed = { period?: string; plans?: Record<string, string>; unusual?: string };
 
 /** Whether two reset times name one plan window. The time can be reported a little differently each read. */
 function isSameWindow(a: string, b: string): boolean {
@@ -1231,9 +1310,13 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
 
   const isPeriodDue = c.period && t.period >= c.period.usd * 0.8 && t.period < c.period.usd;
   const isPlanDue = t.plan && t.plan.percent >= 80 && t.plan.percent < 100;
-  if (!isPeriodDue && !isPlanDue) return;
-  // A week, a month or a plan window lasts longer than a day, so what has been said
-  // of one is kept in the store, not with today's answers. If the store cannot be read
+  // A day running well past what is usual for this person, with or without a budget.
+  const isUnusual =
+    c.tips && t.usualDay !== null && t.today >= c.alertUsd && t.today > t.usualDay * UNUSUAL_DAY;
+  if (!isPeriodDue && !isPlanDue && !isUnusual) return;
+  // A week, a month or a plan window lasts longer than a day, and a day's spend is
+  // shared by every session open in it, so what has been said of one is kept in the
+  // store, not with this session's answers. If the store cannot be read
   // or written, nothing is said: better silent than said at every request.
   const seen = await $.store.get("noticed").then(
     (v) => (v && typeof v === "object" ? (v as Noticed) : {}),
@@ -1252,6 +1335,11 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
     return next;
   };
   let kept = seen;
+  if (isUnusual && t.usualDay !== null && kept.unusual !== t.day)
+    kept = await say(
+      { ...kept, unusual: t.day },
+      `Cost Guard: today is at about ${m(t.today)}, more than twice a usual day for you (about ${m(t.usualDay)}).`,
+    );
   if (c.period && t.period >= c.period.usd * 0.8 && t.period < c.period.usd) {
     const period = `${c.period.kind}:${periodDays(c.period.kind, now).days[0] ?? ""}`;
     if (kept.period !== period)
@@ -1701,9 +1789,12 @@ export const register: Register = (on, options) => {
     const word = args.toLowerCase();
     const say = (text: string) => ({ text, isTextDisplayOnly: true as const });
     if (!args) {
-      await refreshTotals($, await loadConfig($)).catch(() => undefined);
-      await showPane($, { view: "home", days: await recentDays($, 7) });
-      return say("Cost Guard pane opened. Figures are estimates.");
+      const c = await loadConfig($);
+      await refreshTotals($, c).catch(() => undefined);
+      if (await isShown($, { view: "home", days: await recentDays($, 7) }))
+        return say("Cost Guard pane opened. Figures are estimates.");
+      // Nothing draws a pane here, so the figures are given as text.
+      return say(reportText(await buildReport($, c), fmt(c)));
     }
     if (word === "help") return say(HELP);
     if (word === "setup") return say(await runSetup($));
@@ -1711,8 +1802,12 @@ export const register: Register = (on, options) => {
       const [, name = "", ...rest] = args.split(/\s+/);
       return say(await setOne($, name.toLowerCase(), rest.join(" ")));
     }
-    if (word === "report" || word === "dashboard") {
-      await showPane($, { view: "report", report: await buildReport($) });
+    if (word === "report" || word === "dashboard" || word === "report text") {
+      const c = await loadConfig($);
+      const report = await buildReport($, c);
+      // Asked for as text, or in a session with no screen to draw a pane on.
+      if (word === "report text" || !(await isShown($, { view: "report", report })))
+        return say(reportText(report, fmt(c)));
       return say("Cost Guard dashboard opened in the side pane. Figures are estimates.");
     }
     if (word === "export json" || word === "export csv")
@@ -1753,6 +1848,9 @@ export const register: Register = (on, options) => {
     const lim = /^limit(?:\s+(\$?\d+(?:\.\d+)?\$?|off|none))?$/i.exec(args);
     if (lim) return say(await limitNow($, lim[1]));
     if (word === "why") return say(await whyLast($));
+    // "/spend tips", or one kind turned off or brought back. Other words after "tips" are a task.
+    const tips = /^tips(?:\s+(reset|off)(?:\s+(\S+))?)?$/i.exec(args);
+    if (tips) return say(await tipsCommand($, tips[1]?.toLowerCase(), tips[2]));
     if (word === "stop") {
       await update($, active, () => null);
       return say("Cost Guard stopped watching the current task.");
@@ -1995,7 +2093,7 @@ export const register: Register = (on, options) => {
         u.cache_creation_input_tokens >= ctx * 0.6
       ) {
         const g = await gateOf($);
-        if (!g.warned.includes("cache")) {
+        if (!g.warned.includes("cache") && !(await isMuted($, "cache"))) {
           const extra =
             (u.cache_creation_input_tokens * (rate.input * 1.25 - rate.cacheRead) * multOf(c)) /
             1_000_000;
@@ -2291,6 +2389,7 @@ export const register: Register = (on, options) => {
                 {paceLine(t, c)}
               </Text>
             )}
+            {t && safeLine(t, c) && <Text dimColor>{safeLine(t, c)}</Text>}
             {p.days.length > 0 && (
               <Text>
                 <Text color="suggestion">{spark(p.days.map((d) => d.usd))}</Text>

@@ -64,6 +64,10 @@ row of the ledger and of `export.json` also holds the id Claude Code gives the
 session the task ran in, for other tools to group tasks by. It is shown nowhere,
 and `tasks.csv` does not carry it.
 
+The report as text (`/spend report text`, and the reply where no pane can be
+drawn) holds figures and the names of project folders, and no prompt text: a
+reply is kept in the transcript, and in a log where a script runs it.
+
 The ledger, the dashboard and the exports are the only places prompt text is
 kept. Past 3 MB the ledger is set aside under a name that says when, and a fresh
 one started; nothing removes the files set aside. Treat them all like the

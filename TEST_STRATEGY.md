@@ -190,6 +190,28 @@ Added in 0.6.0, for what is shown: on a subscription, every dollar figure in the
 exported dashboard carries its mark, the week's habits included, and the page is
 named for Cost Guard; `/spend help` gives the price table's date.
 
+Added in 0.6.0, for tip controls: the list of kinds with their counts; a tip
+that muted itself brought back; one kind turned off and on again while another
+is still offered; the note about a long chat, and the note about a lapsed cache,
+each turned off; a kind that is not one; a task that begins with the word
+"tips", or with "tips on"; tip settings that cannot be read; a note taken down
+when its kind is turned off. The lapsed-cache note itself is covered here for
+the first time.
+
+Added in 0.6.0, for the report as text: `/spend report text`, with every figure
+worked from the sample week and no pane opened; `/spend` and `/spend report`
+where the pane is not placed, and where it cannot be opened; the mark on a
+subscription; nothing on record.
+
+Added in 0.6.0, for the day's allowance: what is safe to spend on a Wednesday
+with $40 of the week left, as today's spend moves under it and past it; nothing
+said with no longer budget, or with it spent; a day past twice a usual one,
+noticed once; nothing said with four days to go by, or with `tips` off; a day
+another session has already called unusual, and the day after; a month's total
+and allowance two days after the clocks go forward, which fails without its fix
+only in a zone that changes its clocks that month. The suite was run in five
+zones for this change.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -202,13 +224,15 @@ next change that touches its area.
 - The transcript scanner and `pricing.ts` cost formula.
 - The estimator's match levels beyond starter figures (no test seeds five or
   more matching samples).
-- The effort tip and the lapsed-cache note.
 - Muting: three dismissals of the feedback question; three declines of a tip.
 - Failure paths: a small-model timeout or error, a failed store or file write, a
   throwing `agent.spawn` hook.
 - HTML escaping in the exported dashboard.
 - Parallel subagents sharing one pause question.
 - The plan-limit row in the band, and reset times in the pane.
+- Whether a session with no screen reports its pane as not placed, or fails to
+  open it. Both are handled and tested against the harness; which one happens
+  has not been seen.
 - `session.start` cannot be driven to its end in the harness: the prices test
   catches the error it ends in.
 - A failed write during an export.

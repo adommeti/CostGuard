@@ -151,8 +151,9 @@ removes the second.
 
 **Cause:** that kind of tip was declined three times and never accepted.
 
-**Fix:** there is no command to reset one kind in this release. Report it if you
-want the tip back.
+**Fix:** `/spend tips` shows which kind is muted, and `/spend tips reset <kind>`
+brings it back. ADR-004 lists the lack of such a command as a known gap; from
+0.6.0 it is closed.
 
 ### "Use Sonnet" was pressed but the task seems to cost the same
 

@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 166 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 187 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -282,6 +282,26 @@ Listed in `TEST_STRATEGY.md` section 4.
   pause question's header names the limit in the way, the pane's plain-text view
   is used by `/spend learn` alone, `/spend dashboard` is another name for
   `/spend report`, and one manual check has been recorded as passed.
+- `/spend tips` lists each kind of tip with how often it was taken and declined,
+  and whether it is shown. `/spend tips off <kind>` stops one kind, the two
+  notes included; `/spend tips reset <kind>` brings one back, which is the way
+  to get back a tip that muted itself after three declines. Before, the only
+  switch was all tips or none.
+- `/spend report text` gives the report as plain text, for a script or a log. In
+  a session with no screen, `/spend` and `/spend report` now answer that way
+  instead of saying a pane had opened. The text holds no prompt text. Covered by
+  hook tests, and run once in a session with no screen (`claude -p`, the mod
+  loaded from its folder) on 2026-12-29, where `/spend report` answered in text.
+- With a weekly or monthly budget, the pane says what is safe to spend today:
+  what was left of the budget as the day began, over the days left.
+- One notice on a day that has cost more than twice a usual day for you, with or
+  without a budget. A usual day is the middle of the days with any spend among
+  the last fourteen; nothing is said with fewer than five. Off with `tips` off.
+  Covered by hook tests; not checked in an interactive session.
+- Fixed: with a monthly budget, in a month when the clocks go forward, today's
+  spend was left out of the month's total from the day of the change until the
+  month ended. The pane, the pace, the 80% notice and the pause at the budget
+  all read low by a day's spend. Seen on a real clock set to March 2026.
 
 ### 0.5.2
 

@@ -74,13 +74,13 @@ Tip: The chat is at max effort. Above high, more effort seldom changes the resul
 
 ## 3. The pane
 
-| View   | Opened by                              | Contents                                                                          |
-| ------ | -------------------------------------- | --------------------------------------------------------------------------------- |
-| Home   | `/spend`                               | Today, budgets with bars, pace, 7-day sparkline, current task, settings line      |
-| Offer  | `/spend <task>`                        | Estimate (likely and 80% figure), its basis, Sonnet offer, start buttons, rewrite |
-| Done   | End of a `/spend` task                 | Estimate against actual                                                           |
-| Report | `/spend report`, or `/spend dashboard` | 14-day bars, recent tasks, weekly digest, scorecard                               |
-| Note   | `/spend learn`                         | Plain text: that past chats are being read, then what was learned                 |
+| View   | Opened by                              | Contents                                                                                          |
+| ------ | -------------------------------------- | ------------------------------------------------------------------------------------------------- |
+| Home   | `/spend`                               | Today, budgets with bars, pace, safe to spend today, 7-day sparkline, current task, settings line |
+| Offer  | `/spend <task>`                        | Estimate (likely and 80% figure), its basis, Sonnet offer, start buttons, rewrite                 |
+| Done   | End of a `/spend` task                 | Estimate against actual                                                                           |
+| Report | `/spend report`, or `/spend dashboard` | 14-day bars, recent tasks, weekly digest, scorecard                                               |
+| Note   | `/spend learn`                         | Plain text: that past chats are being read, then what was learned                                 |
 
 The pane asks for the keyboard when it opens. Every button has a one-letter key,
 named in its label ("Close (c)"), because a terminal shows no key on a bracketed

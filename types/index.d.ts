@@ -212,6 +212,14 @@ export type Totals = {
   hitDay: string | null;
   /** The fullest plan window, on a subscription basis; null otherwise. */
   plan: PlanLimit | null;
+  /**
+   * What today can bear and still keep the longer budget: what was left of it as
+   * the day began, over the days left, today among them. Null with no longer
+   * budget, or with none of it left.
+   */
+  safeToday: number | null;
+  /** What a usual day costs: the middle of the days with any spend among the fourteen before today. Null with fewer than five. */
+  usualDay: number | null;
 };
 
 /**

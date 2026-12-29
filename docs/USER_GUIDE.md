@@ -126,6 +126,17 @@ alternatives; setting one replaces the other. The pane shows pace for the longer
 budget: projected spend, and the day the budget runs out at the current rate.
 Daily and longer budgets give one notice at 80%.
 
+With a weekly or monthly budget the pane also says what is safe to spend today:
+"Safe to spend today: $8.00, $5.60 of it left". It is what was left of the
+budget when the day began, shared evenly over the days left, today among them.
+Spend more and tomorrow's figure is lower; spend less and it is higher.
+
+Whether or not you set a budget, one notice comes on a day that has cost more
+than twice a usual day for you. A usual day is the middle one of the days you
+spent anything on among the last fourteen, so weekends off do not count. Nothing
+is said until there are five such days, or below the band's $1 threshold, or
+with `tips` off.
+
 ### A limit that follows the estimate
 
 `/spend set task auto` gives each task a limit from its own estimate, in place
@@ -259,6 +270,10 @@ comes from Claude Code. The report names any model that was priced as a guess.
 | Tighter prompt         | A `/spend` request is vague                                                                               | Use, edit or keep yours                   |
 
 A kind of tip you decline three times and never accept stops appearing.
+`/spend tips` lists the kinds (`model`, `effort`, `rewrite`, and the two notes
+`compact` and `cache`) with how often you took or declined each.
+`/spend tips reset model` brings one back and clears its counts;
+`/spend tips off cache` stops one kind and leaves the rest.
 `/spend set tips off` turns all tips off.
 
 ## Reports
@@ -267,6 +282,11 @@ A kind of tip you decline three times and never accept stops appearing.
 - `/spend report` — 14 days of daily spend, recent tasks with estimate against
   actual, the weekly digest, and the accuracy scorecard.
 - `/spend why` — where the last finished task's money went.
+- `/spend report text` — the report's figures as plain text: today, 7 and 30
+  days, the week by kind, project, model and effort, the cache, and how good the
+  estimates have been. In a session with no screen (`claude -p`), `/spend` and
+  `/spend report` answer this way by themselves. It names project folders and
+  holds no prompt text.
 - `/spend export` — the same as an HTML page, saved to
   `~/.claude/cost-guard/dashboard.html` and opened in your browser.
 
@@ -322,21 +342,23 @@ be shares of only part of the task.
 
 ## Commands
 
-| Command                      | What it does                                                   |
-| ---------------------------- | -------------------------------------------------------------- |
-| `/spend`                     | Open the pane                                                  |
-| `/spend <task>`              | Estimate the task, then choose how to start it                 |
-| `/spend $5 <task>`           | Same, with a $5 limit                                          |
-| `/spend limit <amount>`      | Change the limit of the task that is running; `off` removes it |
-| `/spend setup`               | How you pay, default task limit, daily and longer budgets      |
-| `/spend set <name> <value>`  | Change one setting                                             |
-| `/spend why`                 | Where the last finished task's money went                      |
-| `/spend report`              | The report in the pane; `/spend dashboard` does the same       |
-| `/spend export`              | The report as an HTML page                                     |
-| `/spend export json` / `csv` | Tasks and daily totals as files for other tools                |
-| `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates              |
-| `/spend stop`                | Stop watching the current task                                 |
-| `/spend help`                | List the commands, and say how old the prices and tips are     |
+| Command                      | What it does                                                            |
+| ---------------------------- | ----------------------------------------------------------------------- |
+| `/spend`                     | Open the pane                                                           |
+| `/spend <task>`              | Estimate the task, then choose how to start it                          |
+| `/spend $5 <task>`           | Same, with a $5 limit                                                   |
+| `/spend limit <amount>`      | Change the limit of the task that is running; `off` removes it          |
+| `/spend setup`               | How you pay, default task limit, daily and longer budgets               |
+| `/spend set <name> <value>`  | Change one setting                                                      |
+| `/spend why`                 | Where the last finished task's money went                               |
+| `/spend tips`                | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back |
+| `/spend report`              | The report in the pane; `/spend dashboard` does the same                |
+| `/spend report text`         | The report as text, for a script or a log                               |
+| `/spend export`              | The report as an HTML page                                              |
+| `/spend export json` / `csv` | Tasks and daily totals as files for other tools                         |
+| `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates                       |
+| `/spend stop`                | Stop watching the current task                                          |
+| `/spend help`                | List the commands, and say how old the prices and tips are              |
 
 ## Settings
 

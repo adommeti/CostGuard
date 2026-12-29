@@ -53,8 +53,12 @@ function world(on: any, answers: string[] = []) {
     now: 1_764_000_000_000,
     /** The pane cannot be opened. */
     failOpen: false,
+    /** The pane opens and no surface draws it, as in a session with no screen. */
+    isUnplaced: false,
     /** A store key that cannot be written. */
     failSet: null as null | string,
+    /** A store key that cannot be read. */
+    failGet: null as null | string,
     /** Something that happens while a question is open, before it is answered. */
     whileAsked: null as null | (() => Promise<void>),
     /** A prompt the mod sends is refused. */
@@ -64,7 +68,7 @@ function world(on: any, answers: string[] = []) {
   on("ui.open", (_: unknown, e: any) => {
     if (w.failOpen) throw new Error("the pane cannot be opened");
     w.opened.push(e);
-    return { value: { isPlaced: true } };
+    return { value: { isPlaced: !w.isUnplaced } };
   });
   on("ui.status", () => ({ value: undefined }));
   on("ui.notify", (_: unknown, e: any) => {
@@ -98,7 +102,10 @@ function world(on: any, answers: string[] = []) {
       cost: { usd: w.usd },
     },
   }));
-  on("store.get", (_: unknown, e: any) => ({ value: w.store[e.key] }));
+  on("store.get", (_: unknown, e: any) => {
+    if (e.key === w.failGet) throw new Error("the store cannot be read");
+    return { value: w.store[e.key] };
+  });
   on("store.set", (_: unknown, e: any) => {
     if (e.key === w.failSet) throw new Error("the store cannot be written");
     w.store[e.key] = e.value;
@@ -3299,4 +3306,335 @@ test("/spend help says how old the price table is", async ($, on) => {
   world(on);
   const out = (await $.command.run(spend("help"))).text;
   expect(out).toMatch(/Prices are from \d{4}-\d\d-\d\d\./);
+});
+
+// ---------------------------------------------------------------- 0.6.0: tip controls
+
+/** A chat on Opus, and a small model that calls every request a small, vague piece of writing. */
+async function routineOnOpus($: any, on: any): Promise<void> {
+  on("model.complete", (_: unknown, e: any) => ({
+    value: String(e.system ?? "").includes("tighten")
+      ? { isAnswered: true, text: "Write a half-page note in docs/notes.md.", usage: USAGE }
+      : { isAnswered: true, text: "docs small vague", usage: USAGE },
+  }));
+  const first = { turnId: "t0", index: 0, model: "opus", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+}
+
+/** What the offer for a routine, vague task holds: the Sonnet offer, and the rewrite. */
+async function offered($: any): Promise<{ sonnet: boolean; rewrite: boolean }> {
+  await $.command.run(spend("write something about the thing"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const sonnet = Boolean(await ui.find({ type: "Text", text: /Sonnet would cost about/ }));
+  const rewrite = Boolean(await ui.find({ type: "Button", key: "rw-use" }));
+  await ui.unmount();
+  return { sonnet, rewrite };
+}
+
+test("/spend tips lists each kind with what was done with it", async ($, on) => {
+  const w = world(on);
+  w.store.tips = { model: { yes: 2, no: 1 }, effort: { yes: 0, no: 3 } };
+  const out = (await $.command.run(spend("tips"))).text;
+  expect(out).toMatch(/model .*taken 2, declined 1 · shown/);
+  expect(out).toMatch(/effort .*taken 0, declined 3 · muted/);
+  expect(out).toMatch(/rewrite .*taken 0, declined 0 · shown/);
+  // The two notes are not offers: there is nothing to take or decline.
+  expect(out).toMatch(/compact .*· shown/);
+  expect(out).toMatch(/cache .*· shown/);
+});
+
+test("/spend tips reset brings back a tip that muted itself", async ($, on) => {
+  const w = world(on);
+  await routineOnOpus($, on);
+  w.store.tips = { model: { yes: 0, no: 3 } };
+  expect((await offered($)).sonnet).toBe(false);
+  const out = (await $.command.run(spend("tips reset model"))).text;
+  expect(out).toContain("model");
+  expect((await offered($)).sonnet).toBe(true);
+  expect((await $.command.run(spend("tips"))).text).toMatch(/model .*taken 0, declined 0 · shown/);
+});
+
+test("/spend tips off stops one kind of tip and leaves the others", async ($, on) => {
+  world(on);
+  await routineOnOpus($, on);
+  expect(await offered($)).toEqual({ sonnet: true, rewrite: true });
+  await $.command.run(spend("tips off model"));
+  expect(await offered($)).toEqual({ sonnet: false, rewrite: true });
+  expect((await $.command.run(spend("tips"))).text).toMatch(/model .*· off/);
+  // And back again.
+  await $.command.run(spend("tips reset model"));
+  expect(await offered($)).toEqual({ sonnet: true, rewrite: true });
+});
+
+test("/spend tips off compact stops the note about a long chat", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { taskLimit: null, alertUsd: 0.05 };
+  w.stepUsd = 0.05;
+  // 200k tokens read from the cache at Opus 5.6's $0.20 a million: $0.04 of a $0.05 request.
+  w.usage = rereading(200_000);
+  await $.command.run(spend("tips off compact"));
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  await finish($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /re-reading/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test("/spend tips names the kinds when given one it does not know", async ($, on) => {
+  world(on);
+  const out = (await $.command.run(spend("tips reset sonnet"))).text;
+  expect(out).toContain("model, effort, rewrite, compact or cache");
+  expect((await $.command.run(spend("tips off"))).text).toContain("model, effort, rewrite");
+});
+
+test('a task that begins with the word "tips" is still a task', async ($, on) => {
+  world(on);
+  const out = (await $.command.run(spend("tips for speaking at a conference"))).text;
+  expect(out).toContain("Estimate for this");
+});
+
+/** A request deep in a chat that wrote the whole chat to the cache again: the cache had lapsed. */
+async function lapsedStep($: any): Promise<void> {
+  const e = { turnId: "t1", index: 0, model: "opus", messageCount: 8 };
+  for await (const c of $.turn.step(e as never)) void c;
+}
+// 100k tokens, all of them written to the cache afresh, on Opus 5.6.
+const LAPSED = {
+  input_tokens: 0,
+  output_tokens: 100,
+  cache_read_input_tokens: 0,
+  cache_creation_input_tokens: 100_000,
+  model: "claude-opus-5-6",
+};
+
+test("a lapsed prompt cache is noted, with what it cost", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.usage = LAPSED;
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await lapsedStep($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  // Written at $5.00 a million where reading would have been $0.20: 0.1 x 4.80 = $0.48 extra.
+  expect(
+    await band.find({ type: "Text", text: /cache had lapsed.*about \$0\.48 extra/ }),
+  ).toBeTruthy();
+  await band.unmount();
+});
+
+test("/spend tips off cache stops the note about a lapsed cache", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.usage = LAPSED;
+  await $.command.run(spend("tips off cache"));
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await lapsedStep($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /cache had lapsed/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test("tip settings that cannot be read are not written over", async ($, on) => {
+  const w = world(on);
+  const before = { model: { yes: 2, no: 1 }, effort: { yes: 0, no: 0, isOff: true } };
+  w.store.tips = before;
+  w.failGet = "tips";
+  const out = (await $.command.run(spend("tips off cache"))).text;
+  expect(out).toContain("could not be read");
+  expect(w.store.tips).toEqual(before);
+  expect((await $.command.run(spend("tips"))).text).toContain("could not be read");
+});
+
+test("turning a kind of tip off takes down one that is showing", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.usage = LAPSED;
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await lapsedStep($);
+  let band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /cache had lapsed/ })).toBeTruthy();
+  await band.unmount();
+  await $.command.run(spend("tips off cache"));
+  band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /cache had lapsed/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test('"/spend tips on gardening" is a task, not a setting', async ($, on) => {
+  const w = world(on);
+  w.store.tips = { cache: { yes: 0, no: 0, isOff: true } };
+  expect((await $.command.run(spend("tips on gardening"))).text).toContain("Estimate for this");
+  // Nor does "on" quietly change a setting.
+  expect((await $.command.run(spend("tips on cache"))).text).toContain("Estimate for this");
+  expect((w.store.tips as any).cache.isOff).toBe(true);
+});
+
+// ---------------------------------------------------------------- 0.6.0: the report as text
+
+/** The sample week on record, with the same $7.80 counted into today. */
+function weekOnRecord(w: any, on: any): void {
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${WEEK}\n` });
+  w.store.spend = { days: { "2025-11-24": 7.8 }, sess: { s1: 0 } };
+}
+
+test("/spend report text gives the report as text, and opens no pane", async ($, on) => {
+  const w = world(on);
+  weekOnRecord(w, on);
+  const out = (await $.command.run(spend("report text"))).text;
+  expect(out).toContain("Today $7.80 · last 7 days $7.80 · last 30 days $7.80");
+  // $2.40 + $1.20 + $3.60 + $0.60.
+  expect(out).toContain("This week: $7.80 over 4 tasks");
+  expect(out).toContain("By kind: code $7.80");
+  expect(out).toContain("By model: mixed $3.60, opus $2.40, sonnet $1.20, unknown $0.60");
+  expect(out).toContain("By effort: high $6.00, medium $1.20, unknown $0.60");
+  // Three of the four cost no more than their $3.50 figure.
+  expect(out).toContain("75% of 4 tasks cost no more than the 80% figure");
+  expect(out).toContain("Every figure is an estimate");
+  expect(w.opened.length).toBe(0);
+});
+
+test("where no pane can be drawn, /spend and /spend report answer in text", async ($, on) => {
+  const w = world(on);
+  weekOnRecord(w, on);
+  w.isUnplaced = true;
+  expect((await $.command.run(spend("report"))).text).toContain("This week: $7.80 over 4 tasks");
+  expect((await $.command.run(spend(""))).text).toContain("Today $7.80 · last 7 days $7.80");
+});
+
+test("where the pane cannot be opened at all, /spend report still answers", async ($, on) => {
+  const w = world(on);
+  weekOnRecord(w, on);
+  w.store.config = { basis: "subscription" };
+  w.failOpen = true;
+  // On a subscription the text marks its dollars, as the pane does.
+  expect((await $.command.run(spend("report"))).text).toContain("This week: ≈$7.80 over 4 tasks");
+  expect((await $.command.run(spend(""))).text).toContain("Today ≈$7.80");
+});
+
+test("the report as text says so when nothing is on record", async ($, on) => {
+  world(on);
+  folder(on);
+  const out = (await $.command.run(spend("report text"))).text;
+  expect(out).toContain("Today $0.00");
+  expect(out).toContain("No tasks recorded in the last seven days.");
+});
+
+// ---------------------------------------------------------------- 0.6.0: safe to spend today
+
+/** The home pane's line about what today can bear, or nothing. */
+async function safeLine($: any): Promise<string> {
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const line = (await ui.find({ type: "Text", text: /Safe to spend today/ }))?.text ?? "";
+  await ui.unmount();
+  return line;
+}
+
+test("the home pane says what can be spent today and still keep the longer budget", async ($, on) => {
+  const w = world(on);
+  // Wednesday. $30 of a $70 week went on Monday and Tuesday.
+  w.now += 2 * DAY;
+  w.store.config = { taskLimit: null, period: { kind: "week", usd: 70 } };
+  w.store.spend = { days: { "2025-11-24": 20, "2025-11-25": 10 }, sess: { s1: 0 } };
+  // $40 is left for five days, today among them: $8.00 a day.
+  expect(await safeLine($)).toContain("Safe to spend today: $8.00");
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $2.40 today
+  expect(await safeLine($)).toContain("Safe to spend today: $8.00, $5.60 of it left");
+  for (let i = 2; i < 7; i += 1) await step($, i); // $8.40 today
+  expect(await safeLine($)).toContain("Safe to spend today: $8.00, passed by $0.40");
+});
+
+test("nothing is said to be safe once the longer budget is spent, or where there is none", async ($, on) => {
+  const w = world(on);
+  w.now += 2 * DAY;
+  w.store.spend = { days: { "2025-11-24": 50, "2025-11-25": 30 }, sess: { s1: 0 } };
+  expect(await safeLine($)).toBe("");
+  w.store.config = { period: { kind: "week", usd: 70 } };
+  expect(await safeLine($)).toBe("");
+});
+
+/** Spend on six of the fourteen days before today: $2, $4, $6, $8, $10 and $12. The middle is $7. */
+const USUAL_DAYS = {
+  "2025-11-12": 2,
+  "2025-11-14": 4,
+  "2025-11-17": 6,
+  "2025-11-19": 8,
+  "2025-11-21": 10,
+  "2025-11-23": 12,
+};
+const unusual = (w: any) => w.toasts.filter((t: string) => t.includes("usual day"));
+
+test("a day that passes twice a usual one is noticed, once", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.store.spend = { days: { ...USUAL_DAYS }, sess: { s1: 0 } };
+  w.stepUsd = 5;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $10: not yet twice $7
+  expect(unusual(w).length).toBe(0);
+  await step($, 2); // $15
+  expect(unusual(w)).toEqual([
+    "Cost Guard: today is at about $15.00, more than twice a usual day for you (about $7.00).",
+  ]);
+  await step($, 3);
+  expect(unusual(w).length).toBe(1);
+});
+
+test("with few days to go by, or tips off, no day is called unusual", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  // Four days with spend are too few to say what is usual.
+  const { "2025-11-12": _a, "2025-11-14": _b, ...four } = USUAL_DAYS;
+  w.store.spend = { days: { ...four }, sess: { s1: 0 } };
+  w.stepUsd = 50;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(unusual(w).length).toBe(0);
+  await finish($);
+  // Six days, and the notices turned off.
+  w.store.spend = { ...(w.store.spend as any), days: { ...USUAL_DAYS, "2025-11-24": 50 } };
+  w.store.config = { taskLimit: null, tips: false };
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(unusual(w).length).toBe(0);
+});
+
+test("a day already called unusual is not called so again in another session", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.store.spend = { days: { ...USUAL_DAYS }, sess: { s1: 0 } };
+  // Another session said it earlier today.
+  w.store.noticed = { unusual: "2025-11-24" };
+  w.stepUsd = 20;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(unusual(w).length).toBe(0);
+  // The next day it can be said again, and the day it was said for is kept.
+  w.now += DAY;
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(unusual(w).length).toBe(1);
+  expect((w.store.noticed as any).unusual).toBe("2025-11-25");
+});
+
+test("after the clocks go forward, a month still counts today", async ($, on) => {
+  const w = world(on);
+  // 10 March 2026, two days after the clocks went forward in New York. This fails
+  // without its fix only in a zone that changes its clocks in the month.
+  w.now = Date.parse("2026-03-10T16:00:00Z");
+  w.store.config = { taskLimit: null, period: { kind: "month", usd: 400 } };
+  w.store.spend = { days: { "2026-03-09": 10 }, sess: { s1: 0 } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $2.40 today
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /This month \$12\.40 of \$400\.00/ })).toBeTruthy();
+  // $390 was left as the day began, for the 22 days from the 10th to the 31st: $17.73.
+  expect(await ui.find({ type: "Text", text: /Safe to spend today: \$17\.73/ })).toBeTruthy();
+  await ui.unmount();
 });

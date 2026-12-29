@@ -52,6 +52,76 @@ function cacheHtml(r: Report, usd: Money): string {
   return `<p style="margin:0">${Math.round((c.read / all) * 100)}% of input was read from the cache.${money} Rough figures.</p>`;
 }
 
+/**
+ * The report as plain text: for a session that draws no pane, and for a script
+ * or a log to keep. It holds figures and the names of project folders, and no
+ * prompt text, since a reply can end up where a pane never would.
+ */
+export function reportText(r: Report, usd: Money): string {
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+  const split = (label: string, parts: readonly { name: string; usd: number }[]) =>
+    parts.length ? [`${label}: ${parts.map((x) => `${x.name} ${usd(x.usd)}`).join(", ")}`] : [];
+  const d = r.digest;
+  const c = r.cache;
+  const input = c.read + c.write + c.fresh;
+  const s = r.score;
+  return [
+    "Cost Guard report. Every figure is an estimate.",
+    `Today ${usd(r.today)} · last 7 days ${usd(r.last7)} · last 30 days ${usd(r.last30)}`,
+    `Daily figures are from ${r.source}.`,
+    "",
+    ...(d.tasks
+      ? [
+          `This week: ${usd(d.total)} over ${d.tasks} tasks`,
+          ...split(
+            "By kind",
+            d.byKind.map((x) => ({ name: x.kind, usd: x.usd })),
+          ),
+          ...split(
+            "By project",
+            d.byProject.map((x) => ({ name: x.project, usd: x.usd })),
+          ),
+          ...split(
+            "By model",
+            d.byModel.map((x) => ({ name: x.model, usd: x.usd })),
+          ),
+          ...split(
+            "By effort",
+            d.byEffort.map((x) => ({ name: x.effort, usd: x.usd })),
+          ),
+          ...d.habits.map(
+            (h) => `Habit: ${h.text}${h.saves > 0 ? ` About ${usd(h.saves)} a week.` : ""}`,
+          ),
+        ]
+      : ["No tasks recorded in the last seven days."]),
+    ...(input > 0
+      ? [
+          "",
+          `Prompt cache, last 7 days: ${pct(c.read / input)} of input was read from the cache` +
+            (c.saved > 0 ? `, which saved about ${usd(c.saved)}` : "") +
+            (c.premium > 0 ? `; writing it cost about ${usd(c.premium)} extra` : "") +
+            ". Rough figures.",
+        ]
+      : []),
+    ...(s.n > 0
+      ? [
+          "",
+          `Estimate accuracy: ${pct(s.within)} of ${s.n} tasks cost no more than the 80% figure (the aim is about 80%). The typical task cost ${s.medianRatio.toFixed(2)}× its likely estimate.`,
+          ...(s.recent !== null && s.prior !== null
+            ? [`Latest 20 tasks: ${pct(s.recent)}, the 20 before: ${pct(s.prior)}.`]
+            : []),
+          `By kind: ${s.byKind.map((k) => `${k.kind} ${pct(k.within)} of ${k.n}`).join(", ")}`,
+        ]
+      : []),
+    ...(r.unpriced.length
+      ? [
+          "",
+          `Priced as a guess, because the price table does not know them: ${r.unpriced.join(", ")}.`,
+        ]
+      : []),
+  ].join("\n");
+}
+
 /** A self-contained HTML page of the report: no scripts, no network. */
 export function dashboardHtml(r: Report, generatedAt: string, usd: Money): string {
   const rows = r.tasks
