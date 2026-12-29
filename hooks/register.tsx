@@ -33,6 +33,7 @@ import {
   markOf,
   multOf,
   paceLine,
+  periodDays,
   planLine,
   planName,
   planOf,
@@ -69,7 +70,7 @@ import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
-const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-4" });
+const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-5" });
 const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-7" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
@@ -484,6 +485,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   await refreshTotals($, c).catch(() => undefined);
   if (actual < 0.0005) return;
   const now = await $.clock.now();
+  const session = await $.session.id().catch(() => "");
   const row: LedgerRow = {
     at: new Date(now).toISOString(),
     day: dayOf(now),
@@ -504,7 +506,9 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.ctx ? { ctx: a.ctx } : {}),
     ...(a.reread ? { reread: Math.round(a.reread * 10_000) / 10_000 } : {}),
     ...(a.model ? { handed: a.model } : {}),
+    ...(a.effortTo ? { effortTo: a.effortTo } : {}),
     ...(a.project ? { project: a.project } : {}),
+    ...(session ? { session } : {}),
     ...(a.cacheRead ? { cacheRead: a.cacheRead } : {}),
     ...(a.cacheWrite ? { cacheWrite: a.cacheWrite } : {}),
     ...(a.fresh ? { fresh: a.fresh } : {}),
@@ -838,6 +842,34 @@ async function exportDashboard($: EngineInterface): Promise<string> {
   return path;
 }
 
+/** Once a week, on its first session: what last week cost, and the habit that would have saved the most. */
+async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
+  if (!c.tips) return;
+  const week = periodDays("week", await $.clock.now());
+  const monday = week.days[0];
+  // If the store cannot be read, say nothing: better silent than said every session.
+  if ((await $.store.get("digestSaid").catch(() => monday)) === monday) return;
+  // The same if it cannot be marked as said.
+  const isMarked = await $.store.set("digestSaid", monday).then(
+    () => true,
+    () => false,
+  );
+  if (!isMarked) return;
+  const rows = await readJsonLines<LedgerRow>($, `${await dataDir($)}/ledger.jsonl`);
+  // The seven days that ended on Sunday.
+  const d = digestOf(rows, week.startMs - 86_400_000);
+  if (d.tasks === 0) return;
+  const m = fmt(c);
+  // The habit is named here, not left to the report: the report covers the last seven days, not last week.
+  const best = d.habits[0];
+  const more = best
+    ? `${best.text}${best.saves > 0 ? ` About ${m(best.saves)} a week.` : ""}`
+    : "/spend report shows the last seven days.";
+  $.ui.toast(
+    `Cost Guard: last week cost ${m(d.total)} over ${d.tasks} task${d.tasks === 1 ? "" : "s"}. ${more}`,
+  );
+}
+
 // ---------------------------------------------------------------- settings
 
 function settingsLine(c: Config): string {
@@ -1057,6 +1089,7 @@ export const register: Register = (on, options) => {
         `Cost Guard is on: counting at ${basisLabel(c)}, ${limit}. Type /spend setup to change it.`,
       );
     }
+    await sayLastWeek($, c).catch(() => undefined);
     return next(e);
   });
 
@@ -1685,6 +1718,16 @@ export const register: Register = (on, options) => {
                     .slice(0, 4)
                     .map((p) => `${p.project} ${m(p.usd)}`)
                     .join(", ")}`}
+                </Text>
+              )}
+              {r.digest.byModel.length > 0 && (
+                <Text dimColor>
+                  {`By model: ${r.digest.byModel.map((x) => `${x.model} ${m(x.usd)}`).join(", ")}`}
+                </Text>
+              )}
+              {r.digest.byEffort.length > 0 && (
+                <Text dimColor>
+                  {`By effort: ${r.digest.byEffort.map((x) => `${x.effort} ${m(x.usd)}`).join(", ")}`}
                 </Text>
               )}
               {r.digest.habits.map((hb) => (

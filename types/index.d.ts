@@ -129,8 +129,12 @@ export type LedgerRow = {
   reread?: number;
   /** The model the task was handed to part-way, if any. */
   handed?: string;
+  /** The effort level the task was moved to part-way, if any. */
+  effortTo?: string;
   /** The project folder the session was started in. */
   project?: string;
+  /** The id of the session the task ran in. */
+  session?: string;
   cacheRead?: number;
   cacheWrite?: number;
   fresh?: number;
@@ -204,6 +208,10 @@ export type Digest = {
   byKind: { kind: TaskKind; usd: number }[];
   /** By the name of the project folder; empty when no task recorded one. */
   byProject: { project: string; usd: number }[];
+  /** By model family; "mixed" for a task that changed model part-way. Empty when no task recorded one. */
+  byModel: { model: string; usd: number }[];
+  /** By effort level; empty when no task recorded one. */
+  byEffort: { effort: string; usd: number }[];
   top: { text: string; usd: number; project?: string }[];
   habits: { text: string; saves: number }[];
 };

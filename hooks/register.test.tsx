@@ -49,6 +49,8 @@ function world(on: any, answers: string[] = []) {
     notes: [] as string[],
     rateLimits: [] as unknown[],
     root: "/Users/me/work/billing",
+    /** A store key that cannot be written. */
+    failSet: null as null | string,
     /** Something that happens while a question is open, before it is answered. */
     whileAsked: null as null | (() => Promise<void>),
   };
@@ -91,6 +93,7 @@ function world(on: any, answers: string[] = []) {
   }));
   on("store.get", (_: unknown, e: any) => ({ value: w.store[e.key] }));
   on("store.set", (_: unknown, e: any) => {
+    if (e.key === w.failSet) throw new Error("the store cannot be written");
     w.store[e.key] = e.value;
     return { value: undefined };
   });
@@ -996,7 +999,7 @@ test("a task that changed model part-way is learned under neither model", async 
 
 test("a task that changed effort part-way is learned under neither effort", async ($, on) => {
   const w = world(on);
-  disk(on);
+  const d = disk(on);
   on("model.complete", () => ({
     value: { isAnswered: true, text: "code small clear", usage: USAGE },
   }));
@@ -1026,6 +1029,9 @@ test("a task that changed effort part-way is learned under neither effort", asyn
   await finish($);
   expect(w.efforts).toEqual(["max", "max", "medium"]);
   expect((w.store.samples as any).at(-1).effort).toBe(undefined);
+  // The log says where it started and where it went, as it does for a change of model.
+  expect(d.ledger).toContain('"effort":"max"');
+  expect(d.ledger).toContain('"effortTo":"medium"');
 });
 
 test("turning off the longer budget that is not set leaves the other alone", async ($, on) => {
@@ -1318,4 +1324,161 @@ test("a default changed in /spend setup reaches a tracked task that is running",
   expect((w.store.config as any).taskLimit).toBe(10);
   expect(await step($, 4)).toBe(""); // would have been asked about $5
   expect(w.modelCalls).toBe(5);
+});
+
+// ---------------------------------------------------------------- 0.6.0: the week by model and effort
+
+/** A ledger line for today, with whatever the test says about it. */
+const logged = (more: object) =>
+  JSON.stringify({
+    at: "2025-11-24T10:00:00.000Z",
+    day: "2025-11-24",
+    text: "tidy the parser",
+    kind: "code",
+    p50: 1.2,
+    p80: 3.5,
+    limit: 5,
+    isStopped: false,
+    ...more,
+  });
+
+const WEEK = [
+  logged({ actual: 2.4, tier: "opus", effort: "high" }),
+  logged({ actual: 1.2, tier: "sonnet", effort: "medium" }),
+  // Started on Opus and finished on Sonnet: it belongs to neither.
+  logged({ actual: 3.6, tier: "opus", handed: "sonnet", effort: "high" }),
+  // Logged before model and effort were recorded.
+  logged({ actual: 0.6 }),
+].join("\n");
+
+test("the report shows the week by model and by effort", async ($, on) => {
+  world(on);
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${WEEK}\n` });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({
+      type: "Text",
+      text: /By model: mixed \$3\.60, opus \$2\.40, sonnet \$1\.20, unknown \$0\.60/,
+    }),
+  ).toBeTruthy();
+  // High effort: $2.40 + $3.60.
+  expect(
+    await ui.find({
+      type: "Text",
+      text: /By effort: high \$6\.00, medium \$1\.20, unknown \$0\.60/,
+    }),
+  ).toBeTruthy();
+  await ui.unmount();
+});
+
+test("the exported dashboard shows the week by model and by effort", async ($, on) => {
+  world(on);
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${WEEK}\n` });
+  await $.command.run(spend("export"));
+  const html = f[`${DATA}/dashboard.html`] ?? "";
+  expect(html).toContain("By model: mixed $3.60, opus $2.40, sonnet $1.20, unknown $0.60.");
+  expect(html).toContain("By effort: high $6.00, medium $1.20, unknown $0.60.");
+});
+
+test("a task that changed effort part-way is counted as mixed in the week by effort", async ($, on) => {
+  world(on);
+  const rows = [
+    logged({ actual: 2.4, tier: "sonnet", effort: "max" }),
+    // Started at max and moved to medium: its cost belongs to neither.
+    logged({ actual: 0.3, tier: "sonnet", effort: "max", effortTo: "medium" }),
+  ].join("\n");
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${rows}\n` });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({ type: "Text", text: /By effort: max \$2\.40, mixed \$0\.30/ }),
+  ).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a week of tasks logged without a model shows no split by model", async ($, on) => {
+  world(on);
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${logged({ actual: 0.6 })}\n` });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /This week/ })).toBeTruthy();
+  expect(await ui.find({ type: "Text", text: /By model/ })).toBeFalsy();
+  expect(await ui.find({ type: "Text", text: /By effort/ })).toBeFalsy();
+  await ui.unmount();
+});
+
+test("a task is logged with the session it ran in", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  await finish($);
+  expect(f[`${DATA}/ledger.jsonl`]).toContain('"session":"s1"');
+  await $.command.run(spend("export json"));
+  expect(JSON.parse(f[`${DATA}/export.json`] ?? "{}").tasks[0].session).toBe("s1");
+});
+
+// ---------------------------------------------------------------- 0.6.0: last week, said once
+
+// The clock stands at Monday 2025-11-24, so last week ran from 11-17 to 11-23.
+
+test("on a week's first session, last week's cost and its best saving are said once", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  const rows = [
+    // Two small tasks on Opus last week. Sonnet costs half as much, so each could have saved $1.20.
+    logged({ day: "2025-11-18", actual: 2.4, tier: "opus", size: "small" }),
+    logged({ day: "2025-11-20", actual: 2.4, tier: "opus", size: "small" }),
+    logged({ day: "2025-11-10", actual: 5 }), // the week before
+    logged({ day: "2025-11-24", actual: 9 }), // this week
+  ].join("\n");
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${rows}\n` });
+  await start($);
+  const said = () => w.toasts.filter((t) => t.includes("last week"));
+  expect(said().length).toBe(1);
+  expect(said()[0]).toContain("last week cost $4.80 over 2 tasks");
+  // The habit is named in the notice itself: the report covers the last seven days, not last week.
+  expect(said()[0]).toContain("2 routine tasks ran on Opus or Fable and cost $4.80");
+  expect(said()[0]).toContain("About $2.40 a week.");
+  await start($); // a second session in the same week
+  expect(said().length).toBe(1);
+});
+
+test("with tips off nothing is said about last week, and turning them on says it", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  w.store.config = { tips: false };
+  folder(on, {
+    [`${DATA}/ledger.jsonl`]: `${logged({ day: "2025-11-20", actual: 2.4 })}\n`,
+  });
+  await start($);
+  expect(w.toasts.some((t) => t.includes("last week"))).toBe(false);
+  w.store.config = { tips: true };
+  await start($);
+  // No habit stood out, so the notice only points to the report.
+  expect(w.toasts.filter((t) => t.includes("last week"))).toEqual([
+    "Cost Guard: last week cost $2.40 over 1 task. /spend report shows the last seven days.",
+  ]);
+});
+
+test("a week with nothing spent is not announced", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${logged({ day: "2025-11-24", actual: 9 })}\n` });
+  await start($);
+  expect(w.toasts.some((t) => t.includes("last week"))).toBe(false);
+});
+
+test("if the week cannot be marked as said, nothing is said", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  w.failSet = "digestSaid";
+  folder(on, {
+    [`${DATA}/ledger.jsonl`]: `${logged({ day: "2025-11-20", actual: 2.4 })}\n`,
+  });
+  await start($);
+  // Said now, it would be said again at every session.
+  expect(w.toasts.some((t) => t.includes("last week"))).toBe(false);
 });

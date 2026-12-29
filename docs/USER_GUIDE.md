@@ -197,9 +197,20 @@ A kind of tip you decline three times and never accept stops appearing.
 The **weekly digest** lists the last seven days by kind, the three costliest
 tasks, and up to three habits with a rough weekly saving.
 
+You do not have to open the report to hear about it. On the first session of
+each week, one note says what last week cost and, if a habit stood out, names it
+and what it would save. The note covers Monday to Sunday; `/spend report` covers
+the last seven days, so the two can differ. `/spend set tips off` turns the note
+off with the other tips.
+
 **By project.** Each task is logged with the folder the session was started in,
 and the week is shown by project, by the folder's name. Tasks from before 0.5.0
 have no project.
+
+**By model and effort.** The week is also shown by model family and by effort
+level, so you can see what each costs you in practice. A task that changed model
+or effort part-way is counted as "mixed", and a task logged before these were
+recorded as "unknown".
 
 **Prompt cache.** The report shows what share of your input was read from the
 prompt cache over the last seven days, roughly what that saved against uncached
