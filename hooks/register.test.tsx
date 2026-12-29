@@ -1482,3 +1482,156 @@ test("if the week cannot be marked as said, nothing is said", async ($, on) => {
   // Said now, it would be said again at every session.
   expect(w.toasts.some((t) => t.includes("last week"))).toBe(false);
 });
+
+// ---------------------------------------------------------------- 0.6.0: plan limits, on a subscription
+
+/** The 5-hour plan limit as the session would report it. */
+const fiveHour = (percentUsed: number) => [
+  { kind: "five_hour", percentUsed, resetsAt: "2025-11-24T18:00:00.000Z" },
+];
+
+test("/spend set plan says whether there is a subscription, with its limits, or not", async ($, on) => {
+  const w = world(on);
+  const basis = () => (w.store.config as any).basis;
+  expect((await $.command.run(spend("set plan subscription"))).text).toContain("subscription");
+  expect(basis()).toBe("subscription");
+  await $.command.run(spend("set plan api"));
+  expect(basis()).toBe("list");
+  // With a discount on record, API use is counted at list prices less the discount.
+  await $.command.run(spend("set discount 20"));
+  await $.command.run(spend("set plan subscription"));
+  await $.command.run(spend("set plan enterprise"));
+  expect(basis()).toBe("discount");
+  expect((await $.command.run(spend("set plan banana"))).text).toContain('"subscription" or "api"');
+  expect(basis()).toBe("discount");
+});
+
+test("on a subscription, a task that has used its share of the 5-hour limit pauses and asks", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  const f = folder(on);
+  w.store.config = { basis: "subscription", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" }); // the limit stands at 40%
+  await step($, 0);
+  w.rateLimits = fiveHour(55); // 15 points used by this task
+  expect(await step($, 1)).toBe("");
+  w.rateLimits = fiveHour(61); // 21 points: past its 20
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("about 21% of your 5-hour plan limit");
+  expect(w.asked[0]).toContain("now 61% used");
+  expect(w.options[0]).toEqual(["Allow another 20%", "Finish on Sonnet", "Stop the task"]);
+  expect(w.modelCalls).toBe(2);
+  await finish($);
+  expect(f[`${DATA}/ledger.jsonl`]).toContain('"stoppedBy":"plan"');
+  await $.command.run(spend("export csv"));
+  expect(f[`${DATA}/tasks.csv`]).toContain("paused at plan limit");
+});
+
+test('"Allow another 20%" lets the task carry on to twice its share', async ($, on) => {
+  const w = world(on, ["Allow another 20%"]);
+  w.store.config = { basis: "subscription", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.rateLimits = fiveHour(61);
+  expect(await step($, 1)).toBe(""); // asked at 21 points, allowed 40
+  w.rateLimits = fiveHour(79); // 39 points
+  expect(await step($, 2)).toBe("");
+  expect(w.asked.length).toBe(1);
+  w.rateLimits = fiveHour(80); // 40 points: asked again, and nobody answers
+  expect(await step($, 3)).toContain("Cost Guard paused");
+  expect(w.asked[1]).toContain("past the 40% allowed");
+});
+
+test('"Finish on Sonnet" at a plan pause hands the rest of the task to Sonnet', async ($, on) => {
+  const w = world(on, ["Finish on Sonnet"]);
+  w.store.config = { basis: "subscription", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.rateLimits = fiveHour(61);
+  await step($, 1);
+  expect(w.models).toEqual(["opus", "sonnet"]);
+});
+
+test("a task started with /spend is held to its share of the plan limit too", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { basis: "subscription", windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.command.run(spend("build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "nolimit" });
+  await ui.unmount();
+  await $.turn.start({ turnId: "t1", text: "build a small script" });
+  await step($, 0);
+  w.rateLimits = fiveHour(60);
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("5-hour plan limit");
+});
+
+test("a task counts from the new window when the 5-hour limit resets under it", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { basis: "subscription", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(90);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.rateLimits = fiveHour(3); // the window has reset
+  await step($, 1);
+  w.rateLimits = fiveHour(22); // 19 points since the reset
+  expect(await step($, 2)).toBe("");
+  expect(w.asked.length).toBe(0);
+  w.rateLimits = fiveHour(30); // 27 points since the reset
+  expect(await step($, 3)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("about 27% of your 5-hour plan limit");
+});
+
+test("without a subscription, no plan limit pauses a task", async ($, on) => {
+  const w = world(on);
+  // A share is on record from an earlier subscription. API and Enterprise use has no such limit.
+  w.store.config = { basis: "list", taskLimit: null, windowShare: 20 };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.rateLimits = fiveHour(95);
+  expect(await step($, 1)).toBe("");
+  expect(w.asked.length).toBe(0);
+  await finish($);
+  // The same when the plan is changed while a task is running.
+  await $.command.run(spend("set plan subscription"));
+  w.rateLimits = fiveHour(10);
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  await $.command.run(spend("set plan api"));
+  w.rateLimits = fiveHour(60);
+  expect(await step($, 1, "t2")).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("/spend set window sets a task's share of the 5-hour limit, and says when it does not apply", async ($, on) => {
+  const w = world(on);
+  const out = await $.command.run(spend("set window 25"));
+  expect((w.store.config as any).windowShare).toBe(25);
+  expect(out.text).toContain("/spend set plan subscription"); // at API prices it has nothing to act on
+  await $.command.run(spend("set plan subscription"));
+  const on2 = await $.command.run(spend("set window 30"));
+  expect(on2.text).toContain("a task may use 30% of the 5-hour plan limit");
+  await $.command.run(spend("set window off"));
+  expect((w.store.config as any).windowShare).toBe(null);
+});
+
+test("setup asks a subscriber about the 5-hour limit", async ($, on) => {
+  const w = world(on, ["Subscription plan", "20%", "$5", "No daily budget", "No longer budget"]);
+  const out = await $.command.run(spend("setup"));
+  expect(out.text).toContain("Saved");
+  expect(w.asked.length).toBe(5);
+  expect(w.asked[1]).toContain("5-hour usage limit");
+  expect((w.store.config as any).basis).toBe("subscription");
+  expect((w.store.config as any).windowShare).toBe(20);
+  expect((w.store.config as any).taskLimit).toBe(5);
+});

@@ -10,7 +10,9 @@ export function resultOf(t: Report["tasks"][number]): string {
       ? "paused at daily budget"
       : t.stoppedBy === "period"
         ? "paused at longer budget"
-        : "paused at limit";
+        : t.stoppedBy === "plan"
+          ? "paused at plan limit"
+          : "paused at limit";
   return t.isAborted ? "cut short" : "finished";
 }
 

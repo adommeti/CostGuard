@@ -25,6 +25,7 @@ import type {
 import {
   bar,
   basisLabel,
+  fiveHourOf,
   flushSpend,
   fmt,
   listNow,
@@ -71,7 +72,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-5" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-7" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-8" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
@@ -89,6 +90,7 @@ const HELP = [
   "  /spend setup              how you pay, default task limit, daily and longer budgets",
   "  /spend set <name> <value> one setting: task (dollars, auto or off),",
   "                            daily, weekly, monthly (dollars or off),",
+  "                            plan (subscription or api), window (percent or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
@@ -438,6 +440,8 @@ function taskOf(
     ctx: 0,
     reread: 0,
     project: null,
+    planStart: null,
+    planAllow: null,
     cacheRead: 0,
     cacheWrite: 0,
     fresh: 0,
@@ -453,6 +457,18 @@ async function projectOf($: EngineInterface): Promise<string | null> {
     .catch(() => $.session.cwd())
     .catch(() => "");
   return root || null;
+}
+
+/**
+ * Where the plan's 5-hour limit stands as a task starts, and how much of it the
+ * task may use. Whether there is a subscription at all is asked at the gate.
+ */
+async function planFields(
+  $: EngineInterface,
+  c: Config,
+): Promise<Pick<Active, "planStart" | "planAllow">> {
+  if (c.windowShare === null) return { planStart: null, planAllow: null };
+  return { planStart: (await fiveHourOf($))?.percent ?? null, planAllow: c.windowShare };
 }
 
 /** A notice outside the terminal, for someone who has walked away. Only when turned on. */
@@ -471,6 +487,7 @@ async function startTask(
     ...taskOf(o, limit, await listNow($), await $.clock.now(), null, true),
     model,
     project: await projectOf($),
+    ...(await planFields($, await loadConfig($))),
   };
   await update($, active, () => a);
   await update($, panel, (): Panel => ({ view: "home", days: [] }));
@@ -600,7 +617,8 @@ type Verdict =
   | { kind: "stopped" }
   | { kind: "task"; spent: number; limit: number }
   | { kind: "day"; today: number; budget: number }
-  | { kind: "period"; total: number; budget: number };
+  | { kind: "period"; total: number; budget: number }
+  | { kind: "plan"; used: number; allow: number; percent: number; resetsAt: string | null };
 
 /** Whether the next model request may go, and if not, which limit is in the way. */
 async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
@@ -611,6 +629,24 @@ async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
     // The next request will cost about what the last one did.
     if (a.limit !== null && spent + Math.max(a.lastStep, 0.005) >= a.limit)
       return { kind: "task", spent, limit: a.limit };
+    // On a subscription the plan's 5-hour limit is what stops work: has this task used its share of it?
+    const w = c.basis === "subscription" && a.planAllow !== null ? await fiveHourOf($) : null;
+    if (w && a.planAllow !== null) {
+      if (a.planStart === null || w.percent < a.planStart) {
+        // No reading when the task started, or the window has reset under it: count from here.
+        await update($, active, (x) =>
+          x && x.turnId === a.turnId ? { ...x, planStart: w.percent } : x,
+        );
+      } else if (w.percent - a.planStart >= a.planAllow) {
+        return {
+          kind: "plan",
+          used: w.percent - a.planStart,
+          allow: a.planAllow,
+          percent: w.percent,
+          resetsAt: w.resetsAt,
+        };
+      }
+    }
   }
   const t = await read($, totals);
   const g = await gateOf($);
@@ -650,7 +686,8 @@ async function resolveGate(
   model: string,
 ): Promise<"go" | "stop"> {
   const m = fmt(c);
-  const stoppedBy: StopCause = v.kind === "day" || v.kind === "period" ? v.kind : "task";
+  const stoppedBy: StopCause =
+    v.kind === "day" || v.kind === "period" || v.kind === "plan" ? v.kind : "task";
   const stop = async (why: string) => {
     await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
     $.ui.toast(why);
@@ -684,6 +721,39 @@ async function resolveGate(
       await noteLowLimit($).catch(() => undefined);
     } else {
       return stop(`Cost Guard paused the task at about ${m(v.spent)}.`);
+    }
+    return "go";
+  }
+  if (v.kind === "plan") {
+    const when = whenOf(v.resetsAt, await $.clock.now());
+    const isCheap = /sonnet|haiku/i.test((await read($, active))?.model ?? model);
+    // Each answer allows the share again, as "Add $1" adds a fixed amount.
+    const step = c.windowShare ?? v.allow;
+    const more = `Allow another ${step}%`;
+    void tell(
+      $,
+      c,
+      `Cost Guard: a task is waiting, having used ${v.used}% of the 5-hour plan limit.`,
+    );
+    const ans = await ask(
+      $,
+      `Cost Guard: this task has used about ${v.used}% of your 5-hour plan limit, past the ${v.allow}% allowed for one task. The limit is now ${v.percent}% used${when ? ` and resets ${when}` : ""}. How should it continue? (Under Other, type a percentage to allow.)`,
+      isCheap ? [more, "Stop the task"] : [more, "Finish on Sonnet", "Stop the task"],
+      "Plan limit",
+    );
+    if (ans.startsWith("Finish on Sonnet")) {
+      // A hand-off with no headroom would pause again at once.
+      const room = Math.max(1, Math.round(step / 2));
+      await update($, active, (x) =>
+        x ? { ...x, planAllow: v.allow + room, model: "sonnet" } : x,
+      );
+    } else if (!ans.startsWith("Stop") && dollarsIn(ans) !== null && dollarsIn(ans)! > 0) {
+      const add = dollarsIn(ans)!;
+      await update($, active, (x) => (x ? { ...x, planAllow: v.allow + add } : x));
+    } else {
+      return stop(
+        `Cost Guard paused the task: it has used about ${v.used}% of the 5-hour plan limit.`,
+      );
     }
     return "go";
   }
@@ -876,7 +946,11 @@ function settingsLine(c: Config): string {
   const m = fmt(c);
   const off = (n: number | null) => (n === null ? "off" : m(n));
   const longer = c.period ? `${m(c.period.usd)} a ${c.period.kind}` : "off";
-  return `Counting at ${basisLabel(c)}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
+  const share =
+    c.basis === "subscription" && c.windowShare !== null
+      ? ` · a task may use ${c.windowShare}% of the 5-hour plan limit`
+      : "";
+  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
 }
 
 /** "off" → null, "$25" or "25" → 25; undefined when it is neither. */
@@ -927,6 +1001,9 @@ async function relimitTracked($: EngineInterface, c: Config): Promise<void> {
   );
 }
 
+/** A share of the plan limit as whole percentage points, from 1 to 100. */
+const shareOf = (n: number) => Math.min(100, Math.max(1, Math.round(n)));
+
 /** "on" → true, "off" → false; undefined when it is neither. */
 function switchOf(s: string): boolean | undefined {
   const v = s.trim().toLowerCase();
@@ -941,11 +1018,15 @@ async function runSetup($: EngineInterface): Promise<string> {
     $.ui.ask(question, { options, header });
   try {
     const pay = await q(
-      "Cost Guard setup, 1 of 4: how do you pay for Claude Code?",
-      ["API at list prices", "API with a discount", "Subscription plan"],
-      "Cost basis",
+      "Cost Guard setup, 1 of 4: how do you pay for Claude Code? A subscription has 5-hour and weekly usage limits. API and Enterprise use is paid by the token and has none.",
+      [
+        "Subscription plan",
+        "API or Enterprise at list prices",
+        "API or Enterprise with a discount",
+      ],
+      "Plan",
     );
-    if (pay.startsWith("API with")) {
+    if (/discount/i.test(pay)) {
       const pct = dollarsIn(
         await q(
           "What discount do you get off list prices? (Under Other, type a percentage.)",
@@ -956,6 +1037,17 @@ async function runSetup($: EngineInterface): Promise<string> {
       c.basis = "discount";
       c.discountPct = Math.min(95, Math.max(0, pct ?? 0));
     } else c.basis = pay.startsWith("Subscription") ? "subscription" : "list";
+
+    if (c.basis === "subscription") {
+      const share = amountOf(
+        await q(
+          "On a subscription the 5-hour usage limit is what stops work. Pause a task once it has used how much of it? (Under Other, type a percentage.)",
+          ["20%", "10%", "30%", "No pause for the plan limit"],
+          "Plan limit",
+        ),
+      );
+      if (share !== undefined) c.windowShare = share === null ? null : shareOf(share);
+    }
 
     const limit = await q(
       'Setup, 2 of 4: what limit should every task get by default? Cost Guard pauses and asks before a task passes it. (Under Other, type an amount, or "auto" for a limit from each task\'s own estimate.)',
@@ -1027,6 +1119,20 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       } else c.period = null;
       break;
     }
+    case "plan": {
+      const plan = value.trim().toLowerCase();
+      if (plan === "subscription") c.basis = "subscription";
+      else if (plan === "api" || plan === "enterprise")
+        c.basis = c.discountPct > 0 ? "discount" : "list";
+      else
+        return 'Give "subscription" or "api", for example /spend set plan subscription. A subscription has usage limits; API and Enterprise use has none.';
+      break;
+    }
+    case "window":
+      if (amount === undefined)
+        return 'Give a percentage or "off", for example /spend set window 20.';
+      c.windowShare = amount === null ? null : shareOf(amount);
+      break;
     case "alert":
       if (amount === undefined || amount === null)
         return "Give an amount, for example /spend set alert 1.";
@@ -1052,12 +1158,17 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, daily, weekly, monthly, alert, discount, emoji, sizing, feedback, tips, notify. For how you pay, use /spend setup.";
+      return "Settings: task, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
   }
   await saveConfig($, c);
   if (name === "task") await relimitTracked($, c);
   await refreshTotals($, c).catch(() => undefined);
-  return `Saved. ${settingsLine(c)}`;
+  // A share of the plan limit has nothing to act on without a subscription: say so.
+  const idle =
+    name === "window" && c.windowShare !== null && c.basis !== "subscription"
+      ? " It applies on a subscription: /spend set plan subscription."
+      : "";
+  return `Saved. ${settingsLine(c)}${idle}`;
 }
 
 // ---------------------------------------------------------------- module
@@ -1188,6 +1299,7 @@ export const register: Register = (on, options) => {
           ...taskOf(o, limit, await listNow($), await $.clock.now(), e.turnId, false),
           isAutoLimit: c.autoLimit,
           project: await projectOf($),
+          ...(await planFields($, c)),
         };
         await update($, active, () => task);
         // The small model's reading arrives a moment later and sharpens the estimate.
@@ -1640,7 +1752,9 @@ export const register: Register = (on, options) => {
           ? "Paused at the daily budget."
           : d.stoppedBy === "period"
             ? "Paused at the weekly or monthly budget."
-            : `Paused at the ${m(d.limit ?? 0)} limit.`
+            : d.stoppedBy === "plan"
+              ? "Paused at its share of the plan limit."
+              : `Paused at the ${m(d.limit ?? 0)} limit.`
         : isOver
           ? "Went over the estimate."
           : "Came in under the estimate.";

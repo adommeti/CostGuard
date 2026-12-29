@@ -5,7 +5,7 @@ export type TaskKind = "research" | "code" | "debug" | "review" | "docs" | "data
 export type Size = "small" | "medium" | "large";
 
 /** Which limit a task was stopped at. */
-export type StopCause = "task" | "day" | "period";
+export type StopCause = "task" | "day" | "period" | "plan";
 
 /** The user's settings, kept across sessions. */
 export type Config = {
@@ -18,6 +18,12 @@ export type Config = {
   autoLimit: boolean;
   dailyBudget: number | null;
   period: { kind: "week" | "month"; usd: number } | null;
+  /**
+   * On a subscription: how much of the plan's 5-hour limit one task may use
+   * before it pauses, in percentage points; null for no pause. API and
+   * Enterprise use has no such limit, so it is ignored off a subscription.
+   */
+  windowShare: number | null;
   /** The band shows for tasks estimated at or above this. */
   alertUsd: number;
   emoji: boolean;
@@ -84,6 +90,10 @@ export type Active = {
   reread: number;
   /** The project folder the session was started in, or null when unknown. */
   project: string | null;
+  /** How full the plan's 5-hour limit was when the task started, in percent; null off a subscription or with no reading yet. */
+  planStart: number | null;
+  /** How many percentage points of that limit the task may use before it pauses; null for no pause. */
+  planAllow: number | null;
   /** Input tokens across every request of the task, subagents included: read from the cache, written to it, and neither. */
   cacheRead: number;
   cacheWrite: number;

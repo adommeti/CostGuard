@@ -12,6 +12,7 @@ export const DEFAULTS: Config = {
   autoLimit: false,
   dailyBudget: null,
   period: null,
+  windowShare: null,
   alertUsd: 1,
   emoji: false,
   sizing: true,
@@ -71,6 +72,11 @@ export async function planOf($: EngineInterface): Promise<PlanLimit[]> {
     percent: Math.round(r.percentUsed),
     resetsAt: r.resetsAt ?? null,
   }));
+}
+
+/** The plan's 5-hour window, or null when the session reports none. */
+export async function fiveHourOf($: EngineInterface): Promise<PlanLimit | null> {
+  return (await planOf($)).find((r) => r.kind === "five_hour") ?? null;
 }
 
 /** "14:30" for a time today, "11-28 09:00" for another day, "" when unknown. */
