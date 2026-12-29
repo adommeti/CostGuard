@@ -3638,3 +3638,37 @@ test("after the clocks go forward, a month still counts today", async ($, on) =>
   expect(await ui.find({ type: "Text", text: /Safe to spend today: \$17\.73/ })).toBeTruthy();
   await ui.unmount();
 });
+
+// ---------------------------------------------------------------- 0.6.0: limits for a task left to run
+
+const dailyNotices = (w: any) =>
+  w.toasts.filter((t: string) => t.includes("of the $10.00 daily budget"));
+
+test("the daily budget's 80% notice is given once a day, whichever session sees it", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10 };
+  w.stepUsd = 4;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $4.00: under 80%
+  expect(dailyNotices(w).length).toBe(0);
+  await step($, 1); // $8.00: at 80%
+  expect(dailyNotices(w)).toEqual(["Cost Guard: today is at $8.00 of the $10.00 daily budget."]);
+  // Kept where every session reads it, not with this one.
+  expect((w.store.noticed as any).day).toBe("2025-11-24");
+});
+
+test("a daily notice another session gave today is not given again", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10 };
+  w.store.noticed = { day: "2025-11-24" };
+  w.stepUsd = 8;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $8.00
+  expect(dailyNotices(w).length).toBe(0);
+  await finish($);
+  // The next day starts from nothing, and reaches 80% again.
+  w.now += DAY;
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(dailyNotices(w).length).toBe(1);
+});

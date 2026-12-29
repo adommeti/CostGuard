@@ -212,6 +212,10 @@ and allowance two days after the clocks go forward, which fails without its fix
 only in a zone that changes its clocks that month. The suite was run in five
 zones for this change.
 
+Added in 0.6.0, for the daily budget's notice: given once at 80%, with the day
+kept in the store; not given again where another session gave it; given again
+the next day.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
