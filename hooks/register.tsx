@@ -46,6 +46,16 @@ import {
   whenOf,
 } from "./config";
 import { dashboardHtml } from "./dashboard";
+import {
+  COMPACT_CTX,
+  COMPACT_SHARE,
+  EFFORT_SWITCH_SHARE,
+  lowerEffortFor,
+  REREAD_NOTE_SHARE,
+  REREAD_NOTE_USD,
+  REVIEWED,
+  reviewedFor,
+} from "./guidance";
 import { daysCsv, exportJson, tasksCsv } from "./export";
 import {
   addSample,
@@ -68,15 +78,15 @@ import {
   tierOf,
 } from "./history";
 import { digestOf, isRoutine } from "./history";
-import { costOf, isCustom, isKnown, loadPrices, priceOf, ratioOf } from "./pricing";
+import { costOf, isCustom, isKnown, loadPrices, priceOf, ratioOf, switchCostOf } from "./pricing";
 import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
-const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-5" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-12" });
-const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
-const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
+const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-6" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-13" });
+const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
+const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-2" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
 const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-2" });
 const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-1" });
@@ -104,6 +114,7 @@ const HELP = [
   "  /spend learn | forget     use, or stop using, your past chats for estimates",
   "  /spend stop               stop watching the current task",
   "All figures are estimates; your bill is the authority.",
+  `Tips and prices were last gone over on ${REVIEWED.date}, for ${reviewedFor()}.`,
 ].join("\n");
 
 async function consentOf($: EngineInterface): Promise<"yes" | "no" | undefined> {
@@ -262,10 +273,54 @@ async function isMuted($: EngineInterface, kind: TipKind): Promise<boolean> {
 function cheaperFor(
   o: Pick<Offer, "kind" | "size" | "p50">,
   tier: string | null | undefined,
-): { model: string; p50: number } | null {
+  ctx = 0,
+  mult = 1,
+): { model: string; p50: number; reread: number } | null {
   const ratio = tier === "opus" || tier === "fable" ? ratioOf(tier, "sonnet") : 1;
-  if (ratio <= 1 || !isRoutine(o.kind, o.size)) return null;
-  return { model: "sonnet", p50: Math.max(0.01, round2(o.p50 / ratio)) };
+  if (ratio <= 1 || !tier || !isRoutine(o.kind, o.size)) return null;
+  // A chat already under way is read again in full by the new model, once. On a
+  // long chat that can cost more than the cheaper model saves.
+  const reread = round2(switchCostOf(ctx, tier, "sonnet") * mult);
+  const p50 = Math.max(0.01, round2(o.p50 / ratio + reread));
+  return p50 < o.p50 ? { model: "sonnet", p50, reread } : null;
+}
+
+/** "Sonnet would cost about $0.25 instead of $0.40, counting $0.05 to re-read this chat on it." */
+function sonnetLine(m: (n: number) => string, alt: { p50: number; reread: number }, p50: number) {
+  const reread = alt.reread >= 0.01 ? `, counting ${m(alt.reread)} to re-read this chat on it` : "";
+  return `Sonnet would cost about ${m(alt.p50)} instead of ${m(p50)}${reread}.`;
+}
+
+/**
+ * A tip to switch model or effort was priced for the chat as it was. When the
+ * chat has grown, it is priced again, and withdrawn if the switch no longer pays.
+ */
+async function recheckTip(
+  $: EngineInterface,
+  c: Config,
+  task: Active,
+  model: string,
+  chat: number,
+): Promise<void> {
+  const t = await read($, tip);
+  if (!t || t.isInfo || t.turnId !== task.turnId) return;
+  const tier = tierOf(model);
+  if (t.kind === "model") {
+    const alt = cheaperFor(task, tier, chat, multOf(c));
+    await update($, tip, (x) =>
+      x && x.turnId === task.turnId && x.kind === "model"
+        ? alt
+          ? { ...x, text: `This looks routine. ${sonnetLine(fmt(c), alt, task.p50)}` }
+          : null
+        : x,
+    );
+  } else if (t.kind === "effort" && tier) {
+    const rewrite = switchCostOf(chat, tier, tier) * multOf(c);
+    if (rewrite > task.p50 * EFFORT_SWITCH_SHARE)
+      await update($, tip, (x) =>
+        x && x.turnId === task.turnId && x.kind === "effort" ? null : x,
+      );
+  }
 }
 
 /** The person's answer to a tip in the band. */
@@ -278,7 +333,7 @@ async function answerTip($: EngineInterface, t: Tip, isAccepted: boolean): Promi
     await update($, active, (x) => (x && x.turnId === t.turnId ? { ...x, model: "sonnet" } : x));
   if (t.kind === "effort")
     await update($, active, (x) =>
-      x && x.turnId === t.turnId ? { ...x, effortTo: "medium" as const } : x,
+      x && x.turnId === t.turnId ? { ...x, effortTo: t.effortTo ?? ("medium" as const) } : x,
     );
 }
 
@@ -294,7 +349,13 @@ async function biasOf($: EngineInterface): Promise<number> {
 
 async function hintOf($: EngineInterface): Promise<Hint> {
   const l = await read($, last);
-  return { tier: tierOf(l?.model) ?? null, effort: l?.effort ?? null, bias: await biasOf($) };
+  return {
+    tier: tierOf(l?.model) ?? null,
+    effort: l?.effort ?? null,
+    bias: await biasOf($),
+    ctx: l?.ctx ?? 0,
+    mult: multOf(await loadConfig($)),
+  };
 }
 
 /** What the small model said of a request. */
@@ -331,23 +392,27 @@ async function resize($: EngineInterface, turnId: string, text: string): Promise
   const c = await loadConfig($);
   if (!c.tips || o.p50 < c.alertUsd) return sized;
   const m = fmt(c);
-  const alt = cheaperFor(o, hint.tier);
+  const alt = cheaperFor(o, hint.tier, hint.ctx, multOf(c));
+  const lower = lowerEffortFor(o.size, hint.effort);
+  // A change of effort can cost the prompt cache, and the chat is then written to it again.
+  // It is suggested only where that would be a small part of the task.
+  const rewrite = hint.tier ? switchCostOf(hint.ctx ?? 0, hint.tier, hint.tier) * multOf(c) : 0;
   let t: Tip | null = null;
   if (alt && !(await isMuted($, "model"))) {
     t = {
       kind: "model",
-      text: `This looks routine. Sonnet would cost about ${m(alt.p50)} instead of ${m(o.p50)}.`,
+      text: `This looks routine. ${sonnetLine(m, alt, o.p50)}`,
       turnId,
       isInfo: false,
     };
-  } else if (
-    o.size === "small" &&
-    (hint.effort === "xhigh" || hint.effort === "max") &&
-    !(await isMuted($, "effort"))
-  ) {
+  } else if (lower && rewrite <= o.p50 * EFFORT_SWITCH_SHARE && !(await isMuted($, "effort"))) {
     t = {
       kind: "effort",
-      text: `This looks small, and the chat is at ${hint.effort} effort. Medium effort would cost less.`,
+      effortTo: lower,
+      text:
+        lower === "medium"
+          ? `This looks small, and the chat is at ${hint.effort} effort. Medium effort would cost less.`
+          : `The chat is at ${hint.effort} effort. Above high, more effort seldom changes the result and always costs more.`,
       turnId,
       isInfo: false,
     };
@@ -451,6 +516,7 @@ function taskOf(
     isVague: o.isVague ?? false,
     ctx: 0,
     reread: 0,
+    stepReread: 0,
     project: null,
     planStart: null,
     planLast: null,
@@ -515,6 +581,42 @@ async function startTask(
   await update($, active, () => a);
   await update($, panel, (): Panel => ({ view: "home", days: [] }));
   await $.prompt.submit({ text: o.text, asUser: true });
+}
+
+/**
+ * Most of what a task has cost is re-reading a long chat: say so, once a day.
+ * It is said while the task runs, when there is still something to be done
+ * about it, and `isDone` words it for a task that has ended.
+ */
+async function compactNote(
+  $: EngineInterface,
+  c: Config,
+  turnId: string | null,
+  reread: number,
+  spent: number,
+  ctx: number,
+  isDone: boolean,
+): Promise<void> {
+  if (!c.tips || ctx < COMPACT_CTX || spent < c.alertUsd / 2 || reread < spent * COMPACT_SHARE)
+    return;
+  const m = fmt(c);
+  const share = Math.round((reread / spent) * 100);
+  const chat = `${Math.round(ctx / 1000)}k tokens of chat history`;
+  const text = isDone
+    ? `About ${m(reread)} of that task (${share}%) went on re-reading ${chat}. /compact, or a fresh chat for a new topic, would cut that.`
+    : `About ${m(reread)} of this task so far (${share}%) has gone on re-reading ${chat}. /compact when it ends, or sooner if much is left to do, would cut that.`;
+  const g = await gateOf($);
+  if (g.warned.includes("compact")) {
+    // Said already today. If this task's own note is still unanswered when the task
+    // ends, it is put in the past tense with the final figures; nothing new is raised.
+    if (isDone)
+      await update($, tip, (t) =>
+        t && t.kind === "compact" && t.turnId === turnId ? { ...t, text } : t,
+      );
+    return;
+  }
+  await update($, gate, () => ({ ...g, warned: [...g.warned, "compact"] }));
+  await update($, tip, (): Tip => ({ kind: "compact", text, turnId, isInfo: true }));
 }
 
 async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Promise<void> {
@@ -610,19 +712,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   const old = await read($, tip);
   if (old && (old.isInfo ? old.turnId !== a.turnId : old.turnId === a.turnId))
     await update($, tip, () => null);
-  // Most of the cost was re-reading a long chat: suggest /compact, once a day.
-  if (c.tips && a.ctx >= 150_000 && actual >= c.alertUsd / 2 && a.reread >= actual * 0.4) {
-    const g = await gateOf($);
-    if (!g.warned.includes("compact")) {
-      await update($, gate, () => ({ ...g, warned: [...g.warned, "compact"] }));
-      await update($, tip, (): Tip => ({
-        kind: "compact",
-        text: `About ${m(a.reread)} of that task (${Math.round((a.reread / actual) * 100)}%) went on re-reading ${Math.round(a.ctx / 1000)}k tokens of chat history. /compact, or a fresh chat for a new topic, would cut that.`,
-        turnId: a.turnId,
-        isInfo: true,
-      }));
-    }
-  }
+  await compactNote($, c, a.turnId, a.reread, actual, a.ctx, true);
   if (a.isExplicit) {
     await showPane($, {
       view: "done",
@@ -881,6 +971,7 @@ async function askFirst(
     tier: tierOf(model) ?? null,
     effort,
     bias: await biasOf($),
+    mult: multOf(c),
   });
   const sized = {
     kind: o.kind,
@@ -904,7 +995,9 @@ async function askFirst(
 
   const m = fmt(c);
   const limit = suggestLimit(a.p80);
-  const alt = c.tips && !(await isMuted($, "model")) ? cheaperFor(a, tierOf(model)) : null;
+  const chat = (await read($, last))?.ctx ?? 0;
+  const alt =
+    c.tips && !(await isMuted($, "model")) ? cheaperFor(a, tierOf(model), chat, multOf(c)) : null;
   // The question makes the Sonnet offer itself: the band must not make it a second time.
   await update($, tip, (t) => (t && t.turnId === turnId && t.kind === "model" ? null : t));
   const onSonnet = alt ? `Start on Sonnet, about ${m(alt.p50)} (${m(limit)} limit)` : null;
@@ -1475,7 +1568,7 @@ export const register: Register = (on, options) => {
     });
     offer = { ...offer, isVague: sized?.isVague ?? false };
     if (c.tips) {
-      const alt = cheaperFor(offer, hint.tier);
+      const alt = cheaperFor(offer, hint.tier, hint.ctx, multOf(c));
       if (alt && !(await isMuted($, "model"))) offer = { ...offer, alt };
       if (sized?.isVague && !(await isMuted($, "rewrite"))) {
         const rewrite = await rewriteOf($, text);
@@ -1563,7 +1656,7 @@ export const register: Register = (on, options) => {
       const effort = typeof e.effort === "string" ? e.effort : null;
       const l = await read($, last);
       if (!l || l.model !== e.model || l.effort !== effort)
-        await update($, last, () => ({ model: e.model, effort }));
+        await update($, last, () => ({ model: e.model, effort, ctx: l?.ctx ?? 0 }));
       if (a && a.tier === null) {
         // What the task's first request goes out on, which a hand-off made before it decides.
         const tier = tierOf(a.model ?? e.model) ?? null;
@@ -1587,6 +1680,16 @@ export const register: Register = (on, options) => {
           }
         : e,
     );
+    // How long the main chat now is: what a change of model, or a lost cache, would have to read again.
+    if (e.agentId === undefined && result.usage) {
+      const chat =
+        result.usage.input_tokens +
+        result.usage.cache_read_input_tokens +
+        result.usage.cache_creation_input_tokens;
+      await update($, last, (l) => (l ? { ...l, ctx: chat } : l));
+      // A switch that has not been taken yet is priced again for the chat as it now is.
+      if (a && !a.model && !a.effortTo) await recheckTip($, c, a, e.model, chat);
+    }
     const task = a;
     if (task) {
       const after = await spentOf($, c, task);
@@ -1595,13 +1698,20 @@ export const register: Register = (on, options) => {
       const ctx = u
         ? u.input_tokens + u.cache_read_input_tokens + u.cache_creation_input_tokens
         : 0;
-      const rate = u ? priceOf(u.model) : null;
-      const reread =
-        u && rate ? (u.cache_read_input_tokens * rate.cacheRead * multOf(c)) / 1_000_000 : 0;
+      const rate = u ? priceOf(u.model, ctx) : null;
+      // At list prices, to set beside the request's own cost at list prices.
+      const rereadList = u && rate ? (u.cache_read_input_tokens * rate.cacheRead) / 1_000_000 : 0;
+      const reread = rereadList * multOf(c);
       // Cache use of every request of the task, subagents included. Dollars only
       // where the price is known: a guess would look like a figure.
       const all = result.usage;
-      const known = all && isKnown(all.model) ? priceOf(all.model) : null;
+      const known =
+        all && isKnown(all.model)
+          ? priceOf(
+              all.model,
+              all.input_tokens + all.cache_read_input_tokens + all.cache_creation_input_tokens,
+            )
+          : null;
       const each = multOf(c) / 1_000_000;
       const read = all?.cache_read_input_tokens ?? 0;
       const written = all?.cache_creation_input_tokens ?? 0;
@@ -1621,6 +1731,14 @@ export const register: Register = (on, options) => {
               isAsked: x.isAsked || e.agentId === undefined,
               ctx: Math.max(x.ctx, ctx),
               reread: x.reread + reread,
+              // The main chat's latest request: kept only where re-reading was a large part
+              // of that request by its own tokens. What the session spent meanwhile may be
+              // a subagent's. A subagent's request says nothing of the main chat.
+              stepReread: isSub
+                ? x.stepReread
+                : u && rate && rough > 0 && rereadList >= rough * REREAD_NOTE_SHARE
+                  ? reread
+                  : 0,
               cacheRead: x.cacheRead + read,
               cacheWrite: x.cacheWrite + written,
               fresh: x.fresh + (all?.input_tokens ?? 0),
@@ -1636,6 +1754,16 @@ export const register: Register = (on, options) => {
             }
           : x,
       );
+      if (u)
+        await compactNote(
+          $,
+          c,
+          task.turnId,
+          task.reread + reread,
+          after,
+          Math.max(task.ctx, ctx),
+          false,
+        );
       // A big chat whose cache had lapsed pays to write it all again: say so once a day.
       if (
         u &&
@@ -1721,6 +1849,9 @@ export const register: Register = (on, options) => {
             {todayText ? ` · ${todayText}` : ""}
             {a.model ? ` · on ${a.model}` : ""}
             {a.effortTo ? ` · ${a.effortTo} effort` : ""}
+            {a.stepReread >= REREAD_NOTE_USD
+              ? ` · re-reading the chat costs about ${m(a.stepReread)} a step`
+              : ""}
             {a.isStopped ? " · paused" : ""}
           </Text>
         </Box>,
@@ -1846,7 +1977,7 @@ export const register: Register = (on, options) => {
               key="tip-yes"
               hotkey="4"
               plain
-              label="Use medium effort"
+              label={`Use ${tp.effortTo ?? "medium"} effort`}
               onPress={() => answerTip($, tp, true)}
             />
           )}
@@ -2163,7 +2294,7 @@ export const register: Register = (on, options) => {
         {o.alt && (
           <Text>
             <Text color="suggestion">{c.emoji ? "💡 " : "Tip: "}</Text>
-            This looks routine. Sonnet would cost about {m(o.alt.p50)} instead of {m(o.p50)}.
+            This looks routine. {sonnetLine(m, o.alt, o.p50)}
           </Text>
         )}
         <Box flexDirection="column">

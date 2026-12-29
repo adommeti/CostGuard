@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 102 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 121 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -45,10 +45,20 @@ The check runs before each model request. The last request can take a task
 slightly over its limit, and requests already in flight in parallel subagents
 all complete. Use your provider's spend limits where a hard cap is required.
 
-### Switching model mid-task has a one-time cost
+### A switch part-way is priced from the last request
 
-The new model cannot reuse the prompt cache, so its first request re-reads the
-chat at full price. The saving shown on a Sonnet offer does not subtract that.
+A new model cannot reuse the prompt cache, so its first request reads the chat
+again at full price. The Sonnet tip and the offer view count that, taking the
+chat's length from the main chat's last request; "Finish on Sonnet" at a pause
+does not. A change of effort is treated as costing the cache too. Whether it
+does in Claude Code has not been checked: if it does not, effort tips are held
+back on long chats without need.
+
+### The guidance has a date
+
+The tips and the price table were written for Opus 5.6, Sonnet 5.6, Haiku 5.5
+and Fable 5.2, on 2026-12-28. They reach you only through an update.
+`/spend help` gives the date in the version you have.
 
 ### Rewrites only for `/spend <task>`
 
@@ -67,10 +77,11 @@ same task.
 
 ### Price table gaps
 
-A `prices.json` file can correct any of these. For past transcripts and cache
-figures only: Haiku 5.5's higher price above 100K tokens is not modelled;
-cache-read rates for older models are assumed to be 10% of input; unknown models
-are priced as Sonnet 5.5.
+A `prices.json` file can correct any of these. For past transcripts, cache
+figures and receipt shares only: the table is as of 2026-12-28 and a model newer
+than that is priced as the current Sonnet; the two retired Opus 4 models are
+priced as later Opus models; a `prices.json` row has one price whatever the
+prompt's length.
 
 ### Past chats carry no size
 
@@ -169,6 +180,26 @@ Listed in `TEST_STRATEGY.md` section 4.
   requests, how many by subagents and their rough share of the cost, the
   costliest request's share, and how the input split between cache and new.
   Covered by hook tests; not checked in an interactive session.
+- Fixed: the price table did not know Opus 5.6 or Sonnet 5.6 and priced them as
+  older, dearer models; it read Fable 5.1's cache at four times its price; and
+  it did not have Haiku 5.5's higher price for a prompt over 100,000 tokens.
+  This affected estimates learned from past chats, cache figures and receipt
+  shares. Live cost, which is Claude Code's own figure, was never affected.
+- Tips follow the current models. A small task above medium effort is offered
+  medium (before, only at xhigh or max), and a mid-sized task above high is
+  offered high. The week's habits say the same, and name subagents when they
+  were a large share of what tasks cost.
+- A tip that would switch model or effort is priced first. The Sonnet figure
+  counts what reading the chat again would cost, and the tip is not made where
+  that outweighs the saving, as it does on a long chat.
+- The user guide gains "What changes what a task costs", and `/spend help` says
+  which models the tips and prices were written for.
+- Fixed: with a discount set, an estimate made from starter figures was at list
+  prices, so it ran high by the size of the discount until history took over.
+- On a long chat the band says what re-reading the chat costs at each step, and
+  the note suggesting `/compact` comes while the task is still running, when
+  something can still be done about it. Covered by hook tests; not checked in an
+  interactive session.
 
 ### 0.5.2
 
@@ -288,9 +319,12 @@ Settings, totals and history carry over between versions. Session state from an
 older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
 
-From 0.5.2 to 0.6.0: nothing to do. Limits stay as they were unless `task` is
-set to `auto`. Ledger rows gain optional `session`, `effortTo`, `steps`,
-`subSteps`, `out`, `subShare` and `topShare`; older rows are read as before.
+From 0.5.2 to 0.6.0: nothing to do. With a discount set, starter estimates now
+count it; the correction learned from recent tasks had been making up for that,
+so for the next twenty tasks or so those estimates can run low. Limits stay as
+they were unless `task` is set to `auto`. Ledger rows gain optional `session`,
+`effortTo`, `steps`, `subSteps`, `out`, `subShare` and `topShare`; older rows
+are read as before.
 
 From 0.5.1 to 0.5.2: nothing to do. Tasks already learned under the wrong model
 stay as they are. A feedback question on screen during the upgrade is dropped.

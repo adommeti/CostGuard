@@ -14,15 +14,16 @@ Code loads and calls on engine events. It runs in the engine's sandboxed hooks
 environment, with no Node and no DOM. Files, processes, the model and the
 session are reached only through the engine interface, `$`.
 
-| Component             | File                 | Role                                                                                             |
-| --------------------- | -------------------- | ------------------------------------------------------------------------------------------------ |
-| Hooks                 | `hooks/register.tsx` | Every hook, the `/spend` command, the limit gates, sizing, feedback, tips, the band and the pane |
-| Settings and totals   | `hooks/config.ts`    | Defaults, cost basis, spend by day, week and month maths, pace, bar drawing                      |
-| History and estimates | `hooks/history.ts`   | Keyword classifier, transcript scanner, estimator, scorecard, weekly digest, file helpers        |
-| Prices                | `hooks/pricing.ts`   | Per-model list prices; the cost formula for past transcripts                                     |
-| Dashboard             | `hooks/dashboard.ts` | The self-contained HTML dashboard                                                                |
-| Exports               | `hooks/export.ts`    | JSON and CSV files of tasks and daily totals                                                     |
-| State contract        | `types/index.d.ts`   | Types for session state and every stored shape                                                   |
+| Component             | File                 | Role                                                                                                                                                 |
+| --------------------- | -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Hooks                 | `hooks/register.tsx` | Every hook, the `/spend` command, the limit gates, sizing, feedback, tips, the band and the pane                                                     |
+| Settings and totals   | `hooks/config.ts`    | Defaults, cost basis, spend by day, week and month maths, pace, bar drawing                                                                          |
+| History and estimates | `hooks/history.ts`   | Keyword classifier, transcript scanner, estimator, scorecard, weekly digest, file helpers                                                            |
+| Prices                | `hooks/pricing.ts`   | Per-model list prices; the cost formula for past transcripts                                                                                         |
+| Guidance              | `hooks/guidance.ts`  | What the tips rest on: effort levels and how much of them a task needs, when a switch is worth suggesting, and the day and models it was written for |
+| Dashboard             | `hooks/dashboard.ts` | The self-contained HTML dashboard                                                                                                                    |
+| Exports               | `hooks/export.ts`    | JSON and CSV files of tasks and daily totals                                                                                                         |
+| State contract        | `types/index.d.ts`   | Types for session state and every stored shape                                                                                                       |
 
 ## 3. Repository layout
 
@@ -139,9 +140,12 @@ is priced from its token counts so that the subagents' requests, and the
 costliest single request, can be given as shares of the task. Those dollars are
 never shown or added to a total; only the shares are kept.
 
-Known gaps in `pricing.ts`: Haiku 5.5's higher price above 100K tokens is not
-modelled; cache-read rates for older models are assumed to be 10% of input;
-unknown models are priced as Sonnet 5.5.
+The table was last brought up to date on the day `TABLE_DATE` gives, and then
+covered Opus 5.6, Sonnet 5.6, Haiku 5.5 and Fable 5.2. Haiku 5.5's higher price
+for a prompt over 100,000 tokens is modelled, from the request's own token
+counts. Known gaps: the two retired Opus 4 models are priced as later Opus
+models; a model the table has no row for is priced as the current Sonnet; and a
+`prices.json` row has one price whatever the prompt's length.
 
 ### 8.1 Prices a person can correct
 
@@ -187,7 +191,8 @@ an 80th-percentile figure (`p80`).
    model family; same kind and size; same kind.
 2. **Thin history.** With ten or more tasks overall but few of this kind, the
    kind's starter figure is blended with the overall median. With less, starter
-   figures are used, scaled by model family.
+   figures are used, scaled by model family and by the cost basis: they are at
+   list prices, and a discount brings them to what the person pays.
 3. **Size.** When the matched group ignores size, figures are scaled: small
    ×0.45, medium ×1, large ×2.4. Without a small-model reading, long prompts are
    scaled up instead.
@@ -229,10 +234,16 @@ because the question it may raise is about the task's size (ADR-008).
   "Estimate was off" adds the task's sample twice more, with its size, model
   family and effort. "Limit was too low", and any limit raise at a pause, count
   toward a one-time suggestion to raise the default after three.
-- **Tips:** a Sonnet or medium-effort offer after sizing; a context note when a
-  task spent 40% or more of its cost re-reading a chat of 150K tokens or more; a
-  cache note when a request on a chat of 60K tokens or more wrote at least 60%
-  of its context to the cache.
+- **Tips:** after sizing, a Sonnet offer, or an offer of a lower effort (medium
+  for a small task above it, high for a mid-sized task above it). Both are
+  priced first: a switch makes the chat be read again, which `switchCostOf` in
+  `pricing.ts` works out from the length of the main chat's last request. The
+  Sonnet figure includes it and no offer is made where it outweighs the saving;
+  an effort offer is made only where it would be a small part of the task. The
+  levels and shares are in `guidance.ts`. Also a context note when a task has
+  spent 40% or more of its cost re-reading a chat of 150K tokens or more, raised
+  while the task runs and not again when it ends; a cache note when a request on
+  a chat of 60K tokens or more wrote at least 60% of its context to the cache.
 - **Muting:** three straight dismissals turn the feedback question off; a kind
   of tip declined three times and never accepted stops appearing (ADR-004).
 

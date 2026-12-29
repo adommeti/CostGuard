@@ -1,6 +1,8 @@
 # Plan: Profiles, Pairing Suggestions and Sharper Tips
 
-- Status: Agreed, not started
+- Status: Agreed. Step 2's guidance file exists from 0.6.0 as
+  `hooks/guidance.ts`, holding effort guidance and when a switch is worth
+  suggesting. Nothing else here is started
 - Date: 2026-11-25
 - Covers: releases 0.5.0, 0.6.0 and 0.7.0 as written. Release 0.5.0 and ADR-005
   have since been used for reporting work (`docs/ENHANCEMENT-PLAN.md`), and
