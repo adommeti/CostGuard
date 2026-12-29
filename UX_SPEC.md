@@ -130,15 +130,16 @@ else was typed, and is acted on only when it is an amount and nothing more: `3`,
 `$2.50`, `20%`, `add 3`. Any other typed answer stops the task, as dismissing
 the question does.
 
-| Limit                                      | Options                                                               |
-| ------------------------------------------ | --------------------------------------------------------------------- |
-| Task                                       | Add $1 · Wrap up · Finish on Sonnet (+half the limit) · Stop the task |
-| Task, already on a cheap model             | Add $1 · Wrap up · Add $5 · Stop the task                             |
-| Day                                        | Add $5 to today · Ignore the budget today · Stop                      |
-| Week, or month: each asked about by itself | Carry on today · Stop                                                 |
-| A task's share of the 5-hour plan limit    | Allow another N% · Wrap up · Finish on Sonnet · Stop the task         |
-| Requests one task may make                 | Allow another N requests · Wrap up · Stop the task                    |
-| Minutes one task may run                   | Allow another N minutes · Wrap up · Stop the task                     |
+| Limit                                       | Options                                                               |
+| ------------------------------------------- | --------------------------------------------------------------------- |
+| Task                                        | Add $1 · Wrap up · Finish on Sonnet (+half the limit) · Stop the task |
+| Task, already on a cheap model              | Add $1 · Wrap up · Add $5 · Stop the task                             |
+| Day                                         | Add $5 to today · Ignore the budget today · Stop                      |
+| Week, or month: each asked about by itself  | Carry on today · Stop                                                 |
+| A task's share of the 5-hour plan limit     | Allow another N% · Wrap up · Finish on Sonnet · Stop the task         |
+| Requests one task may make                  | Allow another N requests · Wrap up · Stop the task                    |
+| Minutes one task may run                    | Allow another N minutes · Wrap up · Stop the task                     |
+| A lapsed prompt cache, before a task starts | Send it · Stop, and compact first                                     |
 
 "Wrap up" puts an instruction into the running turn to stop and summarise, lets
 the main chat make two more requests, and then stops the task (ADR-012). To

@@ -297,14 +297,14 @@ comes from Claude Code. The report names any model that was priced as a guess.
 
 ## Tips
 
-| Tip                    | When                                                                                                      | Action                                    |
-| ---------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| Use Sonnet             | A routine task would run on Opus or Fable, and Sonnet would still be cheaper after reading the chat again | One press switches this task              |
-| Use medium effort      | A small task above medium effort                                                                          | One press switches this task              |
-| Use high effort        | A mid-sized task above high effort                                                                        | One press switches this task              |
-| Re-reading a long chat | 40% or more of a task's cost went on re-reading a chat of 150K tokens or more                             | Run `/compact`, or start a fresh chat     |
-| Cache had lapsed       | A request re-wrote most of a long chat to the cache                                                       | Avoid long pauses mid-task on a long chat |
-| Tighter prompt         | A `/spend` request is vague                                                                               | Use, edit or keep yours                   |
+| Tip                    | When                                                                                                      | Action                                                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Use Sonnet             | A routine task would run on Opus or Fable, and Sonnet would still be cheaper after reading the chat again | One press switches this task                                                                                                                   |
+| Use medium effort      | A small task above medium effort                                                                          | One press switches this task                                                                                                                   |
+| Use high effort        | A mid-sized task above high effort                                                                        | One press switches this task                                                                                                                   |
+| Re-reading a long chat | 40% or more of a task's cost went on re-reading a chat of 150K tokens or more                             | Run `/compact`, or start a fresh chat                                                                                                          |
+| Cache had lapsed       | You come back to a long chat after its cache has lapsed, and the next message would cost $1 or more extra | Asked before it is sent: send it, or stop and run `/compact` first. Where the cache's lifetime is not known, a note after the fact, once a day |
+| Tighter prompt         | A `/spend` request is vague                                                                               | Use, edit or keep yours                                                                                                                        |
 
 A kind of tip you decline three times and never accept stops appearing.
 `/spend tips` lists the kinds (`model`, `effort`, `rewrite`, and the two notes

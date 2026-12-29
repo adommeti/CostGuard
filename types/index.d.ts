@@ -294,9 +294,22 @@ export type Gate = {
   warned: string[];
 };
 
-/** The model and effort of the main chat's last request. */
-/** `ctx` is how long the chat was at that request, in tokens: what a change of model would have to read again. */
-export type Last = { model: string; effort: string | null; ctx: number };
+/**
+ * The main chat's last request: its model and effort, and `ctx`, how long the
+ * chat was at it, in tokens: what a change of model, or a lapsed cache, would
+ * have to read again.
+ */
+export type Last = {
+  model: string;
+  effort: string | null;
+  ctx: number;
+  /** When that request came back; null before one has. */
+  at: number | null;
+  /** How long the session's prompt cache lasts, in minutes, as its writes last said; null where none has named a lifetime. */
+  ttlMin: 5 | 60 | null;
+  /** The model as the provider named it in that request's usage, which is what prices are kept by; null before one has come back. */
+  priced: string | null;
+};
 
 /** A one-tap question about a finished task, shown in the band. */
 export type Nudge = {

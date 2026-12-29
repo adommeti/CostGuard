@@ -105,7 +105,7 @@ const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
-const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-2" });
+const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-3" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
 const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-4" });
 const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-2" });
@@ -1374,6 +1374,58 @@ async function resolveGate(
   return "go";
 }
 
+/** A chat shorter than this costs too little to write again to be worth a question. */
+const LAPSE_CTX = 60_000;
+
+/**
+ * Before a task's first request: if the chat's prompt cache has lapsed since
+ * the last request, this one pays to write the whole chat to it again. Where
+ * that comes to the band's amount or more, the person is asked first, while
+ * there is still something to be done about it. 'asked' means they chose to
+ * send; 'stop' that they chose not to.
+ */
+async function lapseFirst(
+  $: EngineInterface,
+  c: Config,
+  turnId: string,
+): Promise<"go" | "asked" | "stop"> {
+  const a = await read($, active);
+  // Only a task's first request can be the one that finds the cache gone.
+  if (!c.tips || !a || a.turnId !== turnId || a.isStopped || a.sent > 0) return "go";
+  const l = await read($, last);
+  if (!l || l.at === null || l.ttlMin === null || !l.priced || l.ctx < LAPSE_CTX) return "go";
+  const idle = (await $.clock.now()) - l.at;
+  if (idle <= l.ttlMin * 60_000 || !isKnown(l.priced)) return "go";
+  // Written again where it would have been read: at a quarter over the input price for
+  // the five-minute cache, and at twice it for the hour-long one.
+  const rate = priceOf(l.priced, l.ctx);
+  const extra =
+    (l.ctx * (rate.input * (l.ttlMin === 60 ? 2 : 1.25) - rate.cacheRead) * multOf(c)) / 1_000_000;
+  if (extra < c.alertUsd || (await isMuted($, "cache"))) return "go";
+  const m = fmt(c);
+  void tell($, c, "Cost Guard: a message is waiting, as the chat's prompt cache has lapsed.");
+  const ans = await choose(
+    $,
+    c,
+    `Cost Guard: this chat's prompt cache has lapsed. The last request was ${Math.floor(idle / 60_000)} minutes ago, and the cache lasts ${l.ttlMin}. Sending this writes about ${Math.round(l.ctx / 1000)}k tokens of chat to it again, about ${m(extra)} more than it would have cost in time. Send it, or stop and run /compact first?`,
+    [
+      { id: "send", label: "Send it" },
+      { id: "stop", label: "Stop, and compact first" },
+    ],
+    "Cache",
+  );
+  if (ans?.id === "send") return "asked";
+  let isUnanswered = false;
+  await update($, active, (x) => {
+    if (!x || x.turnId !== turnId) return x;
+    isUnanswered = x.unanswered != null;
+    return { ...x, isStopped: true, stoppedBy: "cancelled" as const };
+  });
+  if (!isUnanswered)
+    $.ui.toast("Cost Guard did not send that message. Run /compact, then send it again.");
+  return "stop";
+}
+
 // The small model's reading of each turn in progress, for a first request that has to wait on it.
 const sizing = new Map<string, Promise<Reading | null>>();
 
@@ -2382,12 +2434,21 @@ export const register: Register = (on, options) => {
   // Before every model request, main chat and subagents: is a limit in the way?
   on("turn.step", async function* ($, e, next) {
     const c = await loadConfig($);
-    // A main-chat request may be a task's first: ask before it, if the person wants that.
+    // A main-chat request may be a task's first. Where the chat's cache has lapsed, that is
+    // asked about before anything else: it is paid whatever the task turns out to be.
+    const lapse = e.agentId === undefined ? await lapseFirst($, c, e.turnId) : "go";
+    // Then: ask before it, if the person wants that.
     let isHalted =
-      e.agentId === undefined &&
-      c.askAbove !== null &&
-      (await askFirst($, c, e.turnId, e.model, typeof e.effort === "string" ? e.effort : null)) ===
-        "stop";
+      lapse === "stop" ||
+      (e.agentId === undefined &&
+        c.askAbove !== null &&
+        (await askFirst(
+          $,
+          c,
+          e.turnId,
+          e.model,
+          typeof e.effort === "string" ? e.effort : null,
+        )) === "stop");
     for (let asks = 0; !isHalted; asks += 1) {
       const v = await verdictOf($, c, e.agentId === undefined);
       if (v.kind === "ok") break;
@@ -2435,7 +2496,11 @@ export const register: Register = (on, options) => {
       const effort = typeof e.effort === "string" ? e.effort : null;
       const l = await read($, last);
       if (!l || l.model !== e.model || l.effort !== effort)
-        await update($, last, () => ({ model: e.model, effort, ctx: l?.ctx ?? 0 }));
+        await update($, last, () => ({
+          ...(l ?? { ctx: 0, at: null, ttlMin: null, priced: null }),
+          model: e.model,
+          effort,
+        }));
       if (a && a.tier === null) {
         // What the task's first request goes out on, which a hand-off made before it decides.
         const tier = tierOf(a.model ?? e.model) ?? null;
@@ -2465,7 +2530,18 @@ export const register: Register = (on, options) => {
         result.usage.input_tokens +
         result.usage.cache_read_input_tokens +
         result.usage.cache_creation_input_tokens;
-      await update($, last, (l) => (l ? { ...l, ctx: chat } : l));
+      // When it came back, and how long what it wrote to the cache will last: a request
+      // that names no lifetime leaves what was last known.
+      const [five, hour] = [
+        result.usage.ephemeral_5m_input_tokens,
+        result.usage.ephemeral_1h_input_tokens,
+      ];
+      const named = five === undefined || hour === undefined || five + hour === 0;
+      const at = await $.clock.now();
+      const priced = result.usage.model;
+      await update($, last, (l) =>
+        l ? { ...l, ctx: chat, at, priced, ttlMin: named ? l.ttlMin : hour >= five ? 60 : 5 } : l,
+      );
       // A switch that has not been taken yet is priced again for the chat as it now is.
       if (a && !a.model && !a.effortTo) await recheckTip($, c, a, e.model, chat);
     }
@@ -2548,6 +2624,8 @@ export const register: Register = (on, options) => {
         u &&
         rate &&
         c.tips &&
+        // Asked about before it was sent: the note would only say it again.
+        lapse !== "asked" &&
         !task.model &&
         e.messageCount > 6 &&
         ctx >= 60_000 &&

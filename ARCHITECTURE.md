@@ -283,6 +283,12 @@ because the question it may raise is about the task's size (ADR-008).
   spent 40% or more of its cost re-reading a chat of 150K tokens or more, raised
   while the task runs and not again when it ends; a cache note when a request on
   a chat of 60K tokens or more wrote at least 60% of its context to the cache.
+- **A lapsed cache, asked about first (ADR-013):** the main chat's last request
+  is kept with the time it came back, the model the provider named, and how long
+  its cache writes last (five minutes or an hour, from the two counts in its
+  usage). Before a task's first request, if longer than that has passed and
+  writing the chat again would cost the band's amount or more, the hook asks
+  whether to send. Where it asked and the person sent, the note is not given.
 - **Muting:** three straight dismissals turn the feedback question off; a kind
   of tip declined three times and never accepted stops appearing (ADR-004).
   `/spend tips` turns one kind off by name, notes included, or clears a kind's

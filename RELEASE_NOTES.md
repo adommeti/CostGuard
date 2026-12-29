@@ -159,6 +159,14 @@ Merged since 0.7.0 and not yet in a tagged version.
   Nothing is said of a day under the band threshold, on a Monday that has last
   week to tell, or with `tips` off. Covered by hook tests; whether a notice at
   session start is seen has not been checked in an interactive session.
+- **New question.** Coming back to a long chat after its prompt cache has
+  lapsed, your next message pays to write the whole chat to the cache again.
+  Where that is $1 or more, Cost Guard now asks before it is sent: "Send it", or
+  "Stop, and compact first". It knows whether your session's cache lasts five
+  minutes or an hour from what the last request reported, and asks nothing where
+  that was never reported. `/spend tips off cache` turns it off. Before, a note
+  said so once a day, after the cost was paid (ADR-013). Covered by hook tests;
+  not checked in an interactive session.
 
 ### 0.7.0
 

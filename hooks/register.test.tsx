@@ -4813,3 +4813,102 @@ test("yesterday's cost is said without a count when the tasks on record do not a
   await start($);
   expect(yesterdays(w)).toEqual(["Cost Guard: yesterday cost $6.00."]);
 });
+
+// ---------------------------------------------------------------- 0.8.0: a lapsed cache, asked about first
+
+/** A request that wrote a 600k-token chat to the cache, for five minutes or for an hour. */
+const wrote = (lifetime: "5m" | "1h", tokens = 600_000) => ({
+  input_tokens: 0,
+  output_tokens: 100,
+  cache_read_input_tokens: 0,
+  cache_creation_input_tokens: tokens,
+  ephemeral_5m_input_tokens: lifetime === "5m" ? tokens : 0,
+  ephemeral_1h_input_tokens: lifetime === "1h" ? tokens : 0,
+  model: "claude-opus-5-6",
+});
+
+/** A long chat whose last request was some minutes ago, and a new prompt in it. */
+async function backAfter($: any, w: any, minutes: number, usage: object = wrote("5m")) {
+  w.store.config = { taskLimit: null, ...(w.store.config as object) };
+  w.usage = usage;
+  await $.turn.start({ turnId: "t0", text: "carry on with the refactor" });
+  await step($, 0, "t0");
+  await finish($, "t0");
+  w.now += minutes * MINUTE;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+}
+const lapseAsked = (w: any) => w.asked.filter((q: string) => q.includes("prompt cache"));
+
+test("coming back to a long chat after its cache has lapsed, the cost is asked about before it is paid", async ($, on) => {
+  const w = world(on, ["Send it"]);
+  await backAfter($, w, 6);
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(1);
+  expect(lapseAsked(w)[0]).toContain("6 minutes ago");
+  expect(lapseAsked(w)[0]).toContain("lasts 5");
+  // 600k tokens written at Opus 5.6's $5.00 a million where reading them would be $0.20: 0.6 x 4.80.
+  expect(lapseAsked(w)[0]).toContain("about $2.88 more");
+  expect(w.options.at(-1)).toEqual(["Send it", "Stop, and compact first"]);
+  expect(w.modelCalls).toBe(2);
+  // Asked once: the task's next request is not asked about, and no note repeats it after.
+  expect(await step($, 1)).toBe("");
+  expect(lapseAsked(w).length).toBe(1);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /cache had lapsed/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test("choosing to compact first sends nothing", async ($, on) => {
+  const w = world(on, ["Stop, and compact first"]);
+  await backAfter($, w, 6);
+  expect(await step($, 0)).toContain("Cost Guard did not start this task");
+  expect(w.modelCalls).toBe(1);
+  expect(w.toasts.some((t) => t.includes("/compact"))).toBe(true);
+});
+
+test("inside the cache's lifetime nothing is asked", async ($, on) => {
+  const w = world(on);
+  await backAfter($, w, 4);
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("on the hour-long cache the question waits an hour, and prices the dearer write", async ($, on) => {
+  const w = world(on, ["Send it"]);
+  await backAfter($, w, 6, wrote("1h"));
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+  await finish($);
+  w.now += 61 * MINUTE;
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  expect(await step($, 0, "t2")).toBe("");
+  expect(lapseAsked(w).length).toBe(1);
+  expect(lapseAsked(w)[0]).toContain("lasts 60");
+  // An hour-long write is twice the input price, $8.00 a million: 0.6 x 7.80.
+  expect(lapseAsked(w)[0]).toContain("about $4.68 more");
+});
+
+test("a lapse that would cost under a dollar is not asked about", async ($, on) => {
+  const w = world(on);
+  // 100k tokens: 0.1 x 4.80 is $0.48.
+  await backAfter($, w, 6, wrote("5m", 100_000));
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("the question is not asked with that kind of tip turned off", async ($, on) => {
+  const w = world(on);
+  await $.command.run(spend("tips off cache"));
+  await backAfter($, w, 6);
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("the question is not asked where the cache's lifetime was never reported", async ($, on) => {
+  const w = world(on);
+  // A request that names no lifetime for what it wrote: nothing is known of when it lapses.
+  const { ephemeral_5m_input_tokens: _a, ephemeral_1h_input_tokens: _b, ...unnamed } = wrote("5m");
+  await backAfter($, w, 6, unnamed);
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});

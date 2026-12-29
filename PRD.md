@@ -125,6 +125,10 @@ Team reporting is out of scope (section 8).
   three habits with rough savings. On a day's first session one line says what
   yesterday cost and over how many tasks, where that day passed the band
   threshold; it is off with `tips` off.
+- FR-46: Before a task's first request, where the chat's prompt cache has lapsed
+  and writing the chat to it again would cost the band threshold or more, the
+  person is asked: send it, or stop and compact first. It is asked only where
+  the session's requests have said how long its cache lasts (ADR-013).
 - FR-22: A kind of tip declined three times and never accepted stops appearing.
   `/spend tips` lists each kind with what was done with it, turns one kind off,
   and brings one back.

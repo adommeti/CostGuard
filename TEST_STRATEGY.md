@@ -290,6 +290,12 @@ first session, and not on a second session or a day after nothing was spent; a
 cheap day, and tips off; a day whose tasks are no longer on record; a Monday
 that has last week to tell.
 
+Added after 0.7.0, for a lapsed cache: the question six minutes after a request
+on the five-minute cache, with its cost worked in a comment, asked once and not
+repeated by the note; stopping to compact; four minutes, inside the lifetime;
+the hour-long cache at six minutes and at sixty-one, at its dearer price; a chat
+too small to cost a dollar; the kind turned off; a lifetime never reported.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
