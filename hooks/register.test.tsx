@@ -3716,3 +3716,119 @@ test("a notice marked while another session marks a different one keeps both mar
   expect(dailyNotices(w).length).toBe(1);
   expect(w.store.noticed).toEqual({ period: "week:2025-11-24", day: "2025-11-24" });
 });
+
+const MINUTE = 60_000;
+
+test("a task pauses after the requests it is allowed, and asks", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, stepLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe("");
+  expect(await step($, 3)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(3);
+  expect(w.asked[0]).toContain("has made 3 model requests, the most allowed for one task");
+  expect(w.options[0]).toEqual(["Allow another 3 requests", "Stop the task"]);
+  await finish($);
+  expect(d.ledger).toContain('"stoppedBy":"steps"');
+});
+
+test('"Allow another 3 requests" lets the task carry on in place, for that many', async ($, on) => {
+  const w = world(on, ["Allow another 3 requests"]);
+  w.store.config = { taskLimit: null, stepLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 6; i += 1) expect(await step($, i)).toBe(""); // asked before the fourth
+  // Six made. Nobody answers the second question.
+  expect(await step($, 6)).toContain("Cost Guard paused this task");
+  expect(w.asked.length).toBe(2);
+  expect(w.modelCalls).toBe(6);
+});
+
+test("a subagent's requests count toward the task's, and a typed number allows that many more", async ($, on) => {
+  const w = world(on, ["5"]);
+  w.store.config = { taskLimit: null, stepLimit: 2 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await subStep($, "sonnet"); // two requests made
+  for (let i = 1; i < 6; i += 1) expect(await step($, i)).toBe(""); // asked once, then five more
+  expect(w.asked.length).toBe(1);
+  expect(await step($, 6)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(7);
+});
+
+test("a task pauses after the minutes it is allowed, and asks", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, minuteLimit: 30 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.now += 29 * MINUTE;
+  expect(await step($, 1)).toBe("");
+  w.now += 2 * MINUTE; // 31 minutes since it started
+  expect(await step($, 2)).toContain("Cost Guard paused this task");
+  expect(w.asked[0]).toContain("has run for 31 minutes, past the 30 allowed for one task");
+  expect(w.options[0]).toEqual(["Allow another 30 minutes", "Stop the task"]);
+  await finish($);
+  expect(d.ledger).toContain('"stoppedBy":"minutes"');
+});
+
+test("time spent waiting for an answer is not taken out of the minutes allowed", async ($, on) => {
+  const w = world(on, ["Allow another 30 minutes"]);
+  w.store.config = { taskLimit: null, minuteLimit: 30 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.now += 31 * MINUTE;
+  // The question waits two hours for its answer.
+  w.whileAsked = async () => {
+    w.now += 120 * MINUTE;
+  };
+  expect(await step($, 1)).toBe("");
+  w.whileAsked = null;
+  w.now += 29 * MINUTE;
+  expect(await step($, 2)).toBe(""); // 29 of the 30 more
+  w.now += 2 * MINUTE;
+  expect(await step($, 3)).toContain("Cost Guard paused this task");
+  expect(w.asked.length).toBe(2);
+});
+
+test("/spend set steps and minutes save, show in the settings, and turn off", async ($, on) => {
+  const w = world(on);
+  let out = (await $.command.run(spend("set steps 60"))).text;
+  expect(out).toContain("60 requests a task");
+  out = (await $.command.run(spend("set minutes 30"))).text;
+  expect(out).toContain("60 requests a task");
+  expect(out).toContain("30 minutes a task");
+  expect((w.store.config as any).stepLimit).toBe(60);
+  expect((w.store.config as any).minuteLimit).toBe(30);
+  out = (await $.command.run(spend("set steps off"))).text;
+  expect(out).not.toContain("requests a task");
+  expect((w.store.config as any).stepLimit).toBe(null);
+  // A count is a whole number above zero.
+  expect((await $.command.run(spend("set steps 0"))).text).toContain("whole number");
+  expect((await $.command.run(spend("set minutes 2.5"))).text).toContain("whole number");
+  expect((w.store.config as any).minuteLimit).toBe(30);
+});
+
+test("a step limit set while a task runs reaches that task", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1);
+  await $.command.run(spend("set steps 2"));
+  expect(await step($, 2)).toContain("Cost Guard paused this task");
+  expect(w.asked[0]).toContain("has made 2 model requests");
+});
+
+test("the exported dashboard says which limit a task was paused at", async ($, on) => {
+  world(on);
+  const rows = [
+    logged({ actual: 1, isStopped: true, stoppedBy: "steps", text: "looped" }),
+    logged({ actual: 2, isStopped: true, stoppedBy: "minutes", text: "ran long" }),
+  ];
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${rows.join("\n")}\n` });
+  await $.command.run(spend("export"));
+  const html = f[`${DATA}/dashboard.html`] ?? "";
+  expect(html).toContain("paused at request limit");
+  expect(html).toContain("paused at time limit");
+});

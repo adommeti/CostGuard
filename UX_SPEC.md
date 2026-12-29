@@ -121,12 +121,13 @@ Only a project folder's own name is shown, never its path.
 ## 4. The pause question
 
 The header names the limit in the way: "Cost limit" for a task's limit, "Plan
-limit", "Daily budget", and "Budget" for the weekly or monthly one. The question
-itself begins "Cost Guard:". At most four options, as the question dialog
-allows; a typed amount goes under Other. An answer counts as an option only when
-it is that option's label exactly. Anything else was typed, and is acted on only
-when it is an amount and nothing more: `3`, `$2.50`, `20%`, `add 3`. Any other
-typed answer stops the task, as dismissing the question does.
+limit", "Request limit", "Time limit", "Daily budget", and "Budget" for the
+weekly or monthly one. The question itself begins "Cost Guard:". At most four
+options, as the question dialog allows; a typed amount goes under Other. An
+answer counts as an option only when it is that option's label exactly. Anything
+else was typed, and is acted on only when it is an amount and nothing more: `3`,
+`$2.50`, `20%`, `add 3`. Any other typed answer stops the task, as dismissing
+the question does.
 
 | Limit                                   | Options                                                                        |
 | --------------------------------------- | ------------------------------------------------------------------------------ |
@@ -135,6 +136,8 @@ typed answer stops the task, as dismissing the question does.
 | Day                                     | Add $5 to today · Ignore the budget today · Stop                               |
 | Week or month                           | Carry on today · Stop                                                          |
 | A task's share of the 5-hour plan limit | Allow another N% · Finish on Sonnet · Stop the task                            |
+| Requests one task may make              | Allow another N requests · Stop the task                                       |
+| Minutes one task may run                | Allow another N minutes · Stop the task                                        |
 
 Dismissing the dialog is the same as Stop. Subagents that reach a limit together
 share one question.

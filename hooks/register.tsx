@@ -96,7 +96,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-6" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-13" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-14" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
@@ -119,6 +119,7 @@ const HELP = [
   "                            daily, weekly, monthly (dollars or off),",
   "                            plan (subscription or api), window (percent or off),",
   "                            ask (dollars or off),",
+  "                            steps, minutes (a count for one task, or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
@@ -659,6 +660,8 @@ function taskOf(
     planLast: null,
     planShare: null,
     planAllow: null,
+    stepAllow: null,
+    minuteAllow: null,
     cacheRead: 0,
     cacheWrite: 0,
     fresh: 0,
@@ -696,6 +699,16 @@ async function planFields(
   const now = (await fiveHourOf($))?.percent ?? null;
   return { planStart: now, planLast: now, planShare: c.windowShare, planAllow: c.windowShare };
 }
+
+/** How many requests and minutes a task starting now may take before it pauses, from the settings. */
+const runFields = (c: Config): Pick<Active, "stepAllow" | "minuteAllow"> => ({
+  stepAllow: c.stepLimit,
+  minuteAllow: c.minuteLimit,
+});
+
+/** Whole minutes since the task started, counting a part of one as one. */
+const minutesOf = (a: Active, nowMs: number): number =>
+  Math.max(0, Math.ceil((nowMs - a.startedAt) / 60_000));
 
 /** A notice outside the terminal, for someone who has walked away. Only when turned on. */
 async function tell($: EngineInterface, c: Config, text: string): Promise<void> {
@@ -922,7 +935,10 @@ type Verdict =
       share: number;
       percent: number;
       resetsAt: string | null;
-    };
+    }
+  // `more` is what one further allowance adds: the setting as it now stands.
+  | { kind: "steps"; used: number; more: number }
+  | { kind: "minutes"; used: number; allow: number; more: number };
 
 /** Whether the next model request may go, and if not, which limit is in the way. */
 async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
@@ -954,6 +970,19 @@ async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
           share: a.planShare ?? a.planAllow,
           percent: w.percent,
           resetsAt: w.resetsAt,
+        };
+    }
+    // A loop is caught by how long a task runs, where dollars say little: on a subscription, say.
+    if (a.stepAllow !== null && a.steps >= a.stepAllow)
+      return { kind: "steps", used: a.steps, more: c.stepLimit ?? a.stepAllow };
+    if (a.minuteAllow !== null) {
+      const now = await $.clock.now();
+      if (now - a.startedAt > a.minuteAllow * 60_000)
+        return {
+          kind: "minutes",
+          used: minutesOf(a, now),
+          allow: a.minuteAllow,
+          more: c.minuteLimit ?? a.minuteAllow,
         };
     }
   }
@@ -1029,8 +1058,7 @@ async function resolveGate(
   model: string,
 ): Promise<"go" | "stop"> {
   const m = fmt(c);
-  const stoppedBy: StopCause =
-    v.kind === "day" || v.kind === "period" || v.kind === "plan" ? v.kind : "task";
+  const stoppedBy: StopCause = v.kind === "ok" || v.kind === "stopped" ? "task" : v.kind;
   const stop = async (why: string) => {
     await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
     $.ui.toast(why);
@@ -1113,6 +1141,41 @@ async function resolveGate(
         `Cost Guard paused the task: it has used about ${v.used}% of the 5-hour plan limit.`,
       );
     }
+    return "go";
+  }
+  if (v.kind === "steps" || v.kind === "minutes") {
+    const isSteps = v.kind === "steps";
+    const unit = isSteps ? "requests" : "minutes";
+    const so = isSteps
+      ? `has made ${v.used} model requests, the most allowed for one task`
+      : `has run for ${v.used} minutes, past the ${v.allow} allowed for one task`;
+    void tell($, c, `Cost Guard: a task is waiting. It ${so}.`);
+    const ans = await choose(
+      $,
+      `Cost Guard: this task ${so}. How should it continue? (Under Other, type how many more ${unit} to allow.)`,
+      [
+        { id: "more", label: `Allow another ${v.more} ${unit}` },
+        { id: "stop", label: "Stop the task" },
+      ],
+      isSteps ? "Request limit" : "Time limit",
+    );
+    const typed = ans?.id === null ? typedAmount(ans.typed) : null;
+    const add =
+      ans?.id === "more" ? v.more : typed === null ? null : Math.max(1, Math.round(typed));
+    if (add === null)
+      return stop(
+        `Cost Guard paused the task after ${v.used} ${isSteps ? "model requests" : unit}.`,
+      );
+    // Counted from where the task now stands. For minutes that is the moment of the
+    // answer: time spent waiting for it is not taken out of what was just allowed.
+    const now = await $.clock.now();
+    await update($, active, (x) =>
+      x
+        ? isSteps
+          ? { ...x, stepAllow: x.steps + add }
+          : { ...x, minuteAllow: minutesOf(x, now) + add }
+        : x,
+    );
     return "go";
   }
   if (v.kind === "day") {
@@ -1549,7 +1612,10 @@ function settingsLine(c: Config): string {
       ? ` · a task may use ${c.windowShare}% of the 5-hour plan limit`
       : "";
   const first = c.askAbove !== null ? ` · asks first from ${m(c.askAbove)}` : "";
-  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
+  const run =
+    (c.stepLimit !== null ? ` · ${c.stepLimit} requests a task` : "") +
+    (c.minuteLimit !== null ? ` · ${c.minuteLimit} minutes a task` : "");
+  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
 }
 
 /** "off" → null, "$25" or "25" → 25; undefined when it is neither. */
@@ -1744,6 +1810,15 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
         return 'Give a percentage or "off", for example /spend set window 20.';
       c.windowShare = amount === null ? null : shareOf(amount);
       break;
+    case "steps":
+    case "minutes": {
+      // A count: a whole number above zero, or off.
+      if (amount !== null && !(amount !== undefined && Number.isInteger(amount) && amount > 0))
+        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "steps" ? 60 : 30}.`;
+      if (name === "steps") c.stepLimit = amount;
+      else c.minuteLimit = amount;
+      break;
+    }
     case "alert":
       if (amount === undefined || amount === null)
         return "Give an amount, for example /spend set alert 1.";
@@ -1769,10 +1844,13 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
+  // A task that is running takes the new count, from its own start.
+  if (name === "steps" || name === "minutes")
+    await update($, active, (x) => (x && !x.isStopped ? { ...x, ...runFields(c) } : x));
   await refreshTotals($, c).catch(() => undefined);
   // A share of the plan limit has nothing to act on without a subscription: say so.
   const idle =
@@ -1939,6 +2017,7 @@ export const register: Register = (on, options) => {
           model: p.model,
           project: await projectOf($),
           ...(await planFields($, c)),
+          ...runFields(c),
         };
         await update($, active, () => task);
       } else {
@@ -1950,6 +2029,7 @@ export const register: Register = (on, options) => {
           isAutoLimit: c.autoLimit,
           project: await projectOf($),
           ...(await planFields($, c)),
+          ...runFields(c),
         };
         await update($, active, () => task);
         // The small model's reading arrives a moment later and sharpens the estimate.
@@ -2470,7 +2550,11 @@ export const register: Register = (on, options) => {
             ? "Paused at the weekly or monthly budget."
             : d.stoppedBy === "plan"
               ? "Paused at its share of the plan limit."
-              : `Paused at the ${m(d.limit ?? 0)} limit.`
+              : d.stoppedBy === "steps"
+                ? "Paused at the requests allowed for one task."
+                : d.stoppedBy === "minutes"
+                  ? "Paused at the minutes allowed for one task."
+                  : `Paused at the ${m(d.limit ?? 0)} limit.`
         : isOver
           ? "Went over the estimate."
           : "Came in under the estimate.";

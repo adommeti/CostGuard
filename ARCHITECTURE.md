@@ -115,6 +115,15 @@ On a subscription, and only there, a fourth check runs after the task's own:
   it. API and Enterprise use has no such limit, so the check asks whether there
   is a subscription each time it runs (ADR-007).
 
+Two more checks run for a task where they are set (`stepLimit`, `minuteLimit`),
+after the plan's:
+
+- **Requests:** the task has made as many model requests as it is allowed,
+  subagents' included.
+- **Minutes:** the task has run longer than it is allowed, by the clock since it
+  started. An answer that allows more counts from the moment of the answer, so
+  time spent waiting for it is not taken out of what was allowed.
+
 When a check fails, the hook awaits a question (`$.ui.ask`). An answer that
 raises a limit lets the loop re-check, up to four times, and if a limit is still
 in the way after the fourth answer the task pauses; Stop, or a dismissed

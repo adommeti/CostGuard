@@ -14,6 +14,8 @@ export const DEFAULTS: Config = {
   dailyBudget: null,
   period: null,
   windowShare: null,
+  stepLimit: null,
+  minuteLimit: null,
   alertUsd: 1,
   emoji: false,
   sizing: true,

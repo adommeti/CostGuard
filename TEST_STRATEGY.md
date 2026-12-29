@@ -218,6 +218,13 @@ the next day; another session marking the same notice, or a different one,
 between this session's read and its write. The test store carries versions for
 this, as the engine's does.
 
+Added in 0.6.0, for step and time limits: a pause at the requests allowed and at
+the minutes allowed, each with its question, its options and its line in the
+ledger; carrying on in place for as many again; a subagent's requests counted; a
+typed number; time spent waiting at the question; the two settings saved, shown
+and turned off, and a count that is not a whole number; a limit set while a task
+runs; the exported dashboard's wording for each.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

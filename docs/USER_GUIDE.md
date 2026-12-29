@@ -213,6 +213,23 @@ the task started. `/spend set window off` removes it. It is off unless you set
 it, and it does nothing without a subscription. A change applies from the next
 task.
 
+### How long a task may run
+
+On a subscription a dollar limit means little, and a task stuck in a loop is
+better caught by how long it has gone on. Two limits do that, on any plan:
+
+```
+/spend set steps 60
+/spend set minutes 30
+```
+
+`steps` is the number of model requests one task may make, its subagents'
+included. `minutes` is how long it may run. At either, the task pauses and asks:
+allow as many again, or stop. Under Other you can type how many more to allow.
+Time spent waiting for your answer is not counted against the minutes you then
+allow. Both are off unless you set them, and `off` in place of the number
+removes one. A change reaches a task that is already running.
+
 ### Your own prices
 
 If you have negotiated rates, or use a model newer than this release, put a

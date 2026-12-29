@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 191 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 199 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -306,6 +306,13 @@ Listed in `TEST_STRATEGY.md` section 4.
   again in each new session that day. It is given once a day. Two sessions that
   reach a notice at the same moment now give it once between them, for every
   kind of notice.
+- `/spend set steps 60` pauses a task after 60 model requests, its subagents'
+  included, and `/spend set minutes 30` after 30 minutes. They are for work
+  where a dollar limit says little, as on a subscription, and for catching a
+  task stuck in a loop. At either the task pauses and asks: allow as many again,
+  or stop. Both are off by default. The ledger and the exports record which
+  limit stopped a task, as two new values of `stoppedBy`. Covered by hook tests;
+  not checked in an interactive session.
 
 ### 0.5.2
 
