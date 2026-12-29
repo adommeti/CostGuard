@@ -700,25 +700,31 @@ async function projectOf($: EngineInterface): Promise<string | null> {
  */
 async function branchOf($: EngineInterface, root: string | null): Promise<string | null> {
   if (!root) return null;
+  // Both files are a line of text. Anything else at those names is not read: this runs
+  // as every task starts, and must not be made slow by a folder that is not what it seems.
+  const line = async (path: string): Promise<string | null> => {
+    const st = await $.fs.stat(path);
+    return st.kind === "file" && st.size <= 4096 ? String(await $.fs.read(path)).trim() : null;
+  };
   try {
     let dir = `${root}/.git`;
     if ((await $.fs.stat(dir)).kind === "file") {
-      const to = /^gitdir:\s*(.+)$/m.exec(String(await $.fs.read(dir)))?.[1]?.trim();
+      const to = /^gitdir:\s*(.+)$/m.exec((await line(dir)) ?? "")?.[1]?.trim();
       if (!to) return null;
       dir = /^(\/|[A-Za-z]:[\\/])/.test(to) ? to : `${root}/${to}`;
     }
-    const head = String(await $.fs.read(`${dir}/HEAD`)).trim();
-    return /^ref:\s*refs\/heads\/(.+)$/.exec(head)?.[1] ?? null;
+    return /^ref:\s*refs\/heads\/(.+)$/.exec((await line(`${dir}/HEAD`)) ?? "")?.[1] ?? null;
   } catch {
     return null;
   }
 }
 
 /** Where a task starting now is: its project folder, and the branch there unless prompts are off. */
-async function placeOf($: EngineInterface, c: Config): Promise<Pick<Active, "project" | "branch">> {
+async function placeOf($: EngineInterface): Promise<Pick<Active, "project" | "branch">> {
   const project = await projectOf($);
-  // A branch can name a client or a ticket, as a prompt can.
-  return { project, branch: c.prompts ? await branchOf($, project) : null };
+  // A branch can name a client or a ticket, as a prompt can. Where the setting cannot
+  // be read, the branch is not.
+  return { project, branch: (await keepsPrompts($)) ? await branchOf($, project) : null };
 }
 
 /**
@@ -2203,7 +2209,7 @@ export const register: Register = (on, options) => {
         const task = {
           ...taskOf(p, p.limit, await listNow($), await $.clock.now(), e.turnId, true),
           model: p.model,
-          ...(await placeOf($, c)),
+          ...(await placeOf($)),
           ...(await planFields($, c)),
           ...runFields(c),
         };
@@ -2215,7 +2221,7 @@ export const register: Register = (on, options) => {
         const task = {
           ...taskOf(o, limit, await listNow($), await $.clock.now(), e.turnId, false),
           isAutoLimit: c.autoLimit,
-          ...(await placeOf($, c)),
+          ...(await placeOf($)),
           ...(await planFields($, c)),
           ...runFields(c),
         };

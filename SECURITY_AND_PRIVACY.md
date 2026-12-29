@@ -21,7 +21,9 @@ its own.
 - From 0.6.0 it reads one file in that folder, `.git/HEAD`, as each task starts,
   for the name of the branch checked out. In a worktree it first reads the
   `.git` file that says where the git folder is. It reads nothing else of the
-  repository and runs no `git` command. With `prompts` off it reads neither.
+  repository and runs no `git` command. With `prompts` off it reads neither, nor
+  where that setting cannot be read. A file at either name that is larger than a
+  line of text should be is not read.
 - It writes only to its own folder and the plugin store.
 - It runs one process: the operating system's opener for the exported dashboard.
 - It makes no HTTP requests. `plugin.json` declares no network hosts.

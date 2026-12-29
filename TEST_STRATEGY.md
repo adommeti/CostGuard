@@ -262,7 +262,8 @@ from a worktree's git folder; none logged outside a repository, with a commit
 checked out by its hash, or with prompts off; the week by branch in the text
 report, the pane and the exported dashboard, for the session's own project
 alone, with tasks that recorded none named beside the rest; the branch as the
-last column of `tasks.csv`.
+last column of `tasks.csv`; settings that cannot be read as a task starts; a
+`HEAD` too large to be one.
 
 ## 4. Known gaps in automated coverage
 

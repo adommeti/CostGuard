@@ -4394,3 +4394,24 @@ test("the report shows the week by branch, for the project the session is in", a
   expect(csv[0]!.endsWith(",text,branch")).toBe(true);
   expect(csv[1]!.endsWith(',"feat/login"')).toBe(true);
 });
+
+test("where the settings cannot be read as a task starts, the branch is not read", async ($, on) => {
+  const w = world(on);
+  const f = folder(on, { [`${ROOT}/.git/HEAD`]: "ref: refs/heads/acme-contract\n" });
+  // Whether prompts are off cannot be seen as the task starts. By the time it ends, it can.
+  w.failGet = "config";
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  w.failGet = null;
+  await step($, 0);
+  await finish($);
+  expect(f[`${DATA}/ledger.jsonl`]).toContain('"actual":1.2');
+  expect(f[`${DATA}/ledger.jsonl`]).not.toContain("acme");
+});
+
+test("a git file too large to be what it should be is not read for a branch", async ($, on) => {
+  const w = world(on);
+  // One line, as it should be, and far longer than any branch's name.
+  const f = folder(on, { [`${ROOT}/.git/HEAD`]: `ref: refs/heads/${"x".repeat(5000)}\n` });
+  w.store.config = { taskLimit: null };
+  expect(await loggedTask($, f)).not.toContain('"branch"');
+});
