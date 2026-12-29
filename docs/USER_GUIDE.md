@@ -64,8 +64,9 @@ Before a model request that would pass the limit, the task pauses and asks.
 | Stop the task    | The turn ends with a note of what was spent                      |
 | Other            | Type an amount to add, such as `3`                               |
 
-Closing the question without answering stops the task. After a stop, your next
-message starts a new task with a fresh limit.
+Under Other, type the amount and nothing else: `3`, `$2.50` or `add 3`. Anything
+else typed there stops the task. Closing the question without answering stops
+the task. After a stop, your next message starts a new task with a fresh limit.
 
 Raising limits often is a sign the default is low. After three raises Cost Guard
 suggests a higher default once.
@@ -230,9 +231,9 @@ comes from Claude Code. The report names any model that was priced as a guess.
   says so ("with this chat's length counted"). A fresh chat, or `/compact`,
   brings it down.
 - **Past chats.** `/spend learn` asks permission, then reads your last 30 days
-  of Claude Code chats on this computer to seed the history. `/spend forget`
-  deletes what it learned from them, and keeps what it learned from tasks it
-  tracked itself.
+  of Claude Code chats on this computer to seed the history: at most 600 files,
+  the most recently used first. `/spend forget` deletes what it learned from
+  them, and keeps what it learned from tasks it tracked itself.
 - **Feedback.** When a task cost far more or less than estimated, or was paused,
   the band asks one question.
 

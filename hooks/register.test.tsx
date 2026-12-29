@@ -57,6 +57,8 @@ function world(on: any, answers: string[] = []) {
     failSet: null as null | string,
     /** Something that happens while a question is open, before it is answered. */
     whileAsked: null as null | (() => Promise<void>),
+    /** A prompt the mod sends is refused. */
+    dropSubmit: false,
   };
   on("command.register", () => ({ value: { command: "spend" } }));
   on("ui.open", (_: unknown, e: any) => {
@@ -106,7 +108,9 @@ function world(on: any, answers: string[] = []) {
     delete w.store[e.key];
     return { value: undefined };
   });
-  on("prompt.submit", (_: unknown, e: any) => ({ text: e.text }));
+  on("prompt.submit", (_: unknown, e: any) =>
+    w.dropSubmit ? { drop: "refused" } : { text: e.text },
+  );
   on("turn.start", (_: unknown, e: any) => ({ turnId: e.turnId }));
   on("turn.complete", (_: unknown, e: any) => ({ text: e.answer }));
   on("turn.step", async function* (_: unknown, e: any) {
@@ -1323,7 +1327,12 @@ test("/spend limit 0 is refused, and the task keeps its limit", async ($, on) =>
 });
 
 test("a default changed in /spend setup reaches a tracked task that is running", async ($, on) => {
-  const w = world(on, ["API at list prices", "$10", "No daily budget", "No longer budget"]);
+  const w = world(on, [
+    "API or Enterprise at list prices",
+    "$10",
+    "No daily budget",
+    "No longer budget",
+  ]);
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
   for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
   await $.command.run(spend("setup"));
@@ -2718,4 +2727,215 @@ test("a plan window with no reset time is noticed once a day, not once for ever"
   await $.turn.start({ turnId: "t2", text: "add a small helper" });
   await step($, 0, "t2");
   expect(said()).toBe(2);
+});
+
+// ---------------------------------------------------------------- 0.6.0: tasks, answers and past chats
+
+test("the first task of a session is estimated for the model the session is set to", async ($, on) => {
+  world(on);
+  // No request has been made yet, so only the session can say what it runs on.
+  on("session.model", () => ({ value: "claude-sonnet-5-6" }));
+  const out = await $.command.run(spend("add a small helper"));
+  // A code task starts at $1.20 on Opus; Sonnet is half of that.
+  expect(out.text).toContain("about $0.60");
+});
+
+test("past chats are read newest first, each with its subagents", async ($, on) => {
+  const w = world(on);
+  const at = (ms: number) => new Date(NOW - ms).toISOString();
+  const lines = (rows: object[]) => rows.map((r) => JSON.stringify(r)).join("\n");
+  // 100k input tokens on Opus 5.5 at $4 a million: $0.40.
+  const main = lines([
+    { type: "user", timestamp: at(9000), message: { content: "tidy the parser module" } },
+    {
+      type: "assistant",
+      timestamp: at(8000),
+      message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 100_000 } },
+    },
+  ]);
+  // 1M input tokens on Sonnet 5.5 at $2 a million: $2.00.
+  const side = lines([
+    {
+      type: "assistant",
+      timestamp: at(7000),
+      isSidechain: true,
+      message: { id: "m2", model: "claude-sonnet-5-5", usage: { input_tokens: 1_000_000 } },
+    },
+  ]);
+  const entry = (kind: "file" | "dir", name: string, size = 0, mtimeMs = 0) => ({
+    kind,
+    name,
+    size,
+    mtimeMs,
+    isLink: false,
+  });
+  // 601 chats, listed oldest first. Only the newest, listed last, holds anything.
+  const chats = Array.from({ length: 601 }, (_, i) =>
+    entry("file", `s${i}.jsonl`, i === 600 ? main.length : 1, NOW - (601 - i) * 60_000),
+  );
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.list", (_: unknown, e: any) => {
+    const p = String(e.path);
+    if (p.endsWith("/projects")) return { value: [entry("dir", "proj")] };
+    if (p.endsWith("/projects/proj")) return { value: [...chats, entry("dir", "s600")] };
+    if (p.endsWith("/s600/subagents"))
+      return { value: [entry("file", "a.jsonl", side.length, NOW - 30_000)] };
+    return { value: [] };
+  });
+  on("fs.read", (_: unknown, e: any) => {
+    const p = String(e.path);
+    return { value: p.includes("subagents") ? side : p.endsWith("/s600.jsonl") ? main : "" };
+  });
+  await $.command.run(spend("learn"));
+  // Six hundred files take longer to read than one.
+  for (let i = 0; i < 40 && w.store.history === undefined; i += 1)
+    await until(() => w.store.history !== undefined);
+  const h = w.store.history as any;
+  // The newest chat's task, with what its subagent cost: $0.40 + $2.00.
+  expect(h.samples.length).toBe(1);
+  expect(h.samples[0].usd).toBe(2.4);
+});
+
+test("a /spend task whose prompt was refused does not hand its limit to the next prompt", async ($, on) => {
+  const w = world(on);
+  w.dropSubmit = true;
+  await $.command.run(spend("$3 build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+  expect(w.toasts.some((t) => t.includes("could not be sent"))).toBe(true);
+  await $.turn.start({ turnId: "t1", text: "build a small script" });
+  // The $5 default, not the $3 that was asked for a task that never started.
+  for (let i = 0; i < 4; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("a prompt typed in place of a /spend task does not take its limit", async ($, on) => {
+  const w = world(on);
+  await $.command.run(spend("$3 build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+  // Nothing was running, so the task's own prompt should have started the next turn.
+  await $.turn.start({ turnId: "t1", text: "what does this repository do" });
+  for (let i = 0; i < 4; i += 1) expect(await step($, i)).toBe(""); // the $5 default
+  await finish($);
+  // The task is not kept waiting for a later prompt either.
+  await $.turn.start({ turnId: "t2", text: "build a small script" });
+  for (let i = 0; i < 4; i += 1) expect(await step($, i, "t2")).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("a /spend task started while another runs waits for its own turn", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  const d = disk(on);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $2.40 on the running task
+  await $.command.run(spend("$3 build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" }); // its prompt waits behind the running turn
+  await ui.unmount();
+  await step($, 2);
+  await finish($);
+  // The running task kept its tracking: all three requests are on its line.
+  expect(d.ledger).toContain('"text":"add a small helper"');
+  expect(d.ledger).toContain('"actual":3.6');
+  // A prompt typed earlier goes first. The task is still waiting after it.
+  w.stepUsd = 0.1;
+  await $.turn.start({ turnId: "tq", text: "what does this repository do" });
+  await step($, 0, "tq");
+  await finish($, "tq");
+  w.stepUsd = 1.2;
+  await $.turn.start({ turnId: "t2", text: "build a small script" });
+  // Counted from its own start: $2.40 after two requests, and a third would pass $3.
+  expect(await step($, 0, "t2")).toBe("");
+  expect(await step($, 1, "t2")).toBe("");
+  expect(await step($, 2, "t2")).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$3.00 limit");
+});
+
+test("a subagent that asks to inherit an Opus chat's model runs on Sonnet", async ($, on) => {
+  let model: string | undefined;
+  on("agent.spawn", (_, e) => {
+    model = e.model;
+    return { model: e.model ?? "x", agentId: "a1" };
+  });
+  await $.agent.spawn({
+    prompt: "look around",
+    description: "look",
+    subagentType: "general-purpose",
+    model: "inherit",
+    parentModel: "claude-opus-5-6",
+  } as never);
+  expect(model).toBe("sonnet");
+});
+
+test("a subagent that asks to inherit a Sonnet chat's model is left alone", async ($, on) => {
+  let model: string | undefined;
+  on("agent.spawn", (_, e) => {
+    model = e.model;
+    return { model: e.model ?? "x", agentId: "a1" };
+  });
+  await $.agent.spawn({
+    prompt: "look around",
+    description: "look",
+    subagentType: "general-purpose",
+    model: "inherit",
+    parentModel: "claude-sonnet-5-6",
+  } as never);
+  expect(model).toBe("inherit");
+});
+
+test("a typed answer that only mentions a number does not raise the limit", async ($, on) => {
+  const w = world(on, ["stop after 2 more steps"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
+  expect(await step($, 4)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(4);
+});
+
+test("a typed answer is not taken for a button it starts like", async ($, on) => {
+  const w = world(on, ["Double-check the plan before going on"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i);
+  expect(await step($, 4)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(4);
+});
+
+test('a typed "add 3" adds three dollars', async ($, on) => {
+  const w = world(on, ["add 3"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
+  expect(await step($, 4)).toBe(""); // $8 now: $6.00 spent
+  expect(await step($, 5)).toBe(""); // $7.20
+  // A seventh request would make $8.40. Nobody answers the second question.
+  expect(await step($, 6)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(6);
+});
+
+test("a typed answer about the plan that names none leaves how costs are figured", async ($, on) => {
+  const w = world(on, [
+    "not sure, a discount maybe",
+    "20%",
+    "$5",
+    "No daily budget",
+    "No longer budget",
+  ]);
+  w.store.config = { basis: "subscription" };
+  await $.command.run(spend("setup"));
+  expect((w.store.config as any).basis).toBe("subscription");
+});
+
+test("a /spend task is known by its words, whatever the spacing around them", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  await $.command.run(spend("$3 build a  small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+  await $.turn.start({ turnId: "t1", text: " build a small script\n" });
+  await step($, 0);
+  await step($, 1); // $2.40 of $3: the next would pass it
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$3.00 limit");
 });

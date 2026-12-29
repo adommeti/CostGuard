@@ -166,6 +166,15 @@ clocks; ledger lines that are not tasks; a setting that cannot be saved;
 `/spend forget` and `/spend learn` when the choice cannot be recorded; a plan
 window reported with no reset time.
 
+Added in 0.6.0, for tasks, answers and past chats: a first estimate for the
+model the session is set to; more than 600 chat files, where the newest chat and
+its subagent's file are the ones read; a `/spend` task whose prompt was refused,
+one replaced by another prompt, one started while another task runs (which keeps
+its own ledger line, and waits past a prompt sent before it), and one whose
+turn's text differs in spacing; a subagent asking to inherit under Opus, and
+under Sonnet; a typed answer that mentions a number, one that begins like a
+button, and a typed `add 3`; a typed answer to the plan question in setup.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -206,6 +215,9 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
 8. `/spend export` opens a dashboard that renders in the browser's light and
    dark modes.
 9. After a reload, a task in progress is still tracked.
+10. A task started from the `/spend` pane pauses at the limit chosen there, and
+    one started while another task runs waits and then does the same. This shows
+    that a turn reports the prompt's words as they were sent.
 
 As of 0.4.0 none of these has been recorded as passed in an interactive session.
 A headless run on 2026-11-25 (`claude -p`, mod installed from the repository)

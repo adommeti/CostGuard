@@ -253,6 +253,9 @@ async function readTail($: EngineInterface, path: string, size: number): Promise
   return offset > 0 ? text.slice(text.indexOf("\n") + 1) : text;
 }
 
+/** The most chat files one reading of past chats opens. */
+const MAX_FILES = 600;
+
 /**
  * Reads this computer's Claude Code transcripts from the last `daysBack` days:
  * the cost of each task (a typed prompt and everything until the next one,
@@ -267,7 +270,7 @@ export async function scanTranscripts(
   const root = `${home}/.claude/projects`;
   const cutoff = (await $.clock.now()) - daysBack * 86_400_000;
   // `chat` names the main chat a file belongs to: a subagent's file sits in a folder named after it.
-  const files: { path: string; size: number; isSub: boolean; chat: string }[] = [];
+  const files: { path: string; size: number; at: number; isSub: boolean; chat: string }[] = [];
 
   for (const proj of await $.fs.list(root).catch(() => [])) {
     if (proj.kind !== "dir") continue;
@@ -277,6 +280,7 @@ export async function scanTranscripts(
         files.push({
           path: `${dir}/${f.name}`,
           size: f.size,
+          at: f.mtimeMs,
           isSub: false,
           chat: `${dir}/${f.name.slice(0, -".jsonl".length)}`,
         });
@@ -287,6 +291,7 @@ export async function scanTranscripts(
             files.push({
               path: `${sub}/${s.name}`,
               size: s.size,
+              at: s.mtimeMs,
               isSub: true,
               chat: `${dir}/${f.name}`,
             });
@@ -294,8 +299,19 @@ export async function scanTranscripts(
       }
     }
   }
-  files.sort((a, b) => Number(a.isSub) - Number(b.isSub));
-  const chosen = files.slice(0, 600);
+  // Where there are more files than are read, the chats used most recently are the ones
+  // read, each with its subagents' files beside it.
+  const usedAt = new Map<string, number>();
+  for (const f of files) usedAt.set(f.chat, Math.max(usedAt.get(f.chat) ?? 0, f.at));
+  files.sort(
+    (a, b) =>
+      usedAt.get(b.chat)! - usedAt.get(a.chat)! ||
+      a.chat.localeCompare(b.chat) ||
+      Number(a.isSub) - Number(b.isSub) ||
+      b.at - a.at,
+  );
+  // Main chats are read before subagents' files, which add to the tasks found in them.
+  const chosen = files.slice(0, MAX_FILES).sort((a, b) => Number(a.isSub) - Number(b.isSub));
 
   type Task = { startMs: number; kind: TaskKind; usd: number; day: string; tier?: string };
   // Main chats are read first, so a subagent's file finds its chat's tasks here.

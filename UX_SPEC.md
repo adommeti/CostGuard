@@ -98,6 +98,11 @@ only when the prompt is empty; otherwise Ctrl+X then Tab moves to it.
 A vague request adds a rewritten prompt with three buttons: Use this prompt,
 Edit it, Keep mine. "Edit it" puts `/spend <rewrite>` in the prompt box.
 
+A start button sends the task's prompt. The limit and model chosen apply to the
+turn that prompt starts. If a turn is running, the prompt waits its turn and so
+does the task; the running task is tracked as before. If the prompt cannot be
+sent, a toast says so and nothing is started.
+
 ### 3.2 Report view sections
 
 In order: daily bars, recent tasks, This week (total, by kind, by project, by
@@ -115,7 +120,10 @@ Only a project folder's own name is shown, never its path.
 ## 4. The pause question
 
 Header "Cost Guard". At most four options, as the question dialog allows; a
-typed amount goes under Other.
+typed amount goes under Other. An answer counts as an option only when it is
+that option's label exactly. Anything else was typed, and is acted on only when
+it is an amount and nothing more: `3`, `$2.50`, `20%`, `add 3`. Any other typed
+answer stops the task, as dismissing the question does.
 
 | Limit                                   | Options                                                                        |
 | --------------------------------------- | ------------------------------------------------------------------------------ |

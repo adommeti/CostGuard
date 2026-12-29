@@ -43,8 +43,8 @@ Guard adds a second, smaller request; it adds no new recipient.
   learned. Consent is stored and can be withdrawn with `/spend forget`, which
   deletes what was learned from them. What Cost Guard learned from tasks it
   tracked itself is kept; it holds no prompt text.
-- Scope: transcripts modified in the last 30 days, at most 600 files, the last 4
-  MB of each.
+- Scope: transcripts modified in the last 30 days, at most 600 files (the chats
+  used most recently, with their subagents' files), the last 4 MB of each.
 - Kept: the kind, model family, cost and day of each task. Prompt text is used
   in memory to classify the task and is not stored.
 

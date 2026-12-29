@@ -50,6 +50,9 @@ Defined in `types/index.d.ts`.
   80% figure (`p80`), its basis, and any Sonnet offer or rewrite.
 - `Active`: the task being watched: estimate, limit, baseline cost, spend, model
   family, effort, largest context seen, and cache re-read cost.
+- `Pending`: a task started from the offer view, waiting for the turn its own
+  prompt starts. A turn says nothing of where its prompt came from, so the task
+  is known by its text.
 - `LedgerRow`: one finished task as logged.
 - `Totals`, `Gate`: today's and the period's spend; today's budget answers and
   which notices have been shown.
@@ -63,10 +66,10 @@ Defined in `types/index.d.ts`.
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session.start`           | Reads `prices.json`, registers `/spend`, counts the session's spend into today, shows a one-time welcome toast, and once a week says what last week cost                |
 | `command.run` (`spend`)   | Home pane, setup, single settings, the running task's limit, the last task's receipt, report, export, learn, forget, stop, or an estimate for a task                    |
-| `turn.start`              | Starts tracking the turn as a task, or binds it to a `/spend` task; starts small-model sizing without waiting for it                                                    |
+| `turn.start`              | Starts tracking the turn as a task, or as the waiting `/spend` task when the turn's text is that task's; starts small-model sizing without waiting for it               |
 | `turn.step`               | Runs the limit gates and the pause question before the request; applies a model or effort switch; afterwards updates spend, totals, context size and cache re-read cost |
 | `turn.complete`           | Finishes the task: ledger row, history sample, calibration, feedback question, context tip                                                                              |
-| `agent.spawn`             | Rewrites Opus, Fable or Mythos subagents to Sonnet                                                                                                                      |
+| `agent.spawn`             | Rewrites to Sonnet a subagent that asks for Opus, Fable or Mythos, or that asks for no model or `inherit` under a parent on one of them                                 |
 | `session.end`             | Counts the session's remaining spend into today                                                                                                                         |
 | `ui.render` (AbovePrompt) | Draws the band                                                                                                                                                          |
 | `ui.render` (Pane)        | Draws the pane's views                                                                                                                                                  |
@@ -260,7 +263,7 @@ because the question it may raise is about the task's size (ADR-008).
 
 | Store                                                                                 | Holds                                                                                                                                                                                         | Lifetime                               |
 | ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------- |
-| Session state (`$.state`)                                                             | Pane view, active task, totals, today's budget answers, last model and effort, pending question and tip                                                                                       | One session; survives mod reloads      |
+| Session state (`$.state`)                                                             | Pane view, active task, a `/spend` task waiting for its turn, totals, today's budget answers, last model and effort, pending question and tip                                                 | One session; survives mod reloads      |
 | Plugin store `config`                                                                 | Settings                                                                                                                                                                                      | Across sessions                        |
 | Plugin store `spend`                                                                  | Spend by day (120 days); what each recent session had cost when last counted (40 sessions)                                                                                                    | Across sessions                        |
 | Plugin store `history`                                                                | What the last scan of past chats found: kind, model family, cost and day of each task, and cost by day; no prompt text. Deleted by `/spend forget`                                            | Across sessions                        |
