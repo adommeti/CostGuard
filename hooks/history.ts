@@ -31,39 +31,51 @@ export async function dataDir($: EngineInterface): Promise<string> {
 /** Past this size a file that is added to is set aside and a fresh one started. */
 const ROTATE_BYTES = 3_000_000;
 
+/** How many times a line is tried against other writers before it is given up. */
+const APPEND_TRIES = 6;
+
 /**
  * Adds one line to a text file. The engine has no write that appends, so the
  * file is read and written back whole, on the condition that nobody has written
  * it meanwhile: two sessions finishing tasks together both keep their lines.
  * Past 3 MB the file is set aside under a name of its own, which says when, and
- * a fresh one is started. A file that cannot be read is left as it is, and the
- * line is lost: this rejects.
+ * a fresh one is started. Nothing already written is put at risk for the sake
+ * of the new line: where the file cannot be read, or other writers win every
+ * try, the line is lost and this rejects.
  */
 export async function appendLine($: EngineInterface, path: string, line: string): Promise<void> {
   let canSetAside = true;
-  for (let tries = 0; ; tries += 1) {
+  for (let tries = 0; tries < APPEND_TRIES; tries += 1) {
     const has = await $.fs.exists(path).catch(() => false);
     const st = has ? await $.fs.stat(path).catch(() => undefined) : undefined;
     if (st && st.size > ROTATE_BYTES && canSetAside) {
       // Tried once. If the file cannot be moved, it is added to where it is.
       canSetAside = false;
       const at = new Date(await $.clock.now()).toISOString().slice(0, 19).replace(/:/g, "-");
-      await $.fs.rename(path, path.replace(/(\.[a-z]+)?$/, `-${at}Z$1`)).catch(() => undefined);
+      const aside = path.replace(/(\.[a-z]+)?$/, `-${at}Z$1`);
+      // Another session may be setting the same file aside this second. The name is
+      // claimed first, which only one of them can do, so neither moves a fresh file
+      // over the one just set aside.
+      const claim = await $.fs.write(aside, "", { ifVersion: 0 }).catch(() => undefined);
+      if (claim?.isSet) await $.fs.rename(path, aside).catch(() => undefined);
       continue;
     }
     const old = has ? String(await $.fs.read(path)) : "";
     const sep = old && !old.endsWith("\n") ? "\n" : "";
     const text = `${old}${sep}${line}\n`;
     const version = has ? st?.version : 0;
-    // With nothing to make the write conditional on, or after losing to other writers
-    // five times running, it is written plainly.
-    if (version === undefined || tries >= 5) {
+    if (version === undefined) {
+      // The file reports no version, so there is nothing to make the write conditional on.
       await $.fs.write(path, text);
       return;
     }
     if ((await $.fs.write(path, text, { ifVersion: version })).isSet) return;
   }
+  throw new Error("the file kept changing, so the line was not added");
 }
+
+/** A ledger that was set aside, as `appendLine` names it. */
+const ASIDE = /^ledger-\d{4}-\d\d-\d\dT\d\d-\d\d-\d\dZ\.jsonl$/;
 
 /**
  * Every task on record, oldest first: the ledger, and before it the files it
@@ -72,14 +84,22 @@ export async function appendLine($: EngineInterface, path: string, line: string)
  */
 export async function readLedger<T>($: EngineInterface): Promise<T[]> {
   const dir = await dataDir($);
-  const aside = (await $.fs.list(dir).catch(() => []))
-    .filter((f) => f.kind === "file" && /^ledger-.+\.jsonl$/.test(f.name))
-    .map((f) => f.name)
-    .sort();
-  const rows: T[] = [];
-  for (const name of ["ledger.jsonl.old", ...aside, "ledger.jsonl"])
-    rows.push(...(await readJsonLines<T>($, `${dir}/${name}`)));
-  return rows;
+  const asideNow = async () =>
+    (await $.fs.list(dir).catch(() => []))
+      .filter((f) => f.kind === "file" && ASIDE.test(f.name))
+      .map((f) => f.name)
+      .sort();
+  let aside = await asideNow();
+  for (let tries = 0; ; tries += 1) {
+    const rows: T[] = [];
+    for (const name of ["ledger.jsonl.old", ...aside, "ledger.jsonl"])
+      rows.push(...(await readJsonLines<T>($, `${dir}/${name}`)));
+    // Another session may have set the ledger aside while this was reading: its tasks
+    // are then in a file that was not on the list. Read again if so.
+    const after = await asideNow();
+    if (after.join() === aside.join() || tries >= 2) return rows;
+    aside = after;
+  }
 }
 
 async function readJsonLines<T>($: EngineInterface, path: string): Promise<T[]> {

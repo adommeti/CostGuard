@@ -3067,6 +3067,10 @@ function versioned(on: any, start: Record<string, string> = {}) {
     failRead: null as null | string,
     /** What another session does, once, just after this one has read a file. */
     afterRead: null as null | (() => void),
+    /** What another session does, once, just before this one reads a file. */
+    beforeRead: null as null | (() => void),
+    /** What another session does, once, just after this one has looked at a file's size. */
+    afterStat: null as null | (() => void),
     put(path: string, text: string) {
       d.f[path] = text;
       d.v[path] = tick += 1;
@@ -3083,13 +3087,22 @@ function versioned(on: any, start: Record<string, string> = {}) {
   on("fs.exists", (_: unknown, e: any) => ({ value: d.f[e.path] !== undefined }));
   on("fs.read", (_: unknown, e: any) => {
     if (e.path === d.failRead) throw new Error("the file cannot be read");
+    const first = d.beforeRead;
+    d.beforeRead = null;
+    first?.();
     const text = d.f[e.path] ?? "";
     const then = d.afterRead;
     d.afterRead = null;
     then?.();
     return { value: text };
   });
-  on("fs.stat", (_: unknown, e: any) => ({ value: { ...entry(e.path), version: d.v[e.path] } }));
+  on("fs.stat", (_: unknown, e: any) => {
+    const value = { ...entry(e.path), version: d.v[e.path] };
+    const then = d.afterStat;
+    d.afterStat = null;
+    then?.();
+    return { value };
+  });
   on("fs.write", (_: unknown, e: any) => {
     const at = d.v[e.path] ?? 0;
     if (e.ifVersion === undefined) {
@@ -3189,4 +3202,78 @@ test("/spend why finds the last task when the ledger has just been set aside", a
   });
   const out = (await $.command.run(spend("why"))).text;
   expect(out).toContain("the task before the move");
+});
+
+test("two sessions setting a large ledger aside in the same second keep all of it", async ($, on) => {
+  const w = world(on);
+  const big = `${logged({ actual: 2, text: "x".repeat(3_000_001) })}\n`;
+  const d = versioned(on, { [LEDGER]: big });
+  w.store.config = { taskLimit: null };
+  const aside = `${DATA}/ledger-2025-11-24T16-00-00Z.jsonl`;
+  const theirs = `${logged({ actual: 7.7, text: "the other session's task" })}\n`;
+  // Both sessions saw the ledger was large. The other one moves it first and starts a fresh one.
+  d.afterStat = () => {
+    d.put(aside, big);
+    d.put(LEDGER, theirs);
+  };
+  await oneTask($);
+  expect(d.f[aside]).toBe(big);
+  expect(d.f[LEDGER]).toContain("the other session's task");
+  expect(d.f[LEDGER]).toContain('"text":"fix the bug"');
+});
+
+test("a line that keeps losing to other writers is given up, not written over theirs", async ($, on) => {
+  const w = world(on);
+  const d = versioned(on, { [LEDGER]: `${logged({ actual: 2.4 })}\n` });
+  w.store.config = { taskLimit: null };
+  // Another session adds a line after every read this one makes.
+  let theirs = 0;
+  const busy = () => {
+    theirs += 1;
+    d.put(LEDGER, `${d.f[LEDGER]}${logged({ actual: theirs, text: `their task ${theirs}` })}\n`);
+    d.afterRead = busy;
+  };
+  d.afterRead = busy;
+  await oneTask($);
+  d.afterRead = null;
+  // Every line they wrote is there. This session's own is not.
+  for (let i = 1; i <= theirs; i += 1) expect(d.f[LEDGER]).toContain(`their task ${i}"`);
+  expect(d.f[LEDGER]).not.toContain('"text":"fix the bug"');
+});
+
+test("a file that only looks like a ledger set aside is not counted", async ($, on) => {
+  world(on);
+  versioned(on, {
+    [`${DATA}/ledger-backup.jsonl`]: `${logged({ actual: 9, tier: "opus" })}\n`,
+    [LEDGER]: `${logged({ actual: 2.4, tier: "opus" })}\n`,
+  });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /\$2\.40 over 1 tasks/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a ledger set aside while a report is being read is still counted", async ($, on) => {
+  world(on);
+  const earlier = `${logged({ actual: 2, tier: "opus" })}\n`;
+  const d = versioned(on, { [LEDGER]: earlier });
+  // Another session sets the ledger aside after the folder was listed, before the ledger is read.
+  d.beforeRead = () => {
+    d.put(`${DATA}/ledger-2025-11-24T16-00-00Z.jsonl`, earlier);
+    d.put(LEDGER, `${logged({ actual: 2.4, tier: "opus" })}\n`);
+  };
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // $2.00 in the file set aside and $2.40 in the fresh ledger.
+  expect(await ui.find({ type: "Text", text: /\$4\.40 over 2 tasks/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a task that could not be written to the ledger is said so", async ($, on) => {
+  const w = world(on);
+  const d = versioned(on, { [LEDGER]: `${logged({ actual: 2.4 })}\n` });
+  w.store.config = { taskLimit: null };
+  d.failRead = LEDGER;
+  await oneTask($);
+  expect(w.toasts.some((t) => t.includes("could not add that task to its ledger"))).toBe(true);
 });

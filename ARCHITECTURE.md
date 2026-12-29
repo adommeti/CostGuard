@@ -284,8 +284,10 @@ start that value afresh, so new code never reads an old value's layout.
   A setting that could not be saved is reported in the command's reply.
 - The ledger is added to by reading it and writing it back, as there is no write
   that appends. The write is conditional on the file's version, so a second
-  session's line is not written over; a miss is tried again. A ledger that
-  cannot be read is not written, and that task's line is lost.
+  session's line is not written over; a miss is tried again, six times in all. A
+  ledger that cannot be read, or that other writers win every time, is not
+  written: that task's line is lost and a toast says so. Setting a large ledger
+  aside starts by creating the new name, which one session alone can do.
 - A failed or slow small-model call returns null and the keyword classifier's
   result stands.
 - A hook whose drawing fails is skipped by the engine alone; other plugins still

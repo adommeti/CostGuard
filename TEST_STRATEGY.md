@@ -181,8 +181,10 @@ kept.
 Added in 0.6.0, for the ledger: a ledger that cannot be read; another session
 writing between this one's read and its write; a ledger past 3 MB with an
 earlier `.old` beside it; the report, the JSON export and `/spend why` reading
-files that were set aside. These use files that carry a version, as the engine's
-do.
+files that were set aside; two sessions setting it aside in the same second;
+other writers winning every try; a file that only looks like one set aside; a
+ledger set aside while a report is being read; the notice when a task could not
+be logged. These use files that carry a version, as the engine's do.
 
 ## 4. Known gaps in automated coverage
 

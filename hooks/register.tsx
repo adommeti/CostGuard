@@ -747,8 +747,11 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
       ? { subShare: round2(a.subRough / a.rough), topShare: round2(a.topRough / a.rough) }
       : {}),
   };
-  await appendLine($, `${await dataDir($)}/ledger.jsonl`, JSON.stringify(row)).catch(
-    () => undefined,
+  await appendLine($, `${await dataDir($)}/ledger.jsonl`, JSON.stringify(row)).catch(() =>
+    // Reports are built from the ledger, so a task missing from it is said, not hidden.
+    $.ui.toast(
+      `Cost Guard could not add that task to its ledger, so reports will not show it (about ${m(actual)}).`,
+    ),
   );
   // A task is learned under the model and effort it ran on. One that changed
   // part-way cost what neither would have, so it is learned under neither.
