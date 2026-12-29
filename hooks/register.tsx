@@ -63,6 +63,7 @@ import {
   saveHistory,
   scanTranscripts,
   scoreOf,
+  suggestLimit,
   sumDays,
   tierOf,
 } from "./history";
@@ -73,7 +74,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-5" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-9" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-10" });
 const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-1" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-1" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-2" });
@@ -92,6 +93,7 @@ const HELP = [
   "  /spend set <name> <value> one setting: task (dollars, auto or off),",
   "                            daily, weekly, monthly (dollars or off),",
   "                            plan (subscription or api), window (percent or off),",
+  "                            ask (dollars or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
@@ -257,7 +259,7 @@ async function isMuted($: EngineInterface, kind: TipKind): Promise<boolean> {
 
 /** Sonnet's likely cost for a routine task that would run on Opus or Fable; null when there is no case for it. */
 function cheaperFor(
-  o: Offer,
+  o: Pick<Offer, "kind" | "size" | "p50">,
   tier: string | null | undefined,
 ): { model: string; p50: number } | null {
   const ratio = tier === "opus" || tier === "fable" ? ratioOf(tier, "sonnet") : 1;
@@ -432,6 +434,7 @@ function taskOf(
     isStopped: false,
     stoppedBy: null,
     isExplicit,
+    isAsked: false,
     model: null,
     size: o.size,
     tier: null,
@@ -821,6 +824,71 @@ async function resolveGate(
   return "go";
 }
 
+// The small model's reading of each turn in progress, for a first request that has to wait on it.
+const sizing = new Map<string, Promise<void>>();
+
+/**
+ * Before a tracked task's first request, when the person has asked to be asked:
+ * if the task looks expensive, ask before anything is spent. 'stop' means they
+ * chose not to start it.
+ */
+async function askFirst(
+  $: EngineInterface,
+  c: Config,
+  turnId: string,
+  model: string,
+): Promise<"go" | "stop"> {
+  const before = await read($, active);
+  if (!before || before.turnId !== turnId) return "go";
+  // A /spend task was shown its estimate already. Every task is checked once.
+  if (before.isExplicit || before.isAsked || before.isStopped) return "go";
+  // The one place a request waits for the small model: the person asked for the question, and
+  // a keyword estimate alone would ask about the wrong tasks.
+  await sizing.get(turnId);
+  await update($, active, (x) => (x && x.turnId === turnId ? { ...x, isAsked: true } : x));
+  const a = await read($, active);
+  if (!a || a.turnId !== turnId || c.askAbove === null || a.p50 < c.askAbove) return "go";
+
+  const m = fmt(c);
+  const limit = suggestLimit(a.p80);
+  const alt = c.tips && !(await isMuted($, "model")) ? cheaperFor(a, tierOf(model)) : null;
+  const onSonnet = alt ? `Start on Sonnet, about ${m(alt.p50)} (${m(limit)} limit)` : null;
+  void tell($, c, `Cost Guard: a task estimated at ${m(a.p50)} is waiting to start.`);
+  const ans = await ask(
+    $,
+    `Cost Guard: this looks like a ${a.size ? `${a.size} ` : ""}${a.kind} task, likely about ${m(a.p50)}; 80% of similar tasks cost under ${m(a.p80)}. Start it? (Under Other, type a dollar limit.)`,
+    [
+      `Start with a ${m(limit)} limit`,
+      ...(onSonnet ? [onSonnet] : []),
+      "Start with no limit",
+      "Cancel",
+    ],
+    "Before it starts",
+  );
+  // What the person chose is theirs: the limit no longer follows the estimate.
+  const start = (chosen: number | null, to: string | null = null) =>
+    update($, active, (x) =>
+      x && x.turnId === turnId
+        ? { ...x, limit: chosen, isAutoLimit: false, ...(to ? { model: to } : {}) }
+        : x,
+    );
+  if (ans.startsWith("Start on Sonnet")) {
+    await tipTally($, "model", true);
+    await start(limit, "sonnet");
+  } else if (ans.startsWith("Start with no limit")) await start(null);
+  else if (ans.startsWith("Start with a")) {
+    if (alt) await tipTally($, "model", false);
+    await start(limit);
+  } else if (!/^(stop|cancel)/i.test(ans) && (dollarsIn(ans) ?? 0) > 0) await start(dollarsIn(ans));
+  else {
+    await update($, active, (x) =>
+      x && x.turnId === turnId ? { ...x, isStopped: true, stoppedBy: "cancelled" as const } : x,
+    );
+    return "stop";
+  }
+  return "go";
+}
+
 // One question at a time: subagents that reach a limit together share the answer.
 let asking: Promise<"go" | "stop"> | null = null;
 function askOnce(fn: () => Promise<"go" | "stop">): Promise<"go" | "stop"> {
@@ -981,7 +1049,8 @@ function settingsLine(c: Config): string {
     c.basis === "subscription" && c.windowShare !== null
       ? ` · a task may use ${c.windowShare}% of the 5-hour plan limit`
       : "";
-  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
+  const first = c.askAbove !== null ? ` · asks first from ${m(c.askAbove)}` : "";
+  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first} · daily ${off(c.dailyBudget)} · longer budget ${longer} · band from ${m(c.alertUsd)}.`;
 }
 
 /** "off" → null, "$25" or "25" → 25; undefined when it is neither. */
@@ -1164,6 +1233,10 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
         return 'Give "subscription" or "api", for example /spend set plan subscription. A subscription has usage limits; API and Enterprise use has none.';
       break;
     }
+    case "ask":
+      if (amount === undefined) return need;
+      c.askAbove = amount;
+      break;
     case "window":
       if (amount === undefined)
         return 'Give a percentage or "off", for example /spend set window 20.';
@@ -1194,7 +1267,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
   }
   await saveConfig($, c);
   if (name === "task") await relimitTracked($, c);
@@ -1339,7 +1412,13 @@ export const register: Register = (on, options) => {
         };
         await update($, active, () => task);
         // The small model's reading arrives a moment later and sharpens the estimate.
-        if (c.sizing && e.text) void resize($, e.turnId, e.text).catch(() => undefined);
+        if (c.sizing && e.text)
+          sizing.set(
+            e.turnId,
+            resize($, e.turnId, e.text)
+              .catch(() => undefined)
+              .finally(() => sizing.delete(e.turnId)),
+          );
       }
     }
     return next(e);
@@ -1348,7 +1427,11 @@ export const register: Register = (on, options) => {
   // Before every model request, main chat and subagents: is a limit in the way?
   on("turn.step", async function* ($, e, next) {
     const c = await loadConfig($);
-    let isHalted = false;
+    // A main-chat request may be a task's first: ask before it, if the person wants that.
+    let isHalted =
+      e.agentId === undefined &&
+      c.askAbove !== null &&
+      (await askFirst($, c, e.turnId, e.model)) === "stop";
     for (let asks = 0; !isHalted; asks += 1) {
       const v = await verdictOf($, c);
       if (v.kind === "ok") break;
@@ -1364,7 +1447,9 @@ export const register: Register = (on, options) => {
     }
     if (isHalted) {
       const msg =
-        "Cost Guard paused this task at your limit. Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.";
+        (await read($, active))?.stoppedBy === "cancelled"
+          ? "Cost Guard did not start this task. Send it again to start it, or use /spend <task> to see an estimate first."
+          : "Cost Guard paused this task at your limit. Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.";
       yield { kind: "text" as const, index: 0, text: msg };
       yield { kind: "stop" as const, stopReason: "end_turn" as const, usage: null };
       return {

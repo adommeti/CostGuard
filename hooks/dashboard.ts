@@ -5,6 +5,7 @@ const esc = (s: string) =>
 const usd = (n: number) => `$${n.toFixed(2)}`;
 
 export function resultOf(t: Report["tasks"][number]): string {
+  if (t.isStopped && t.stoppedBy === "cancelled") return "not started";
   if (t.isStopped)
     return t.stoppedBy === "day"
       ? "paused at daily budget"

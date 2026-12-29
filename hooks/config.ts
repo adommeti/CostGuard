@@ -10,6 +10,7 @@ export const DEFAULTS: Config = {
   discountPct: 0,
   taskLimit: 5,
   autoLimit: false,
+  askAbove: null,
   dailyBudget: null,
   period: null,
   windowShare: null,

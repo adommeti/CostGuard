@@ -1772,3 +1772,124 @@ test("the weekly limit gets a forecast too, and the 80% notice carries it", asyn
   expect(said).toContain("weekly plan limit is 85% used");
   expect(said).toContain("at this pace");
 });
+
+// ---------------------------------------------------------------- 0.6.0: asking before an expensive task starts
+
+const sizedAs = (on: any, text: string) =>
+  on("model.complete", () => ({ value: { isAnswered: true, text, usage: USAGE } }));
+
+test("a prompt estimated above the ask-first amount is asked about before its first request", async ($, on) => {
+  const w = world(on, ["Start with a $10.50 limit"]);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  // No waiting here for the small model: the first request does that itself.
+  expect(await step($, 0)).toBe("");
+  // A large code task: likely $1.20 x 2.4 = $2.88, 80% figure $8.40, suggested limit $10.50.
+  expect(w.asked[0]).toContain("large code task");
+  expect(w.asked[0]).toContain("about $2.88");
+  expect(w.options[0]).toEqual(["Start with a $10.50 limit", "Start with no limit", "Cancel"]);
+  expect(w.modelCalls).toBe(1);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /of \$10\.50/ })).toBeTruthy();
+  await band.unmount();
+  // Asked once: the next request goes without a second question.
+  expect(await step($, 1)).toBe("");
+  expect(w.asked.length).toBe(1);
+});
+
+test("a prompt estimated below the ask-first amount starts as it always did", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs small clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "write a short note about the release" });
+  expect(await step($, 0)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("with ask-first off, nothing is asked however large the task looks", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code large clear");
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  expect(await step($, 0)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("cancelling at the ask-first question spends nothing and is not a task-limit pause", async ($, on) => {
+  const w = world(on, ["Cancel"]);
+  disk(on);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  const out = await step($, 0);
+  expect(out).toContain("did not start this task");
+  expect(w.modelCalls).toBe(0);
+  expect(await step($, 1)).toContain("did not start this task"); // it stays cancelled
+  await finish($);
+  // Nothing to ask about a limit: the task never ran.
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "fb-low" })).toBeFalsy();
+  await band.unmount();
+});
+
+test('"Start with no limit" at the ask-first question lets the task run without one', async ($, on) => {
+  const w = world(on, ["Start with no limit"]);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  for (let i = 0; i < 8; i += 1) expect(await step($, i)).toBe(""); // $9.60 and no pause
+  expect(w.asked.length).toBe(1);
+});
+
+test("a typed amount at the ask-first question is the task's limit", async ($, on) => {
+  const w = world(on, ["8"]);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  expect(await step($, 0)).toBe("");
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /of \$8\.00/ })).toBeTruthy();
+  await band.unmount();
+});
+
+test("the ask-first question offers Sonnet for a routine task on Opus", async ($, on) => {
+  const w = world(on, ["Start on Sonnet, about $0.20 ($1.50 limit)"]);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { askAbove: 0.3 };
+  // A first request shows that the chat runs on Opus.
+  const first = { turnId: "t0", index: 0, model: "opus", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await step($, 0);
+  // A medium docs task: likely $0.40, 80% figure $1.20, and a quarter over that is a $1.50 limit.
+  // Sonnet costs half of Opus: about $0.20.
+  expect(w.options[0]).toEqual([
+    "Start with a $1.50 limit",
+    "Start on Sonnet, about $0.20 ($1.50 limit)",
+    "Start with no limit",
+    "Cancel",
+  ]);
+  expect(w.models.at(-1)).toBe("sonnet");
+});
+
+test("a task started with /spend is not asked a second time", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code large clear");
+  w.store.config = { askAbove: 2 };
+  await $.command.run(spend("rework the billing module end to end"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  expect(await step($, 0)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("/spend set ask sets the amount, and off removes it", async ($, on) => {
+  const w = world(on);
+  const out = await $.command.run(spend("set ask 10"));
+  expect(out.text).toContain("asks first from $10.00");
+  expect((w.store.config as any).askAbove).toBe(10);
+  await $.command.run(spend("set ask off"));
+  expect((w.store.config as any).askAbove).toBe(null);
+});

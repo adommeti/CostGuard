@@ -4,8 +4,8 @@ export type TaskKind = "research" | "code" | "debug" | "review" | "docs" | "data
 /** How big a task looks: minutes, a solid piece of work, or a long multi-step job. */
 export type Size = "small" | "medium" | "large";
 
-/** Which limit a task was stopped at. */
-export type StopCause = "task" | "day" | "period" | "plan";
+/** Which limit a task was stopped at, or "cancelled" when the person chose not to start it. */
+export type StopCause = "task" | "day" | "period" | "plan" | "cancelled";
 
 /** The user's settings, kept across sessions. */
 export type Config = {
@@ -16,6 +16,8 @@ export type Config = {
   taskLimit: number | null;
   /** Each task's limit comes from its own estimate, in place of `taskLimit`. */
   autoLimit: boolean;
+  /** A prompt estimated at or above this is asked about before its first request; null for never. */
+  askAbove: number | null;
   dailyBudget: number | null;
   period: { kind: "week" | "month"; usd: number } | null;
   /**
@@ -75,6 +77,8 @@ export type Active = {
   stoppedBy: StopCause | null;
   /** Started with /spend, not tracked silently. */
   isExplicit: boolean;
+  /** The ask-first check has run for this task: it runs once, before the first request. */
+  isAsked: boolean;
   /** A model the rest of the task was handed to, or null. */
   model: string | null;
   size: Size | null;
