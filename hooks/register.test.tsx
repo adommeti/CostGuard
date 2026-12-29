@@ -1160,7 +1160,7 @@ test("on auto, an answer at a pause applies to the limit the question showed", a
   await band.unmount();
 });
 
-test("a fixed limit is not replaced when auto is turned on while the task is being sized", async ($, on) => {
+test("a fixed limit is not replaced when another session turns auto on during sizing", async ($, on) => {
   const w = world(on);
   let reply: (v: any) => void = () => undefined;
   on(
@@ -1173,7 +1173,7 @@ test("a fixed limit is not replaced when auto is turned on while the task is bei
   // A fixed $7.00 limit, which is also what auto would give an unsized code task.
   w.store.config = { taskLimit: 7 };
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
-  await $.command.run(spend("set task auto"));
+  w.store.config = { taskLimit: 7, autoLimit: true }; // changed from another session
   reply({ value: { isAnswered: true, text: "code large clear", usage: USAGE } });
   await settle();
   await step($, 0);
@@ -1203,4 +1203,99 @@ test("on auto, raising limits does not suggest a higher fixed limit", async ($, 
   expect(w.asked.length).toBe(3);
   // There is no one limit to raise: each task's limit comes from its own estimate.
   expect(w.toasts.some((t) => t.includes("Tasks keep reaching"))).toBe(false);
+});
+
+// ---------------------------------------------------------------- 0.6.0: a running task's limit
+
+test("/spend limit raises the running task's limit, so it is not paused", async ($, on) => {
+  const w = world(on);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
+  const out = await $.command.run(spend("limit 10"));
+  expect(out.text).toContain("now $10.00");
+  expect(await step($, 4)).toBe(""); // would have been asked about $5
+  expect(w.asked.length).toBe(0);
+  expect(w.modelCalls).toBe(5);
+});
+
+test("/spend limit lowers the running task's limit, so it pauses sooner", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $2.40 spent
+  await $.command.run(spend("limit $3"));
+  expect(await step($, 2)).toContain("Cost Guard paused"); // another $1.20 would pass $3
+  expect(w.asked[0]).toContain("$3.00 limit");
+});
+
+test("/spend limit off takes the limit away from the running task only", async ($, on) => {
+  const w = world(on);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i);
+  expect((await $.command.run(spend("limit off"))).text).toContain("no limit");
+  for (let i = 4; i < 8; i += 1) expect(await step($, i)).toBe(""); // $9.60 and no question
+  expect(w.asked.length).toBe(0);
+  expect(w.store.config).toBe(undefined); // the default is as it was
+});
+
+test("/spend limit with no task says so, and other words after it are a task to estimate", async ($, on) => {
+  world(on);
+  expect((await $.command.run(spend("limit 10"))).text).toContain("No task is being watched");
+  const out = await $.command.run(spend("limit the retries in the http client"));
+  expect(out.text).toContain("Estimate for this");
+});
+
+test("a limit set with /spend limit stands when the task is sized later", async ($, on) => {
+  const w = world(on);
+  let reply: (v: any) => void = () => undefined;
+  on(
+    "model.complete",
+    () =>
+      new Promise<any>((resolve) => {
+        reply = resolve;
+      }),
+  );
+  w.store.config = { autoLimit: true };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" }); // unsized: a $7.00 limit
+  await $.command.run(spend("limit 12"));
+  // The small model now says the task is large, which alone would mean a $17.00 limit.
+  reply({ value: { isAnswered: true, text: "code large clear", usage: USAGE } });
+  await settle();
+  await $.command.run(spend(""));
+  const pane = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await pane.find({ type: "Text", text: /large code task/ })).toBeTruthy(); // the reading landed
+  await pane.unmount();
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /of \$12\.00/ })).toBeTruthy();
+  await band.unmount();
+});
+
+test("raising a running limit by hand counts toward suggesting a higher default", async ($, on) => {
+  const w = world(on);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (const amount of ["6", "7", "8"]) await $.command.run(spend(`limit ${amount}`));
+  expect(w.toasts.some((t) => t.includes("Tasks keep reaching the $5.00 limit"))).toBe(true);
+});
+
+test("/spend set task applies to a tracked task that is running", async ($, on) => {
+  const w = world(on);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i); // $4.80 of the $5 default
+  await $.command.run(spend("set task 10"));
+  expect(await step($, 4)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("/spend set task leaves a /spend task the limit that was chosen for it", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  await $.command.run(spend("$3 build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+  await $.turn.start({ turnId: "t1", text: "build a small script" });
+  await step($, 0);
+  await step($, 1); // $2.40 of $3
+  await $.command.run(spend("set task 10"));
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("$3.00 limit");
 });

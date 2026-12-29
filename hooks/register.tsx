@@ -90,6 +90,7 @@ const HELP = [
   "                            daily, weekly, monthly (dollars or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify (on or off)",
+  "  /spend limit <amount>     change the limit of the task that is running (or off)",
   "  /spend report             14-day dashboard in the pane",
   "  /spend export             save the dashboard as an HTML page and open it",
   "  /spend export json | csv  save tasks and daily totals as files for other tools",
@@ -853,6 +854,30 @@ function amountOf(s: string): number | null | undefined {
   return n !== null && n > 0 ? n : undefined;
 }
 
+/** Shows, or sets by hand, the limit of the task that is running. A limit set here no longer follows the estimate. */
+async function limitNow($: EngineInterface, value: string | undefined): Promise<string> {
+  const c = await loadConfig($);
+  const m = fmt(c);
+  const a = await read($, active);
+  if (!a || a.isStopped)
+    return "No task is being watched. Set the limit every task gets with /spend set task <amount>.";
+  const spent = `About ${m(await spentOf($, c, a))} spent`;
+  if (value === undefined)
+    return a.limit === null
+      ? `This task has no limit. ${spent}.`
+      : `This task's limit is ${m(a.limit)}. ${spent}.`;
+  const limit = amountOf(value) ?? null;
+  await update($, active, (x) =>
+    x && x.turnId === a.turnId ? { ...x, limit, isAutoLimit: false } : x,
+  );
+  // Raising a limit by hand says the same as raising it at a pause.
+  if (limit !== null && a.limit !== null && limit > a.limit)
+    await noteLowLimit($).catch(() => undefined);
+  return limit === null
+    ? `This task now has no limit. ${spent}.`
+    : `This task's limit is now ${m(limit)}. ${spent}.`;
+}
+
 /** "on" → true, "off" → false; undefined when it is neither. */
 function switchOf(s: string): boolean | undefined {
   const v = s.trim().toLowerCase();
@@ -978,6 +1003,14 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       return "Settings: task, daily, weekly, monthly, alert, discount, emoji, sizing, feedback, tips, notify. For how you pay, use /spend setup.";
   }
   await saveConfig($, c);
+  // A task tracked under the default takes the new default. A /spend task keeps
+  // the limit that was chosen for it.
+  if (name === "task")
+    await update($, active, (x) =>
+      x && !x.isExplicit && !x.isStopped
+        ? { ...x, limit: c.autoLimit ? autoLimitOf(x.p80) : c.taskLimit, isAutoLimit: c.autoLimit }
+        : x,
+    );
   await refreshTotals($, c).catch(() => undefined);
   return `Saved. ${settingsLine(c)}`;
 }
@@ -992,7 +1025,7 @@ export const register: Register = (on, options) => {
       name: "spend",
       description: "Cost Guard: see spend and budgets, estimate a task, or change limits",
       argumentHint:
-        "[$limit] <task> | setup | set | report | export [json|csv] | learn | forget | stop | help",
+        "[$limit] <task> | limit <amount> | setup | set | report | export [json|csv] | learn | forget | stop | help",
     });
     // The person's own prices, if they keep a file of them. A bad file is set aside, never in the way.
     const prices = await loadPrices($, `${await dataDir($)}/prices.json`).catch(() => "none");
@@ -1060,6 +1093,9 @@ export const register: Register = (on, options) => {
         "Cost Guard will not read past chats, and what it learned from them is deleted. Estimates keep what tracked tasks have taught.",
       );
     }
+    // "/spend limit 10": an amount or "off" and nothing else. Other words after "limit" are a task.
+    const lim = /^limit(?:\s+(\$?\d+(?:\.\d+)?\$?|off|none))?$/i.exec(args);
+    if (lim) return say(await limitNow($, lim[1]));
     if (word === "stop") {
       await update($, active, () => null);
       return say("Cost Guard stopped watching the current task.");
