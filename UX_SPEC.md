@@ -124,6 +124,10 @@ share one question.
 With `task auto` the limit named in the task question is the task's own, taken
 from its estimate. The question and its options are the same.
 
+`/spend limit <amount>` changes the running task's limit without waiting for the
+question, and replies in one line: "This task's limit is now $10.00. About $4.80
+spent."
+
 With `notify` on, opening a pause question also sends one notice through Claude
 Code's notifications, for example "Cost Guard: a task is waiting at its $5.00
 limit." It holds amounts and the limit's name, never prompt text.

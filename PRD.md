@@ -124,6 +124,9 @@ Team reporting is out of scope (section 8).
   figure, rounded up to the next $0.50, in place of the default limit. Once a
   pause has shown the limit to the person it no longer moves on its own. Off by
   default.
+- FR-33: `/spend limit <amount>` changes the limit of the task that is running,
+  and `off` removes it. A change to the default task limit also applies to a
+  tracked task that is running.
 
 ## 5. Non-functional requirements
 

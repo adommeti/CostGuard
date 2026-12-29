@@ -61,7 +61,7 @@ Defined in `types/index.d.ts`.
 | Event                     | What Cost Guard does                                                                                                                                                    |
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session.start`           | Reads `prices.json`, registers `/spend`, counts the session's spend into today, shows a one-time welcome toast                                                          |
-| `command.run` (`spend`)   | Home pane, setup, single settings, report, export, learn, forget, stop, or an estimate for a task                                                                       |
+| `command.run` (`spend`)   | Home pane, setup, single settings, the running task's limit, report, export, learn, forget, stop, or an estimate for a task                                             |
 | `turn.start`              | Starts tracking the turn as a task, or binds it to a `/spend` task; starts small-model sizing without waiting for it                                                    |
 | `turn.step`               | Runs the limit gates and the pause question before the request; applies a model or effort switch; afterwards updates spend, totals, context size and cache re-read cost |
 | `turn.complete`           | Finishes the task: ledger row, history sample, calibration, feedback question, context tip                                                                              |

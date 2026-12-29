@@ -66,6 +66,13 @@ message starts a new task with a fresh limit.
 Raising limits often is a sign the default is low. After three raises Cost Guard
 suggests a higher default once.
 
+You do not have to wait for the question. `/spend limit 10` sets the limit of
+the task that is running to $10, `/spend limit off` removes it, and
+`/spend limit` alone says what it is. The change is for that task only.
+`/spend set task 10` changes the limit every task gets, and a task that is
+running takes it too, unless it was started with `/spend <task>` and has the
+limit chosen there.
+
 ## Pricing a task before it starts
 
 ```
@@ -210,19 +217,20 @@ they run low; much higher means they run high.
 
 ## Commands
 
-| Command                      | What it does                                              |
-| ---------------------------- | --------------------------------------------------------- |
-| `/spend`                     | Open the pane                                             |
-| `/spend <task>`              | Estimate the task, then choose how to start it            |
-| `/spend $5 <task>`           | Same, with a $5 limit                                     |
-| `/spend setup`               | How you pay, default task limit, daily and longer budgets |
-| `/spend set <name> <value>`  | Change one setting                                        |
-| `/spend report`              | The report in the pane                                    |
-| `/spend export`              | The report as an HTML page                                |
-| `/spend export json` / `csv` | Tasks and daily totals as files for other tools           |
-| `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates         |
-| `/spend stop`                | Stop watching the current task                            |
-| `/spend help`                | List the commands                                         |
+| Command                      | What it does                                                   |
+| ---------------------------- | -------------------------------------------------------------- |
+| `/spend`                     | Open the pane                                                  |
+| `/spend <task>`              | Estimate the task, then choose how to start it                 |
+| `/spend $5 <task>`           | Same, with a $5 limit                                          |
+| `/spend limit <amount>`      | Change the limit of the task that is running; `off` removes it |
+| `/spend setup`               | How you pay, default task limit, daily and longer budgets      |
+| `/spend set <name> <value>`  | Change one setting                                             |
+| `/spend report`              | The report in the pane                                         |
+| `/spend export`              | The report as an HTML page                                     |
+| `/spend export json` / `csv` | Tasks and daily totals as files for other tools                |
+| `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates              |
+| `/spend stop`                | Stop watching the current task                                 |
+| `/spend help`                | List the commands                                              |
 
 ## Settings
 
