@@ -1416,3 +1416,53 @@ test("a task is logged with the session it ran in", async ($, on) => {
   await $.command.run(spend("export json"));
   expect(JSON.parse(f[`${DATA}/export.json`] ?? "{}").tasks[0].session).toBe("s1");
 });
+
+// ---------------------------------------------------------------- 0.6.0: last week, said once
+
+// The clock stands at Monday 2025-11-24, so last week ran from 11-17 to 11-23.
+
+test("on a week's first session, last week's cost and its best saving are said once", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  const rows = [
+    // Two small tasks on Opus last week. Sonnet costs half as much, so each could have saved $1.20.
+    logged({ day: "2025-11-18", actual: 2.4, tier: "opus", size: "small" }),
+    logged({ day: "2025-11-20", actual: 2.4, tier: "opus", size: "small" }),
+    logged({ day: "2025-11-10", actual: 5 }), // the week before
+    logged({ day: "2025-11-24", actual: 9 }), // this week
+  ].join("\n");
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${rows}\n` });
+  await start($);
+  const said = () => w.toasts.filter((t) => t.includes("last week"));
+  expect(said().length).toBe(1);
+  expect(said()[0]).toContain("last week cost $4.80 over 2 tasks");
+  expect(said()[0]).toContain("save about $2.40 a week");
+  expect(said()[0]).toContain("/spend report");
+  await start($); // a second session in the same week
+  expect(said().length).toBe(1);
+});
+
+test("with tips off nothing is said about last week, and turning them on says it", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  w.store.config = { tips: false };
+  folder(on, {
+    [`${DATA}/ledger.jsonl`]: `${logged({ day: "2025-11-20", actual: 2.4 })}\n`,
+  });
+  await start($);
+  expect(w.toasts.some((t) => t.includes("last week"))).toBe(false);
+  w.store.config = { tips: true };
+  await start($);
+  // No habit stood out, so the notice only points to the report.
+  expect(w.toasts.filter((t) => t.includes("last week"))).toEqual([
+    "Cost Guard: last week cost $2.40 over 1 task. See /spend report for where it went.",
+  ]);
+});
+
+test("a week with nothing spent is not announced", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${logged({ day: "2025-11-24", actual: 9 })}\n` });
+  await start($);
+  expect(w.toasts.some((t) => t.includes("last week"))).toBe(false);
+});

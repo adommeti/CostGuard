@@ -553,10 +553,14 @@ export function effortOf(r: LedgerRow): string {
   return r.effortTo && r.effortTo !== r.effort ? "mixed" : r.effort;
 }
 
-/** Where the last seven days' money went, and the habits that would save the most. Savings are rough. */
+/**
+ * Where the money went over the seven days that end on the day of `nowMs`, and
+ * the habits that would save the most. Savings are rough.
+ */
 export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
   const from = dayOf(nowMs - 6 * 86_400_000);
-  const week = rows.filter((r) => r.day >= from && r.actual > 0);
+  const to = dayOf(nowMs);
+  const week = rows.filter((r) => r.day >= from && r.day <= to && r.actual > 0);
   const sum = (list: readonly LedgerRow[]) => list.reduce((s, r) => s + r.actual, 0);
   const total = sum(week);
   const kinds = [...new Set(week.map((r) => r.kind))];

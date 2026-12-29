@@ -33,6 +33,7 @@ import {
   markOf,
   multOf,
   paceLine,
+  periodDays,
   planLine,
   planName,
   planOf,
@@ -841,6 +842,29 @@ async function exportDashboard($: EngineInterface): Promise<string> {
   return path;
 }
 
+/** Once a week, on its first session: what last week cost, and where to read more. */
+async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
+  if (!c.tips) return;
+  const week = periodDays("week", await $.clock.now());
+  const monday = week.days[0];
+  // If the store cannot be read, say nothing: better silent than said every session.
+  if ((await $.store.get("digestSaid").catch(() => monday)) === monday) return;
+  await $.store.set("digestSaid", monday).catch(() => undefined);
+  const rows = await readJsonLines<LedgerRow>($, `${await dataDir($)}/ledger.jsonl`);
+  // The seven days that ended on Sunday.
+  const d = digestOf(rows, week.startMs - 86_400_000);
+  if (d.tasks === 0) return;
+  const m = fmt(c);
+  const best = d.habits[0];
+  const more =
+    best && best.saves > 0
+      ? `One habit would save about ${m(best.saves)} a week: see /spend report.`
+      : "See /spend report for where it went.";
+  $.ui.toast(
+    `Cost Guard: last week cost ${m(d.total)} over ${d.tasks} task${d.tasks === 1 ? "" : "s"}. ${more}`,
+  );
+}
+
 // ---------------------------------------------------------------- settings
 
 function settingsLine(c: Config): string {
@@ -1060,6 +1084,7 @@ export const register: Register = (on, options) => {
         `Cost Guard is on: counting at ${basisLabel(c)}, ${limit}. Type /spend setup to change it.`,
       );
     }
+    await sayLastWeek($, c).catch(() => undefined);
     return next(e);
   });
 
