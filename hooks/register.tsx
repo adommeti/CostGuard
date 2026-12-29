@@ -1626,13 +1626,10 @@ const wholeNumber = (s: string): number | null => {
   return m ? Number(m[1]) : null;
 };
 
-/**
- * "off" → null, "$25" or "25" → 25; undefined when it is neither. A longer
- * budget may name its period after the amount: "150 week", "$300 a month".
- */
+/** "off" → null, "$25" or "25" → 25; undefined when it is neither. */
 function amountOf(s: string): number | null | undefined {
   if (/^(off|none|no\b)/i.test(s.trim())) return null;
-  const n = wholeNumber(s.trim().replace(/\s+(?:a\s+)?(?:week|month)$/i, ""));
+  const n = wholeNumber(s);
   return n !== null && n > 0 ? n : undefined;
 }
 
@@ -1714,8 +1711,9 @@ async function runSetup($: EngineInterface): Promise<string> {
         ),
       );
       // A discount that cannot be read is no discount to count at: nothing changes.
-      if (pct !== null && pct > 0) {
-        c.basis = "discount";
+      // A discount of nothing is list prices, as /spend set discount 0 is.
+      if (pct !== null) {
+        c.basis = pct > 0 ? "discount" : "list";
         c.discountPct = Math.min(95, pct);
       }
     } else if (pay === "subscription") c.basis = "subscription";
@@ -1762,7 +1760,8 @@ async function runSetup($: EngineInterface): Promise<string> {
       ["No longer budget", "$100 a week", "$300 a month"],
       "Longer",
     );
-    const usd = amountOf(longer);
+    // Here, and only here, a period may follow the amount: "150 week", "$300 a month".
+    const usd = amountOf(longer.trim().replace(/\s+(?:a\s+)?(?:week|month)$/i, ""));
     if (usd === null) c.period = null;
     else if (usd !== undefined) c.period = { kind: /month/i.test(longer) ? "month" : "week", usd };
   } catch {

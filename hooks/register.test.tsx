@@ -3935,3 +3935,25 @@ test("in setup, a discount that cannot be read leaves how costs are figured", as
   expect(c.basis).toBe("list");
   expect(c.discountPct).toBe(0);
 });
+
+test("a period named after an amount is read only where a longer budget is asked for", async ($, on) => {
+  const w = world(on);
+  expect((await $.command.run(spend("set daily 150 week"))).text).toContain("plain number");
+  expect((await $.command.run(spend("set weekly 400 month"))).text).toContain("plain number");
+  expect(w.store.config).toBe(undefined);
+});
+
+test("in setup, a discount of nothing ends a discount", async ($, on) => {
+  const w = world(on, [
+    "API or Enterprise with a discount",
+    "0%",
+    "$5",
+    "No daily budget",
+    "No longer budget",
+  ]);
+  w.store.config = { basis: "discount", discountPct: 20 };
+  await $.command.run(spend("setup"));
+  const c = w.store.config as any;
+  expect(c.basis).toBe("list");
+  expect(c.discountPct).toBe(0);
+});

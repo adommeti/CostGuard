@@ -232,7 +232,8 @@ Added in 0.6.0, for amounts: `1,000`, `2.5k`, `1 000`, `10 or so` and `1,5`
 refused for each kind of setting, and a discount of `12,5`; `$25`, `7.50$`,
 `.50`, `20%` and `off` still read; in setup, a daily budget typed with a comma
 left as it was, a longer budget typed as `150 week` read, and a discount that
-cannot be read changing nothing.
+cannot be read changing nothing; `150 week` refused as a daily budget; a
+discount of `0%` in setup ending a discount.
 
 ## 4. Known gaps in automated coverage
 
