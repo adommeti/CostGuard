@@ -89,6 +89,24 @@ starts the task with it, **Edit it** puts it in your prompt box, **Keep mine**
 dismisses it. Bracketed placeholders such as `[file]` mark details the rewrite
 could not know.
 
+## Being asked before an expensive task
+
+`/spend <task>` prices a task when you think to ask. To be asked without having
+to think of it:
+
+```
+/spend set ask 10
+```
+
+A prompt estimated at $10 or more is then held before its first request, and you
+choose: start with a limit, start on Sonnet if that applies, start with no
+limit, or cancel. Cancelling spends nothing; send the prompt again, or reword
+it, when you are ready.
+
+The first request of every prompt waits for the small model's reading while this
+is on, usually a second or two and at most eight. That is the price of asking
+about the right tasks. `/spend set ask off` turns it off, which is the default.
+
 ## Budgets
 
 | Budget             | Set with                                            | At the limit                                   |
@@ -293,6 +311,7 @@ they run low; much higher means they run high.
 | Name                 | Values                   | Default | Meaning                                                                               |
 | -------------------- | ------------------------ | ------- | ------------------------------------------------------------------------------------- |
 | `task`               | dollars, `auto` or `off` | 5       | Limit on every task; `auto` takes it from each task's estimate                        |
+| `ask`                | dollars or `off`         | off     | A prompt estimated at or above this is asked about before it starts                   |
 | `daily`              | dollars or `off`         | off     | Daily budget                                                                          |
 | `weekly` / `monthly` | dollars or `off`         | off     | Longer budget                                                                         |
 | `plan`               | `subscription` or `api`  | api     | Whether you are on a subscription, with its usage limits, or on API or Enterprise use |

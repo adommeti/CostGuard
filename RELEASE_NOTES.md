@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 85 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 94 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -157,6 +157,11 @@ Listed in `TEST_STRATEGY.md` section 4.
 - On a subscription, the pane, the band's plan row and the 80% notice say when a
   plan limit will be full at the pace so far, where that is before it resets.
   Covered by hook tests; not checked on a live subscription.
+- `/spend set ask <amount>`: an ordinary prompt estimated at or above the amount
+  is asked about before its first request, with the choices `/spend <task>`
+  gives. Cancelling spends nothing. Off by default. While it is on, the first
+  request of every prompt waits for the small model's reading (ADR-008). Covered
+  by hook tests; not checked in an interactive session.
 
 ### 0.5.2
 

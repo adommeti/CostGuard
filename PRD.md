@@ -146,12 +146,21 @@ Team reporting is out of scope (section 8).
   the pace so far, the pane, the band's plan row and the 80% notice say when. A
   rough figure, and nothing in the first tenth of a window.
 
+### 4.12 Asking before an expensive task (0.6.0)
+
+- FR-39: With `ask` set to an amount, an ordinary prompt estimated at or above
+  it is asked about before its first request: start with a limit, start on
+  Sonnet where that applies, start with no limit, or cancel. A cancelled task
+  spends nothing. Off by default.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent.
   Hooks fail open.
 - NFR-2: The small-model call has a time cap (8 seconds for sizing) and never
-  delays an ordinary prompt: it runs after the turn has started.
+  delays an ordinary prompt: it runs after the turn has started. The one
+  exception is a person who has set `ask`: their first request waits for it
+  (ADR-008).
 - NFR-3: No dependencies. No network access of its own.
 - NFR-4: The look follows the user's theme through theme colour names; no fixed
   colours in the terminal.
@@ -171,6 +180,7 @@ Team reporting is out of scope (section 8).
 | Emoji                                   | Off             |
 | Subagent cap                            | On              |
 | Notices outside the terminal            | Off             |
+| Asking before an expensive task         | Off             |
 | A task's share of the 5-hour plan limit | Off             |
 | Limits from each task's estimate        | Off             |
 

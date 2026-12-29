@@ -125,6 +125,22 @@ share one question.
 With `task auto` the limit named in the task question is the task's own, taken
 from its estimate. The question and its options are the same.
 
+### 4.1 The ask-first question
+
+With `ask` set, an ordinary prompt estimated at or above that amount is asked
+about before its first request. Header "Before it starts".
+
+```
+Cost Guard: this looks like a large code task, likely about $2.88; 80% of
+similar tasks cost under $8.40. Start it? (Under Other, type a dollar limit.)
+```
+
+Options: Start with a $N limit · Start on Sonnet, about $X ($N limit), where a
+Sonnet offer applies · Start with no limit · Cancel. They are the offer view's
+buttons (section 3.1). Cancel, or dismissing the dialog, ends the turn with
+"Cost Guard did not start this task." and spends nothing. A task started with
+`/spend <task>` is not asked again.
+
 The plan-limit question is asked only on a subscription. Its header is "Plan
 limit"; it says how much of the 5-hour limit the task has used, how full the
 limit is now and when it resets. A typed number under Other is a percentage to

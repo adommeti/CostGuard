@@ -6,7 +6,8 @@
   have since been used for reporting work (`docs/ENHANCEMENT-PLAN.md`), and
   ADR-006 for a fix to estimates, and release 0.6.0 for limits that follow
   estimates, so read this plan's releases as 0.7.0 to 0.9.0. ADR-007 has since
-  been used for plan limits, so read its ADRs as 008 to 010.
+  been used for plan limits and ADR-008 for asking before a task starts, so read
+  its ADRs as 009 to 011.
 
 ## Goal
 

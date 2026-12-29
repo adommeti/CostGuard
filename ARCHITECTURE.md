@@ -211,7 +211,8 @@ first 4,000 characters of the prompt:
   seconds. It is told to invent no facts and to leave bracketed placeholders.
 
 For ordinary prompts sizing runs after the turn has started, so it never delays
-the first request (ADR-003).
+the first request (ADR-003). With `ask` set, the first request waits for it,
+because the question it may raise is about the task's size (ADR-008).
 
 ## 11. Feedback and tips
 

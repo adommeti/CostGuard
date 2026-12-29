@@ -118,6 +118,12 @@ Added in 0.6.0, for the plan forecast: the time a 5-hour limit will be full, in
 the pane; nothing when it will last until it resets, and nothing in the first
 tenth of a window; the weekly limit, and the forecast in the 80% notice.
 
+Added in 0.6.0, for asking first: a prompt above the amount is asked about
+before its first request, having waited for the small model, and once only; one
+below it, and any prompt with the setting off, is not; cancelling spends nothing
+and is not treated as a pause at a limit; no limit, a typed limit, and the
+Sonnet offer; a `/spend` task is not asked again; the setting.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
