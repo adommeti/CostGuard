@@ -171,8 +171,11 @@ let isScanning = false;
 async function learn($: EngineInterface): Promise<void> {
   if (isScanning) return;
   isScanning = true;
-  await showPane($, { view: "note", text: "Reading your last 30 days of chats on this computer…" });
   try {
+    await showPane($, {
+      view: "note",
+      text: "Reading your last 30 days of chats on this computer…",
+    });
     const c = await loadConfig($);
     const mult = multOf(c);
     const h = await scanTranscripts($, 30);
@@ -451,7 +454,9 @@ async function resize(
       isInfo: false,
     };
   }
-  if (t) await update($, tip, () => t);
+  // The small model can answer after the task has ended. A tip for a task that is over
+  // could only be pressed to no effect.
+  if (t && (await read($, active))?.turnId === turnId) await update($, tip, () => t);
   return sized;
 }
 
@@ -613,7 +618,8 @@ async function startTask(
     ...(await planFields($, await loadConfig($))),
   };
   await update($, active, () => a);
-  await update($, panel, (): Panel => ({ view: "home", days: [] }));
+  const days = await recentDays($, 7).catch(() => []);
+  await update($, panel, (): Panel => ({ view: "home", days }));
   await $.prompt.submit({ text: o.text, asUser: true });
 }
 
@@ -1089,7 +1095,16 @@ function askOnce(fn: () => Promise<"go" | "stop">): Promise<"go" | "stop"> {
   return asking;
 }
 
-/** Toasts once a day when a budget passes 80%. */
+/** The longer budget's period, and the plan windows, that an 80% notice has been given for. */
+type Noticed = { period?: string; plans?: Record<string, string> };
+
+/** Whether two reset times name one plan window. The time can be reported a little differently each read. */
+function isSameWindow(a: string, b: string): boolean {
+  const [x, y] = [Date.parse(a), Date.parse(b)];
+  return Number.isFinite(x) && Number.isFinite(y) ? Math.abs(x - y) < 10 * 60_000 : a === b;
+}
+
+/** Toasts when a budget or a plan window passes 80%: once a day for the day, once for a longer period or a window. */
 async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
   const g = await gateOf($);
   const m = fmt(c);
@@ -1105,29 +1120,49 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
     $.ui.toast(text);
     void tell($, c, text);
   }
-  if (
-    c.period &&
-    t.period >= c.period.usd * 0.8 &&
-    t.period < c.period.usd &&
-    !said.includes("period")
-  ) {
-    said.push("period");
-    $.ui.toast(`Cost Guard: ${paceLine(t, c)}.`);
-    void tell($, c, `Cost Guard: ${paceLine(t, c)}.`);
+  if (said.length !== g.warned.length) await update($, gate, () => ({ ...g, warned: said }));
+
+  const isPeriodDue = c.period && t.period >= c.period.usd * 0.8 && t.period < c.period.usd;
+  const isPlanDue = t.plan && t.plan.percent >= 80 && t.plan.percent < 100;
+  if (!isPeriodDue && !isPlanDue) return;
+  // A week, a month or a plan window lasts longer than a day, so what has been said
+  // of one is kept in the store, not with today's answers. If the store cannot be read
+  // or written, nothing is said: better silent than said at every request.
+  const seen = await $.store.get("noticed").then(
+    (v) => (v && typeof v === "object" ? (v as Noticed) : {}),
+    () => null,
+  );
+  if (!seen) return;
+  const now = await $.clock.now();
+  const say = async (next: Noticed, text: string) => {
+    const isKept = await $.store.set("noticed", next).then(
+      () => true,
+      () => false,
+    );
+    if (!isKept) return seen;
+    $.ui.toast(text);
+    void tell($, c, text);
+    return next;
+  };
+  let kept = seen;
+  if (c.period && t.period >= c.period.usd * 0.8 && t.period < c.period.usd) {
+    const period = `${c.period.kind}:${periodDays(c.period.kind, now).days[0] ?? ""}`;
+    if (kept.period !== period)
+      kept = await say({ ...kept, period }, `Cost Guard: ${paceLine(t, c)}.`);
   }
   // A plan window nearly used up: once for each window.
   const plan = t.plan;
-  const planKey = plan ? `plan:${plan.kind}:${plan.resetsAt ?? ""}` : "";
-  if (plan && plan.percent >= 80 && plan.percent < 100 && !said.includes(planKey)) {
-    said.push(planKey);
-    const now = await $.clock.now();
-    const when = whenOf(plan.resetsAt, now);
-    const pace = paceOf(plan, now);
-    const text = `Cost Guard: the ${planName(plan.kind)} plan limit is ${plan.percent}% used${pace ? `, ${pace}` : ""}${when ? `, and resets ${when}` : ""}.`;
-    $.ui.toast(text);
-    void tell($, c, text);
+  if (plan && plan.percent >= 80 && plan.percent < 100) {
+    const was = kept.plans?.[plan.kind];
+    if (was === undefined || !isSameWindow(was, plan.resetsAt ?? "")) {
+      const when = whenOf(plan.resetsAt, now);
+      const pace = paceOf(plan, now);
+      await say(
+        { ...kept, plans: { ...kept.plans, [plan.kind]: plan.resetsAt ?? "" } },
+        `Cost Guard: the ${planName(plan.kind)} plan limit is ${plan.percent}% used${pace ? `, ${pace}` : ""}${when ? `, and resets ${when}` : ""}.`,
+      );
+    }
   }
-  if (said.length !== g.warned.length) await update($, gate, () => ({ ...g, warned: said }));
 }
 
 // ---------------------------------------------------------------- report
@@ -1267,6 +1302,8 @@ async function whyLast($: EngineInterface): Promise<string> {
 }
 
 // ---------------------------------------------------------------- settings
+
+const UNSAVED = "That could not be saved, so nothing was changed.";
 
 function settingsLine(c: Config): string {
   const m = fmt(c);
@@ -1413,7 +1450,7 @@ async function runSetup($: EngineInterface): Promise<string> {
   } catch {
     return "Setup cancelled; nothing was changed.";
   }
-  await saveConfig($, c);
+  if (!(await saveConfig($, c))) return UNSAVED;
   // Only a default that changed is passed on: the same answer again must not undo a limit raised at a pause.
   if (c.taskLimit !== was.taskLimit || c.autoLimit !== was.autoLimit) await relimitTracked($, c);
   await refreshTotals($, c).catch(() => undefined);
@@ -1496,7 +1533,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     default:
       return "Settings: task, ask, daily, weekly, monthly, plan, window, alert, discount, emoji, sizing, feedback, tips, notify. For all of how you pay, use /spend setup.";
   }
-  await saveConfig($, c);
+  if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
   await refreshTotals($, c).catch(() => undefined);
   // A share of the plan limit has nothing to act on without a subscription: say so.
@@ -1573,12 +1610,12 @@ export const register: Register = (on, options) => {
       );
     }
     if (word === "learn") {
-      await $.store.set("consent", "yes");
-      void learn($);
+      await $.store.set("consent", "yes").catch(() => undefined);
+      void learn($).catch(() => undefined);
       return say("Reading your last 30 days of chats on this computer to improve estimates.");
     }
     if (word === "forget") {
-      await $.store.set("consent", "no");
+      await $.store.set("consent", "no").catch(() => undefined);
       // Sets aside what tracked tasks taught first, so only what past chats taught is deleted.
       await loadTracked($);
       await $.store.delete("history").catch(() => undefined);
@@ -2425,7 +2462,7 @@ export const register: Register = (on, options) => {
                 hotkey="y"
                 label="Yes, learn from my chats (y)"
                 onPress={async () => {
-                  await $.store.set("consent", "yes");
+                  await $.store.set("consent", "yes").catch(() => undefined);
                   await update($, panel, (x) =>
                     x && x.view === "offer" ? { ...x, askConsent: false } : x,
                   );
@@ -2445,7 +2482,7 @@ export const register: Register = (on, options) => {
                 hotkey="x"
                 label="Not now (x)"
                 onPress={async () => {
-                  await $.store.set("consent", "no");
+                  await $.store.set("consent", "no").catch(() => undefined);
                   await update($, panel, (x) =>
                     x && x.view === "offer" ? { ...x, askConsent: false } : x,
                   );

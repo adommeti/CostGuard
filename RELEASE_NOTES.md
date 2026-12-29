@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 127 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 135 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -215,6 +215,18 @@ Listed in `TEST_STRATEGY.md` section 4.
   task from last year no longer counts the same as one from yesterday (ADR-009).
 - Fixed: an offer priced again after "Yes, learn from my chats" lost the small
   model's reading, the Sonnet offer and the rewrite. It keeps them now.
+- Fixed, seven smaller things:
+  - The 80% notice for a weekly or monthly budget, and for a plan window, came
+    again every day. It is now given once for the period or the window.
+  - A setting that could not be saved made the command fail. The reply now says
+    it could not be saved.
+  - A line in the ledger that was not a task could stop `/spend report`.
+  - `/spend learn` could refuse to run again until a reload, after a run that
+    failed to open the pane.
+  - A tip could appear for a task that had already ended.
+  - The home pane lost its seven-day line once a `/spend` task started.
+  - Around a change of clocks, the day lists could miss a day or count one
+    twice.
 
 ### 0.5.2
 

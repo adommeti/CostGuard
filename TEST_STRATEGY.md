@@ -157,6 +157,13 @@ they hold ten tasks, and every task when they do not, with the day before the
 ninety counted as old; an offer priced again after learning; a task sized for
 the chat as it was when it started.
 
+Added in 0.6.0, for seven small defects: a tip arriving after its task ended;
+`/spend learn` after a run that could not open the pane; the home pane's seven
+days after a `/spend` task starts; the weekly budget's and a plan window's 80%
+notice on a second day, and for a new window; seven different days across a
+change of clocks, which fails without the fix only in a zone that changes its
+clocks; ledger lines that are not tasks; a setting that cannot be saved.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

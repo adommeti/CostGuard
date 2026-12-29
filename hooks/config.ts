@@ -27,8 +27,12 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   return { ...DEFAULTS, ...(v && typeof v === "object" ? (v as Partial<Config>) : {}) };
 }
 
-export async function saveConfig($: EngineInterface, c: Config): Promise<void> {
-  await $.store.set("config", c);
+/** Saves the settings. False when they could not be saved: a failed write never throws into a hook. */
+export function saveConfig($: EngineInterface, c: Config): Promise<boolean> {
+  return $.store.set("config", c).then(
+    () => true,
+    () => false,
+  );
 }
 
 /** What a list-price dollar is worth to this user. */

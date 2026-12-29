@@ -52,7 +52,9 @@ export async function readJsonLines<T>($: EngineInterface, path: string): Promis
   for (const line of text.split("\n")) {
     if (!line.trim()) continue;
     try {
-      rows.push(JSON.parse(line) as T);
+      // A line that is valid JSON and not a row, such as `null` or a number, is no task.
+      const row: unknown = JSON.parse(line);
+      if (row && typeof row === "object" && !Array.isArray(row)) rows.push(row as T);
     } catch {
       // a torn line: skip it
     }
@@ -61,6 +63,16 @@ export async function readJsonLines<T>($: EngineInterface, path: string): Promis
 }
 
 // ---------------------------------------------------------------- dates
+
+/**
+ * The day `n` days before the day of `ms`. Counted from noon, so that the hour a
+ * change of clocks adds or takes away cannot skip a day or give one twice.
+ */
+export function dayBefore(ms: number, n: number): string {
+  const noon = new Date(ms);
+  noon.setHours(12, 0, 0, 0);
+  return dayOf(noon.getTime() - n * 86_400_000);
+}
 
 export function dayOf(ms: number): string {
   const d = new Date(ms);
@@ -411,11 +423,7 @@ const RECENT_ENOUGH = 10;
  * The first of the days estimates prefer to draw from: ninety dates, today among
  * them. Counted from noon, so a change of clocks cannot move it by a day.
  */
-export function recentSince(nowMs: number): string {
-  const noon = new Date(nowMs);
-  noon.setHours(12, 0, 0, 0);
-  return dayOf(noon.getTime() - (RECENT_DAYS - 1) * 86_400_000);
-}
+export const recentSince = (nowMs: number): string => dayBefore(nowMs, RECENT_DAYS - 1);
 
 // How many requests the main chat makes for a task of each size, until this
 // person's own tasks say. Judgement, as the starter figures are.
@@ -525,7 +533,7 @@ export function estimate(
 export function lastDays(days: Record<string, number>, todayMs: number, count: number): DayCost[] {
   const out: DayCost[] = [];
   for (let i = count - 1; i >= 0; i -= 1) {
-    const day = dayOf(todayMs - i * 86_400_000);
+    const day = dayBefore(todayMs, i);
     out.push({ day, usd: round2(days[day] ?? 0) });
   }
   return out;
@@ -572,7 +580,7 @@ export function projectName(path: string | undefined): string {
 
 /** Prompt-cache use over the last seven days' tasks. */
 export function cacheOf(rows: readonly LedgerRow[], nowMs: number): CacheStats {
-  const from = dayOf(nowMs - 6 * 86_400_000);
+  const from = dayBefore(nowMs, 6);
   const out: CacheStats = { read: 0, write: 0, fresh: 0, saved: 0, premium: 0 };
   for (const r of rows) {
     if (r.day < from) continue;
@@ -607,7 +615,7 @@ export function effortOf(r: LedgerRow): string {
  * the habits that would save the most. Savings are rough.
  */
 export function digestOf(rows: readonly LedgerRow[], nowMs: number): Digest {
-  const from = dayOf(nowMs - 6 * 86_400_000);
+  const from = dayBefore(nowMs, 6);
   const to = dayOf(nowMs);
   const week = rows.filter((r) => r.day >= from && r.day <= to && r.actual > 0);
   const sum = (list: readonly LedgerRow[]) => list.reduce((s, r) => s + r.actual, 0);

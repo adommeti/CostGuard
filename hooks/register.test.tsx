@@ -49,6 +49,10 @@ function world(on: any, answers: string[] = []) {
     notes: [] as string[],
     rateLimits: [] as unknown[],
     root: "/Users/me/work/billing",
+    /** The time, which a test can move. */
+    now: 1_764_000_000_000,
+    /** The pane cannot be opened. */
+    failOpen: false,
     /** A store key that cannot be written. */
     failSet: null as null | string,
     /** Something that happens while a question is open, before it is answered. */
@@ -56,6 +60,7 @@ function world(on: any, answers: string[] = []) {
   };
   on("command.register", () => ({ value: { command: "spend" } }));
   on("ui.open", (_: unknown, e: any) => {
+    if (w.failOpen) throw new Error("the pane cannot be opened");
     w.opened.push(e);
     return { value: { isPlaced: true } };
   });
@@ -81,7 +86,7 @@ function world(on: any, answers: string[] = []) {
     };
     return w.whileAsked ? w.whileAsked().then(answer) : answer();
   });
-  on("clock.now", () => ({ value: 1_764_000_000_000 }));
+  on("clock.now", () => ({ value: w.now }));
   on("session.id", () => ({ value: "s1" }));
   on("session.usage", () => ({
     value: {
@@ -2538,4 +2543,141 @@ test("a task is sized for the chat as it was when the task started", async ($, o
   // A small debug task in a fresh chat: $0.90 x 0.45. Not that and four requests at $0.08.
   expect(await ui.find({ type: "Text", text: /Estimate \$0\.41 · small debug task/ })).toBeTruthy();
   await ui.unmount();
+});
+
+// ---------------------------------------------------------------- 0.6.0: small defects
+
+const DAY = 86_400_000;
+
+test("a tip that arrives after its task has ended is not shown", async ($, on) => {
+  const w = world(on);
+  let reply: (v: any) => void = () => undefined;
+  on(
+    "model.complete",
+    () =>
+      new Promise<any>((resolve) => {
+        reply = resolve;
+      }),
+  );
+  w.store.config = { alertUsd: 0.3 };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 0);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await step($, 0);
+  await finish($);
+  // The small model answers only now: a routine task on Opus, which would earn a Sonnet tip.
+  reply({ value: { isAnswered: true, text: "docs medium clear", usage: USAGE } });
+  // Give the late reading every chance to land before looking.
+  for (let i = 0; i < 5; i += 1) {
+    await settle();
+    await $.command.run(spend("help"));
+  }
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-yes" })).toBeFalsy();
+  await band.unmount();
+});
+
+test("/spend learn can be run again after a run that could not open the pane", async ($, on) => {
+  const w = world(on);
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", () => ({ value: [] }));
+  w.failOpen = true;
+  await $.command.run(spend("learn"));
+  await settle();
+  w.failOpen = false;
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  expect((w.store.history as any)?.scannedAt).toBe(NOW);
+});
+
+test("the home pane keeps its last seven days after a /spend task starts", async ($, on) => {
+  const w = world(on);
+  w.store.spend = { days: { "2025-11-24": 6.1, "2025-11-23": 3 }, sess: { s1: 0 } };
+  await $.command.run(spend("$3 build a small script"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "limit" });
+  await ui.unmount();
+  const home = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await home.find({ type: "Text", text: /last 7 days/ })).toBeTruthy();
+  await home.unmount();
+});
+
+test("the weekly budget's 80% notice is given once in the week, not once a day", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, period: { kind: "week", usd: 10 } };
+  w.stepUsd = 4.2;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $8.40 of $10 this week
+  await finish($);
+  const said = () => w.toasts.filter((t) => t.includes("This week")).length;
+  expect(said()).toBe(1);
+  // The next day, still the same week and still between 80% and the budget.
+  w.now += DAY;
+  w.stepUsd = 0.1;
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(said()).toBe(1);
+});
+
+test("a plan window's 80% notice is given once for the window, not once a day", async ($, on) => {
+  const w = world(on);
+  w.store.config = { basis: "subscription", taskLimit: null };
+  w.stepUsd = 0.1;
+  w.rateLimits = [{ kind: "seven_day", percentUsed: 85, resetsAt: "2025-11-28T04:00:00.000Z" }];
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await finish($);
+  const said = () => w.toasts.filter((t) => t.includes("plan limit")).length;
+  expect(said()).toBe(1);
+  // The next day, the same window, reported with its reset a few seconds off.
+  w.now += DAY;
+  w.rateLimits = [{ kind: "seven_day", percentUsed: 88, resetsAt: "2025-11-28T04:00:07.000Z" }];
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  expect(said()).toBe(1);
+  // A new window is a new notice.
+  w.now += 6 * DAY;
+  w.rateLimits = [{ kind: "seven_day", percentUsed: 81, resetsAt: "2025-12-05T04:00:00.000Z" }];
+  await $.turn.start({ turnId: "t3", text: "add a small helper" });
+  await step($, 0, "t3");
+  expect(said()).toBe(2);
+});
+
+// This one bites only where clocks change. In a zone that keeps one time all year it passes
+// either way; run the suite with TZ=America/New_York to see it fail without the fix.
+test("the last seven days are seven different days across a change of clocks", async ($, on) => {
+  const w = world(on);
+  // 04:30 UTC on 2026-03-09 is half past midnight in New York, the night after clocks went forward.
+  w.now = Date.UTC(2026, 2, 9, 4, 30);
+  // A dollar a day, and five on the 8th, the short day. Stepping back 24 hours at a time
+  // from half past midnight lands on the 7th and misses it.
+  const days: Record<string, number> = {};
+  for (let d = 1; d <= 9; d += 1) days[`2026-03-0${d}`] = d === 8 ? 5 : 1;
+  w.store.spend = { days, sess: { s1: 0 } };
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // The 3rd to the 9th: six days at $1.00 and the 8th at $5.00.
+  expect(await ui.find({ type: "Text", text: /last 7 days · \$11\.00/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("lines in the ledger that are not tasks are passed over", async ($, on) => {
+  world(on);
+  const lines = ["null", "42", '"a string"', "[1, 2]", logged({ actual: 2.4, tier: "opus" })];
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${lines.join("\n")}\n` });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /\$2\.40 over 1 tasks/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a setting that cannot be saved is reported, not thrown", async ($, on) => {
+  const w = world(on);
+  w.failSet = "config";
+  const out = await $.command.run(spend("set daily 25"));
+  expect(out.text).toContain("could not be saved");
+  w.failSet = "consent";
+  const gone = await $.command.run(spend("forget"));
+  expect(gone.text).toContain("will not read past chats");
 });
