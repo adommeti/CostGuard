@@ -354,7 +354,8 @@ Listed in `TEST_STRATEGY.md` section 4.
   This reads one more file than before, the project's `.git/HEAD`, and nothing
   else of the repository; `SECURITY_AND_PRIVACY.md` section 2 says so. With
   `prompts` off no branch is logged. Covered by hook tests against a mocked
-  folder; not checked against a real repository in a session.
+  folder, and run once against a real repository (`claude -p`, the mod loaded
+  from its folder) on 2026-12-29, where the task's line carried its branch.
 
 ### 0.5.2
 
