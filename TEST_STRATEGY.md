@@ -214,7 +214,9 @@ zones for this change.
 
 Added in 0.6.0, for the daily budget's notice: given once at 80%, with the day
 kept in the store; not given again where another session gave it; given again
-the next day.
+the next day; another session marking the same notice, or a different one,
+between this session's read and its write. The test store carries versions for
+this, as the engine's does.
 
 ## 4. Known gaps in automated coverage
 

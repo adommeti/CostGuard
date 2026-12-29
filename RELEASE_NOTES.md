@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 189 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 191 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -303,7 +303,9 @@ Listed in `TEST_STRATEGY.md` section 4.
   month ended. The pane, the pace, the 80% notice and the pause at the budget
   all read low by a day's spend. Seen on a real clock set to March 2026.
 - Fixed: the notice that today has reached 80% of the daily budget was given
-  again in each new session that day. It is given once a day.
+  again in each new session that day. It is given once a day. Two sessions that
+  reach a notice at the same moment now give it once between them, for every
+  kind of notice.
 
 ### 0.5.2
 

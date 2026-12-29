@@ -59,11 +59,23 @@ function world(on: any, answers: string[] = []) {
     failSet: null as null | string,
     /** A store key that cannot be read. */
     failGet: null as null | string,
+    /** How many times each store key has been written, as the engine's versions count. */
+    versions: {} as Record<string, number>,
+    /** What another session does, once, just after this one has read a store key with its version. */
+    afterVersionedGet: null as null | (() => void),
+    /** Writes a store key as another session would. */
+    put(key: string, value: unknown) {
+      w.versions[key] = versionOf(key) + 1;
+      w.store[key] = value;
+    },
     /** Something that happens while a question is open, before it is answered. */
     whileAsked: null as null | (() => Promise<void>),
     /** A prompt the mod sends is refused. */
     dropSubmit: false,
   };
+  // A key a test set directly stands at version 1; one never set, at 0.
+  const versionOf = (key: string): number =>
+    w.versions[key] ?? (w.store[key] === undefined ? 0 : 1);
   on("command.register", () => ({ value: { command: "spend" } }));
   on("ui.open", (_: unknown, e: any) => {
     if (w.failOpen) throw new Error("the pane cannot be opened");
@@ -104,12 +116,21 @@ function world(on: any, answers: string[] = []) {
   }));
   on("store.get", (_: unknown, e: any) => {
     if (e.key === w.failGet) throw new Error("the store cannot be read");
-    return { value: w.store[e.key] };
+    if (!e.isVersioned) return { value: w.store[e.key] };
+    const read = { value: w.store[e.key], version: versionOf(e.key) };
+    const then = w.afterVersionedGet;
+    w.afterVersionedGet = null;
+    then?.();
+    return read;
   });
   on("store.set", (_: unknown, e: any) => {
     if (e.key === w.failSet) throw new Error("the store cannot be written");
+    const at = versionOf(e.key);
+    if (e.ifVersion !== undefined && e.ifVersion !== at)
+      return { value: { isSet: false, version: at } };
+    w.versions[e.key] = at + 1;
     w.store[e.key] = e.value;
-    return { value: undefined };
+    return { value: e.ifVersion === undefined ? undefined : { isSet: true, version: at + 1 } };
   });
   on("store.delete", (_: unknown, e: any) => {
     delete w.store[e.key];
@@ -3671,4 +3692,27 @@ test("a daily notice another session gave today is not given again", async ($, o
   await $.turn.start({ turnId: "t2", text: "add a small helper" });
   await step($, 0, "t2");
   expect(dailyNotices(w).length).toBe(1);
+});
+
+test("two sessions reaching 80% of the day together give the notice once", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10 };
+  w.stepUsd = 8;
+  // The other session marks the notice as given between this one's read and its write.
+  w.afterVersionedGet = () => w.put("noticed", { day: "2025-11-24" });
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(dailyNotices(w).length).toBe(0);
+});
+
+test("a notice marked while another session marks a different one keeps both marks", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, dailyBudget: 10 };
+  w.stepUsd = 8;
+  // The other session has just given the week's notice.
+  w.afterVersionedGet = () => w.put("noticed", { period: "week:2025-11-24" });
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(dailyNotices(w).length).toBe(1);
+  expect(w.store.noticed).toEqual({ period: "week:2025-11-24", day: "2025-11-24" });
 });

@@ -1298,67 +1298,100 @@ function isSameWindow(a: string, b: string): boolean {
 }
 
 /**
+ * Marks a notice as given, in the store every session shares, and says whether
+ * this session is the one to give it. The mark is written only if nobody has
+ * written since it was read, so two sessions that are due together do not both
+ * give the notice, and neither loses the other's mark. Where the store cannot be
+ * read or written, nothing is given: better silent than said at every request.
+ */
+async function claimNotice(
+  $: EngineInterface,
+  isDue: (seen: Noticed) => boolean,
+  mark: (seen: Noticed) => Noticed,
+): Promise<boolean> {
+  for (let tries = 0; tries < 3; tries += 1) {
+    const held = await $.store.get("noticed", { isVersioned: true }).catch(() => null);
+    if (!held) return false;
+    const seen = held.value && typeof held.value === "object" ? (held.value as Noticed) : {};
+    if (!isDue(seen)) return false;
+    const kept = await $.store
+      .set("noticed", mark(seen), { ifVersion: held.version })
+      .catch(() => null);
+    if (!kept) return false;
+    if (kept.isSet) return true;
+  }
+  return false;
+}
+
+/**
  * Toasts when a budget or a plan window passes 80%, or a day runs far past the
  * usual: once for the day, the longer period or the window, whichever session
- * sees it.
+ * sees it. A day's spend, a week, a month and a plan window are all shared by
+ * every session open, so what has been said is kept in the store.
  */
 async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
   const m = fmt(c);
-  const isDayDue =
-    c.dailyBudget !== null && t.today >= c.dailyBudget * 0.8 && t.today < c.dailyBudget;
-  const isPeriodDue = c.period && t.period >= c.period.usd * 0.8 && t.period < c.period.usd;
-  const isPlanDue = t.plan && t.plan.percent >= 80 && t.plan.percent < 100;
-  // A day running well past what is usual for this person, with or without a budget.
-  const isUnusual =
-    c.tips && t.usualDay !== null && t.today >= c.alertUsd && t.today > t.usualDay * UNUSUAL_DAY;
-  if (!isDayDue && !isPeriodDue && !isPlanDue && !isUnusual) return;
-  // A week, a month or a plan window lasts longer than a day, and a day's spend is
-  // shared by every session open in it, so what has been said of one is kept in the
-  // store, not with this session's answers. If the store cannot be read
-  // or written, nothing is said: better silent than said at every request.
-  const seen = await $.store.get("noticed").then(
-    (v) => (v && typeof v === "object" ? (v as Noticed) : {}),
-    () => null,
-  );
-  if (!seen) return;
-  const now = await $.clock.now();
-  let kept = seen;
-  const say = async (next: Noticed, text: string) => {
-    const isKept = await $.store.set("noticed", next).then(
-      () => true,
-      () => false,
-    );
-    if (!isKept) return kept;
+  const say = (text: string) => {
     $.ui.toast(text);
     void tell($, c, text);
-    return next;
   };
-  if (isDayDue && c.dailyBudget !== null && kept.day !== t.day)
-    kept = await say(
-      { ...kept, day: t.day },
-      `Cost Guard: today is at ${m(t.today)} of the ${m(c.dailyBudget)} daily budget.`,
-    );
-  if (isUnusual && t.usualDay !== null && kept.unusual !== t.day)
-    kept = await say(
-      { ...kept, unusual: t.day },
+  const { day } = t;
+  if (
+    c.dailyBudget !== null &&
+    t.today >= c.dailyBudget * 0.8 &&
+    t.today < c.dailyBudget &&
+    (await claimNotice(
+      $,
+      (n) => n.day !== day,
+      (n) => ({ ...n, day }),
+    ))
+  )
+    say(`Cost Guard: today is at ${m(t.today)} of the ${m(c.dailyBudget)} daily budget.`);
+
+  // A day running well past what is usual for this person, with or without a budget.
+  if (
+    c.tips &&
+    t.usualDay !== null &&
+    t.today >= c.alertUsd &&
+    t.today > t.usualDay * UNUSUAL_DAY &&
+    (await claimNotice(
+      $,
+      (n) => n.unusual !== day,
+      (n) => ({ ...n, unusual: day }),
+    ))
+  )
+    say(
       `Cost Guard: today is at about ${m(t.today)}, more than twice a usual day for you (about ${m(t.usualDay)}).`,
     );
+
+  const now = await $.clock.now();
   if (c.period && t.period >= c.period.usd * 0.8 && t.period < c.period.usd) {
     const period = `${c.period.kind}:${periodDays(c.period.kind, now).days[0] ?? ""}`;
-    if (kept.period !== period)
-      kept = await say({ ...kept, period }, `Cost Guard: ${paceLine(t, c)}.`);
+    if (
+      await claimNotice(
+        $,
+        (n) => n.period !== period,
+        (n) => ({ ...n, period }),
+      )
+    )
+      say(`Cost Guard: ${paceLine(t, c)}.`);
   }
+
   // A plan window nearly used up: once for each window.
   const plan = t.plan;
   if (plan && plan.percent >= 80 && plan.percent < 100) {
     // With no reset time to tell one window from the next, the day stands in for it.
     const window = plan.resetsAt ?? `day:${dayOf(now)}`;
-    const was = kept.plans?.[plan.kind];
-    if (was === undefined || !isSameWindow(was, window)) {
+    const isNew = (n: Noticed) => {
+      const was = n.plans?.[plan.kind];
+      return was === undefined || !isSameWindow(was, window);
+    };
+    if (
+      await claimNotice($, isNew, (n) => ({ ...n, plans: { ...n.plans, [plan.kind]: window } }))
+    ) {
       const when = whenOf(plan.resetsAt, now);
       const pace = paceOf(plan, now);
-      await say(
-        { ...kept, plans: { ...kept.plans, [plan.kind]: window } },
+      say(
         `Cost Guard: the ${planName(plan.kind)} plan limit is ${plan.percent}% used${pace ? `, ${pace}` : ""}${when ? `, and resets ${when}` : ""}.`,
       );
     }
