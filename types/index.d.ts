@@ -181,6 +181,8 @@ export type Nudge = {
   p50: number;
   kind: TaskKind;
   day: string;
+  /** The size, model family and effort the task was learned under, where each is known. */
+  learned: { size?: Size; tier?: string; effort?: string };
 };
 
 /** A cost-saving tip shown in the band. Info tips only inform; the others offer a switch. */

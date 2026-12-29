@@ -186,10 +186,17 @@ export async function addSample($: EngineInterface, s: Sample, times = 1): Promi
   await $.store.set(TRACKED_KEY, [...tracked, ...more].slice(-MAX_SAMPLES));
 }
 
-/** Takes back the latest sample of this cost: the person said the task was a one-off. */
-export async function dropSample($: EngineInterface, usd: number, day: string): Promise<void> {
+/** Takes back the latest sample of this kind and cost: the person said the task was a one-off. */
+export async function dropSample(
+  $: EngineInterface,
+  kind: TaskKind,
+  usd: number,
+  day: string,
+): Promise<void> {
   const tracked = await loadTracked($);
-  const at = tracked.findLastIndex((s) => s.day === day && Math.abs(s.usd - usd) < 0.00005);
+  const at = tracked.findLastIndex(
+    (s) => s.kind === kind && s.day === day && Math.abs(s.usd - usd) < 0.00005,
+  );
   if (at >= 0)
     await $.store.set(
       TRACKED_KEY,
@@ -437,12 +444,12 @@ export function estimate(
     basis = `${hit.costs.length} of your past ${hit.label}`;
   } else if (all.length >= 10) {
     // Too few tasks of this kind: scale the starter shape by your overall spend.
+    // Both halves are then in the person's own dollars, so recent tasks do not correct them again.
     const ratio = quantile(all, 0.5) / STARTER.other.p50;
     p50 =
       (STARTER[kind].p50 * Math.min(Math.max(ratio, 0.2), 5) * 0.5 + quantile(all, 0.5) * 0.5) *
-      sizeFactor *
-      bias;
-    p80 = Math.max(p50 * 1.5, quantile(all, 0.8) * sizeFactor * bias);
+      sizeFactor;
+    p80 = Math.max(p50 * 1.5, quantile(all, 0.8) * sizeFactor);
     basis = `${all.length} of your past tasks (few were ${kind})`;
   } else {
     const t = (tier ? TIER_FACTOR[tier] : undefined) ?? 1;

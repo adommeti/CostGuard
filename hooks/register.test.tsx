@@ -867,3 +867,188 @@ test("the pane asks for the keyboard, and every button in it has a key", async (
   expect((await offer.find({ type: "Button", key: "cancel" }))?.props.hotkey).toBe("c");
   await offer.unmount();
 });
+
+// ---------------------------------------------------------------- 0.5.2: estimates and settings
+
+test("an estimate blended from the person's own tasks is not corrected a second time", async ($, on) => {
+  const w = world(on);
+  // Recent tasks ran at twice their estimates. Starter figures are corrected by that: debug $0.90 x 2.
+  w.store.calib = { ratios: [2, 2, 2, 2, 2] };
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $1.80");
+  // Ten past tasks at $0.30, none of them debug: the estimate is now half the debug starter
+  // figure ($0.90) and half the person's own median ($0.30), which is $0.60 and already theirs.
+  w.store.samples = Array.from({ length: 10 }, () => ({
+    kind: "research",
+    usd: 0.3,
+    day: "2025-11-20",
+  }));
+  expect((await $.command.run(spend("fix the failing login test"))).text).toContain("about $0.60");
+});
+
+test('"Task ran away" takes nothing out of what was learned', async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  disk(on);
+  w.store.config = { taskLimit: 3 };
+  // Another code task that happened to cost $2.40 today.
+  w.store.samples = [{ kind: "code", usd: 2.4, day: "2025-11-24" }];
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $2.40 of $3: the next would pass it
+  await step($, 2); // asked, and stopped
+  await finish($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  await band.press({ key: "fb-ran" });
+  await band.unmount();
+  // A paused task was never a sample, so it has none to take back.
+  expect((w.store.samples as any).length).toBe(1);
+});
+
+test('"Bigger than usual" takes back that task, not another kind that cost the same', async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the bug" }); // debug: 80% figure $2.80
+  for (let i = 0; i < 5; i += 1) await step($, i); // $6.00
+  await finish($);
+  // Another session finishes a research task at the same cost before the question is answered.
+  w.store.samples = [
+    ...(w.store.samples as any[]),
+    { kind: "research", usd: 6, day: "2025-11-24" },
+  ];
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  await band.press({ key: "fb-one" });
+  await band.unmount();
+  expect((w.store.samples as any).map((s: any) => s.kind)).toEqual(["research"]);
+});
+
+test('"Estimate was off" repeats the task as it was learned: size, model and effort', async ($, on) => {
+  const w = world(on);
+  disk(on);
+  on("model.complete", () => ({
+    value: { isAnswered: true, text: "debug small clear", usage: USAGE },
+  }));
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the failing login test" });
+  await settle();
+  // A small debug task: 80% figure $2.80 x 0.45 = $1.26. Five requests cost $6.00.
+  for (let i = 0; i < 5; i += 1) {
+    const e = { turnId: "t1", index: i, model: "opus", effort: "high", messageCount: 1 };
+    for await (const c of $.turn.step(e as never)) void c;
+  }
+  await finish($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  await band.press({ key: "fb-off" });
+  await band.unmount();
+  const one = {
+    kind: "debug",
+    usd: 6,
+    day: "2025-11-24",
+    size: "small",
+    tier: "opus",
+    effort: "high",
+  };
+  expect(w.store.samples).toEqual([one, one, one]);
+});
+
+test("a task started on Sonnet is learned as a Sonnet task", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  on("model.complete", () => ({
+    value: { isAnswered: true, text: "docs small clear", usage: USAGE },
+  }));
+  // A first request shows that the chat runs on Opus.
+  const first = { turnId: "t0", index: 0, model: "opus", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+  await $.command.run(spend("write a short note about the release"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  await ui.press({ key: "alt" }); // "Start on Sonnet"
+  await ui.unmount();
+  await $.turn.start({ turnId: "t1", text: "write a short note about the release" });
+  await step($, 0); // the chat asks for Opus; the request goes out on Sonnet
+  await finish($);
+  expect(w.models.at(-1)).toBe("sonnet");
+  expect((w.store.samples as any).at(-1).tier).toBe("sonnet");
+});
+
+test("a task that changed model part-way is learned under neither model", async ($, on) => {
+  const w = world(on, ["Finish on Sonnet (+$1.50)"]);
+  const d = disk(on);
+  w.store.config = { taskLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "build a small script" });
+  await step($, 0);
+  await step($, 1);
+  await step($, 2); // asked at $2.40 of $3: the rest runs on Sonnet
+  await finish($);
+  expect(w.models).toEqual(["opus", "opus", "sonnet"]);
+  // Two requests on Opus and one on Sonnet cost what neither model alone would have.
+  const learned = (w.store.samples as any).at(-1);
+  expect(learned.usd).toBe(3.6);
+  expect(learned.tier).toBe(undefined);
+  // The log still says where it started and where it went.
+  expect(d.ledger).toContain('"tier":"opus"');
+  expect(d.ledger).toContain('"handed":"sonnet"');
+});
+
+test("a task that changed effort part-way is learned under neither effort", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  on("model.complete", () => ({
+    value: { isAnswered: true, text: "code small clear", usage: USAGE },
+  }));
+  w.store.config = { alertUsd: 0.01 };
+  w.stepUsd = 0.1;
+  const main = (index: number) => ({
+    turnId: "t1",
+    index,
+    model: "sonnet",
+    effort: "max",
+    messageCount: 1,
+  });
+  // A first request shows that the chat runs on Sonnet at max effort.
+  const first = { turnId: "t0", index: 0, model: "sonnet", effort: "max", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  for await (const c of $.turn.step(main(0) as never)) void c; // sent at max effort
+  let band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  for (let i = 0; i < 50 && !(await band.find({ type: "Button", key: "tip-yes" })); i += 1) {
+    await band.unmount();
+    await settle();
+    band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  }
+  await band.press({ key: "tip-yes" }); // "Use medium effort"
+  await band.unmount();
+  for await (const c of $.turn.step(main(1) as never)) void c; // sent at medium effort
+  await finish($);
+  expect(w.efforts).toEqual(["max", "max", "medium"]);
+  expect((w.store.samples as any).at(-1).effort).toBe(undefined);
+});
+
+test("turning off the longer budget that is not set leaves the other alone", async ($, on) => {
+  const w = world(on);
+  await $.command.run(spend("set monthly 400"));
+  const out = await $.command.run(spend("set weekly off"));
+  expect(out.text).toContain("No weekly budget is set");
+  expect((w.store.config as any).period).toEqual({ kind: "month", usd: 400 });
+  await $.command.run(spend("set monthly off"));
+  expect((w.store.config as any).period).toBe(null);
+});
+
+test("an on/off setting takes only on or off", async ($, on) => {
+  const w = world(on);
+  await $.command.run(spend("set emoji on"));
+  const out = await $.command.run(spend("set emoji banana"));
+  expect(out.text).toContain("on or off");
+  expect((w.store.config as any).emoji).toBe(true);
+  await $.command.run(spend("set emoji off"));
+  expect((w.store.config as any).emoji).toBe(false);
+});
+
+test("the welcome says how cost is counted and whether there is a task limit", async ($, on) => {
+  const w = world(on);
+  folder(on);
+  w.store.config = { basis: "subscription", taskLimit: null };
+  await start($);
+  const hello = w.toasts.find((t) => t.startsWith("Cost Guard is on")) ?? "";
+  expect(hello).toContain("subscription");
+  expect(hello).toContain("no task limit");
+});

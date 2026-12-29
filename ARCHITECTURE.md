@@ -84,7 +84,9 @@ A task is one main-chat turn.
 4. **Watch.** After each request, spend and totals are updated.
 5. **Finish.** `turn.complete` logs the actual cost (session cost now minus
    baseline), adds a history sample unless the task was paused, and decides
-   whether to ask for feedback or show a context tip.
+   whether to ask for feedback or show a context tip. The sample is filed under
+   the model family and effort the task ran on, or under neither where one
+   changed part-way (ADR-006).
 
 ## 7. The limit gate
 
@@ -171,8 +173,10 @@ an 80th-percentile figure (`p80`).
 3. **Size.** When the matched group ignores size, figures are scaled: small
    ×0.45, medium ×1, large ×2.4. Without a small-model reading, long prompts are
    scaled up instead.
-4. **Calibration.** Blended and starter estimates are multiplied by the median
-   of the last 20 actual-to-estimate ratios, kept between 0.5 and 2.
+4. **Calibration.** Starter estimates are multiplied by the median of the last
+   20 actual-to-estimate ratios, kept between 0.5 and 2. Matched and blended
+   estimates are not: they are already built from the person's own costs
+   (ADR-006).
 
 The suggested limit is the 80% figure plus a quarter, rounded up to the next
 $0.50, and at least $0.50.
@@ -196,10 +200,11 @@ the first request (ADR-003).
 - **Feedback question:** raised when the actual cost is over twice the 80%
   figure (and at least $0.50), under a quarter of the likely figure (when that
   was at least $0.50), or the task was paused.
-- **Answers:** "Bigger than usual", "Smaller than usual" and "Task ran away"
-  remove that task's sample. "Estimate was off" adds it twice more. "Limit was
-  too low", and any limit raise at a pause, count toward a one-time suggestion
-  to raise the default after three.
+- **Answers:** "Bigger than usual" and "Smaller than usual" remove that task's
+  sample. "Task ran away" removes nothing: a paused task was never a sample.
+  "Estimate was off" adds the task's sample twice more, with its size, model
+  family and effort. "Limit was too low", and any limit raise at a pause, count
+  toward a one-time suggestion to raise the default after three.
 - **Tips:** a Sonnet or medium-effort offer after sizing; a context note when a
   task spent 40% or more of its cost re-reading a chat of 150K tokens or more; a
   cache note when a request on a chat of 60K tokens or more wrote at least 60%

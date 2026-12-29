@@ -1,9 +1,9 @@
 # Release Notes
 
-## 0.5.1 — Pre-release
+## 0.5.2 — Pre-release
 
-Cost Guard 0.5.1 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 31 hook tests, validation and formatting checks. It has
+Cost Guard 0.5.2 is a **pre-1.0 release**. It is feature-complete against
+`PRD.md` and passes its 41 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -105,6 +105,29 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 ## What changed in this release
 
+### 0.5.2
+
+Fixes to estimates, to what is learned, and to settings. No new features. Each
+fix has a hook test; none has been checked in an interactive session.
+
+- An estimate for a kind of task with little history is a blend of starter
+  figures and your own typical cost. It was then multiplied by the correction
+  from recent tasks as well, and ran high. It is no longer multiplied (ADR-006).
+- "Task ran away" no longer removes a sample. A paused task was never learned
+  from, so the answer could only remove another task that cost the same that
+  day. "Bigger than usual" and "Smaller than usual" now take back a task of the
+  same kind only.
+- "Estimate was off" repeats the task with its size, model and effort, so it
+  counts in the closest matches and not only among all tasks of its kind.
+- A task is learned under the model and effort it ran on. A task started on
+  Sonnet used to be learned as one on the chat's own model. A task that changed
+  model or effort part-way is learned under neither.
+- `/spend set weekly off` no longer removes a monthly budget, nor the reverse.
+- `emoji`, `sizing`, `feedback`, `tips` and `notify` take only `on` or `off`. A
+  mistyped value used to turn the setting off.
+- The welcome note names the cost basis in use, and says so when there is no
+  task limit.
+
 ### 0.5.1
 
 - Fixed: the pane's buttons could not be pressed in a terminal. The pane opened
@@ -199,6 +222,9 @@ test; none has been checked in an interactive session.
 Settings, totals and history carry over between versions. Session state from an
 older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
+
+From 0.5.1 to 0.5.2: nothing to do. Tasks already learned under the wrong model
+stay as they are. A feedback question on screen during the upgrade is dropped.
 
 From 0.4.1 to 0.5.0: nothing to do. Ledger rows gain optional fields (`project`,
 `cacheRead`, `cacheWrite`, `fresh`, `saved`, `premium`); older rows are read as
