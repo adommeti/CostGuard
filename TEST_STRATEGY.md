@@ -88,6 +88,12 @@ while it is open; a fixed limit is not replaced when the setting is turned on
 during sizing; the setting turns on and off; raising limits does not suggest a
 higher fixed limit.
 
+Added in 0.6.0, for a running task's limit: `/spend limit` raises it, lowers it
+and removes it; with no task, and with other words after it; a limit set by hand
+stands when the task is sized later; raising by hand counts toward the low-limit
+suggestion; `/spend set task` applies to a tracked task that is running and
+leaves a `/spend` task's own limit.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

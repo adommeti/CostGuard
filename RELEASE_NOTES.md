@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 48 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 56 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -117,6 +117,10 @@ Listed in `TEST_STRATEGY.md` section 4.
   the 80% figure rounded up to the next $0.50, in place of one limit for every
   task. A small task is caught early and a large one is not interrupted at $5.
   Off by default. Covered by hook tests; not checked in an interactive session.
+- `/spend limit <amount>` changes the limit of the task that is running, without
+  waiting for the pause question; `off` removes it. `/spend set task <amount>`
+  now applies to a tracked task that is running as well as to later ones.
+  Covered by hook tests; not checked in an interactive session.
 
 ### 0.5.2
 
