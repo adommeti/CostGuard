@@ -96,7 +96,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-6" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-15" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-16" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
@@ -665,6 +665,8 @@ function taskOf(
     minuteAllow: null,
     sent: 0,
     unanswered: null,
+    wrapUp: 0,
+    isWrapped: false,
     cacheRead: 0,
     cacheWrite: 0,
     fresh: 0,
@@ -823,6 +825,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     actual,
     isStopped: a.isStopped,
     ...(a.isStopped && a.stoppedBy ? { stoppedBy: a.stoppedBy } : {}),
+    ...(a.isWrapped ? { wrapped: true } : {}),
     ...(isAborted ? { isAborted: true } : {}),
     isExplicit: a.isExplicit,
     ...(a.size ? { size: a.size } : {}),
@@ -943,11 +946,13 @@ type Verdict =
   | { kind: "steps"; used: number; more: number }
   | { kind: "minutes"; used: number; allow: number; more: number };
 
-/** Whether the next model request may go, and if not, which limit is in the way. */
-async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
+/** Whether the next model request may go, and if not, which limit is in the way. `isMain`: the request is the main chat's. */
+async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promise<Verdict> {
   const a = await read($, active);
   if (a) {
-    if (a.isStopped) return { kind: "stopped" };
+    // A task told to wrap up is stopped but for the main chat's last few requests,
+    // which are let through whatever limit stands: they were asked for.
+    if (a.isStopped) return a.wrapUp > 0 && isMain ? { kind: "ok" } : { kind: "stopped" };
     const spent = await spentOf($, c, a);
     // The next request will cost about what the last one did.
     if (a.limit !== null && spent + Math.max(a.lastStep, 0.005) >= a.limit)
@@ -1001,6 +1006,33 @@ async function verdictOf($: EngineInterface, c: Config): Promise<Verdict> {
       return { kind: "period", total: t.period, budget: c.period.usd };
   }
   return { kind: "ok" };
+}
+
+/**
+ * Once told to wrap up, the main chat may make this many more requests: the one
+ * that was being held, and one more. An instruction put into a running turn
+ * arrives at its next step, which may be either.
+ */
+const WRAP_UP_REQUESTS = 2;
+
+const WRAP_UP =
+  "Cost Guard: this task has reached its limit and is being stopped. Make no more tool calls. Reply now with a short summary of what is done, what is not, and the next step.";
+const WRAP_UP_CHOICE = { id: "wrap" as const, label: "Wrap up" };
+const NO_WRAP_UP = "Cost Guard could not ask for a summary, so the task was stopped as it stood.";
+
+/**
+ * Tells the turn that is running to say where it got to, and lets the main chat
+ * make the requests that takes. The task is stopped at its limit from here: it
+ * is logged as that even if the model then ends the turn by itself. False when
+ * the instruction could not be sent, and then nothing is changed.
+ */
+async function wrapUp($: EngineInterface, stoppedBy: StopCause): Promise<boolean> {
+  const sent = await $.prompt.submit({ text: WRAP_UP, wait: false }).catch(() => null);
+  if (!sent || sent.drop !== undefined) return false;
+  await update($, active, (x) =>
+    x ? { ...x, isStopped: true, stoppedBy, wrapUp: WRAP_UP_REQUESTS, isWrapped: true } : x,
+  );
+  return true;
 }
 
 /** One answer a question offers: what it means, and how it is worded. */
@@ -1103,7 +1135,7 @@ async function resolveGate(
       `Cost Guard: this task has used about ${m(v.spent)} of its ${m(v.limit)} limit, and the next step would pass it. How should it continue? (Under Other, type a dollar amount to add.)`,
       [
         { id: "add1", label: "Add $1" },
-        { id: "double", label: "Double the limit" },
+        WRAP_UP_CHOICE,
         isCheap
           ? { id: "add5", label: "Add $5" }
           : { id: "sonnet", label: `Finish on Sonnet (+${m(bump)})` },
@@ -1119,9 +1151,8 @@ async function resolveGate(
           : ans?.id === null
             ? typedAmount(ans.typed)
             : null;
-    if (ans?.id === "double") {
-      await update($, active, (x) => (x ? { ...x, limit: round2((x.limit ?? v.limit) * 2) } : x));
-      await noteLowLimit($).catch(() => undefined);
+    if (ans?.id === "wrap") {
+      if (!(await wrapUp($, stoppedBy))) return stop(NO_WRAP_UP);
     } else if (ans?.id === "sonnet") {
       await update($, active, (x) =>
         x ? { ...x, limit: round2((x.limit ?? v.limit) + bump), model: "sonnet" } : x,
@@ -1150,13 +1181,16 @@ async function resolveGate(
       `Cost Guard: this task has used about ${v.used}% of your 5-hour plan limit, past the ${v.allow}% allowed for one task. The limit is now ${v.percent}% used${when ? ` and resets ${when}` : ""}. How should it continue? (Under Other, type a percentage to allow.)`,
       [
         { id: "more" as const, label: `Allow another ${step}%` },
+        WRAP_UP_CHOICE,
         ...(isCheap ? [] : [{ id: "sonnet" as const, label: "Finish on Sonnet" }]),
         { id: "stop" as const, label: "Stop the task" },
       ],
       "Plan limit",
     );
     const add = ans?.id === "more" ? step : ans?.id === null ? typedAmount(ans.typed) : null;
-    if (ans?.id === "sonnet") {
+    if (ans?.id === "wrap") {
+      if (!(await wrapUp($, stoppedBy))) return stop(NO_WRAP_UP);
+    } else if (ans?.id === "sonnet") {
       // A hand-off with no headroom would pause again at once.
       const room = Math.max(1, Math.round(step / 2));
       await update($, active, (x) =>
@@ -1184,10 +1218,12 @@ async function resolveGate(
       `Cost Guard: this task ${so}. How should it continue? (Under Other, type how many more ${unit} to allow.)`,
       [
         { id: "more", label: `Allow another ${v.more} ${unit}` },
+        WRAP_UP_CHOICE,
         { id: "stop", label: "Stop the task" },
       ],
       isSteps ? "Request limit" : "Time limit",
     );
+    if (ans?.id === "wrap") return (await wrapUp($, stoppedBy)) ? "go" : stop(NO_WRAP_UP);
     const typed = ans?.id === null ? typedAmount(ans.typed) : null;
     const add =
       ans?.id === "more" ? v.more : typed === null ? null : Math.max(1, Math.round(typed));
@@ -2114,7 +2150,7 @@ export const register: Register = (on, options) => {
       (await askFirst($, c, e.turnId, e.model, typeof e.effort === "string" ? e.effort : null)) ===
         "stop";
     for (let asks = 0; !isHalted; asks += 1) {
-      const v = await verdictOf($, c);
+      const v = await verdictOf($, c, e.agentId === undefined);
       if (v.kind === "ok") break;
       if (v.kind === "stopped") isHalted = true;
       else if (asks < 4) isHalted = (await askOnce(() => resolveGate($, c, v, e.model))) === "stop";
@@ -2150,7 +2186,10 @@ export const register: Register = (on, options) => {
     }
 
     // This request is going out: count it now, before it is answered.
-    await update($, active, (x) => (x ? { ...x, sent: x.sent + 1 } : x));
+    const isMain = e.agentId === undefined;
+    await update($, active, (x) =>
+      x ? { ...x, sent: x.sent + 1, wrapUp: isMain ? Math.max(0, x.wrapUp - 1) : x.wrapUp } : x,
+    );
     let a = await read($, active);
     if (e.agentId === undefined) {
       // What the main chat runs on, for matching this task to past ones.

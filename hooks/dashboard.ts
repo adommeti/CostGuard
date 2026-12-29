@@ -8,18 +8,21 @@ type Money = (n: number) => string;
 
 export function resultOf(t: Report["tasks"][number]): string {
   if (t.isStopped && t.stoppedBy === "cancelled") return "not started";
-  if (t.isStopped)
-    return t.stoppedBy === "day"
-      ? "paused at daily budget"
-      : t.stoppedBy === "period"
-        ? "paused at longer budget"
-        : t.stoppedBy === "plan"
-          ? "paused at plan limit"
-          : t.stoppedBy === "steps"
-            ? "paused at request limit"
-            : t.stoppedBy === "minutes"
-              ? "paused at time limit"
-              : "paused at limit";
+  if (t.isStopped) {
+    const at =
+      t.stoppedBy === "day"
+        ? "paused at daily budget"
+        : t.stoppedBy === "period"
+          ? "paused at longer budget"
+          : t.stoppedBy === "plan"
+            ? "paused at plan limit"
+            : t.stoppedBy === "steps"
+              ? "paused at request limit"
+              : t.stoppedBy === "minutes"
+                ? "paused at time limit"
+                : "paused at limit";
+    return t.wrapped ? `${at}, wrapped up` : at;
+  }
   return t.isAborted ? "cut short" : "finished";
 }
 

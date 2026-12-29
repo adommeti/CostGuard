@@ -86,6 +86,8 @@ function world(on: any, answers: string[] = []) {
     whileAsked: null as null | (() => Promise<void>),
     /** A prompt the mod sends is refused. */
     dropSubmit: false,
+    /** Every prompt the mod has sent. */
+    submitted: [] as { text: string; wait?: boolean }[],
   };
   // A key a test set directly stands at version 1; one never set, at 0.
   const versionOf = (key: string): number =>
@@ -158,9 +160,10 @@ function world(on: any, answers: string[] = []) {
     delete w.store[e.key];
     return { value: undefined };
   });
-  on("prompt.submit", (_: unknown, e: any) =>
-    w.dropSubmit ? { drop: "refused" } : { text: e.text },
-  );
+  on("prompt.submit", (_: unknown, e: any) => {
+    w.submitted.push({ text: String(e.text), wait: e.wait });
+    return w.dropSubmit ? { drop: "refused" } : { text: e.text };
+  });
   on("turn.start", (_: unknown, e: any) => ({ turnId: e.turnId }));
   on("turn.complete", (_: unknown, e: any) => ({ text: e.answer }));
   on("turn.step", async function* (_: unknown, e: any) {
@@ -521,7 +524,7 @@ test("a hand-off to Sonnet stays in the main chat, and the next pause offers Add
   await subStep($, "haiku"); // 3.60 + 1.20 passes 4.50: asks, $5 added
   expect(w.models).toEqual(["opus", "opus", "sonnet", "haiku"]);
   // The task is on a cheap model now, so "Finish on Sonnet" is not offered again.
-  expect(w.options[1]).toEqual(["Add $1", "Double the limit", "Add $5", "Stop the task"]);
+  expect(w.options[1]).toEqual(["Add $1", "Wrap up", "Add $5", "Stop the task"]);
   await ui.unmount();
 });
 
@@ -1162,7 +1165,7 @@ test("on auto, a large task is given room past $5", async ($, on) => {
 });
 
 test("on auto, a limit the person raised stands when the task is sized later", async ($, on) => {
-  const w = world(on, ["Double the limit"]);
+  const w = world(on, ["7"]);
   // The small model's reply is held back until the test lets it go.
   let reply: (v: any) => void = () => undefined;
   on(
@@ -1178,7 +1181,7 @@ test("on auto, a limit the person raised stands when the task is sized later", a
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
   await step($, 0);
   await step($, 1); // $6.00 spent
-  await step($, 2); // another $3.00 would pass $7.00: asked, and doubled to $14.00
+  await step($, 2); // another $3.00 would pass $7.00: asked, and $7.00 added to make $14.00
   expect(w.asked[0]).toContain("$7.00 limit");
   // The small model now says the task is small, which alone would mean a $3.50 limit.
   reply({ value: { isAnswered: true, text: "code small clear", usage: USAGE } });
@@ -1193,7 +1196,7 @@ test("on auto, a limit the person raised stands when the task is sized later", a
 });
 
 test("on auto, an answer at a pause applies to the limit the question showed", async ($, on) => {
-  const w = world(on, ["Double the limit"]);
+  const w = world(on, ["7"]);
   let reply: (v: any) => void = () => undefined;
   on(
     "model.complete",
@@ -1588,7 +1591,12 @@ test("on a subscription, a task that has used its share of the 5-hour limit paus
   expect(await step($, 2)).toContain("Cost Guard paused");
   expect(w.asked[0]).toContain("about 21% of your 5-hour plan limit");
   expect(w.asked[0]).toContain("now 61% used");
-  expect(w.options[0]).toEqual(["Allow another 20%", "Finish on Sonnet", "Stop the task"]);
+  expect(w.options[0]).toEqual([
+    "Allow another 20%",
+    "Wrap up",
+    "Finish on Sonnet",
+    "Stop the task",
+  ]);
   expect(w.modelCalls).toBe(2);
   await finish($);
   expect(f[`${DATA}/ledger.jsonl`]).toContain('"stoppedBy":"plan"');
@@ -1764,7 +1772,7 @@ test("a subagent on Opus reaching a limit does not offer to move a Haiku chat up
   await mainStep($, 0, "haiku");
   await mainStep($, 1, "haiku"); // $2.40 of $3
   await subStep($, "opus"); // the subagent's request is the one that meets the limit
-  expect(w.options[0]).toEqual(["Add $1", "Double the limit", "Add $5", "Stop the task"]);
+  expect(w.options[0]).toEqual(["Add $1", "Wrap up", "Add $5", "Stop the task"]);
 });
 
 test("the same holds at a plan pause", async ($, on) => {
@@ -1776,7 +1784,7 @@ test("the same holds at a plan pause", async ($, on) => {
   await mainStep($, 0, "haiku");
   w.rateLimits = fiveHour(61);
   await subStep($, "opus");
-  expect(w.options[0]).toEqual(["Allow another 20%", "Stop the task"]);
+  expect(w.options[0]).toEqual(["Allow another 20%", "Wrap up", "Stop the task"]);
 });
 
 // ---------------------------------------------------------------- 0.6.0: when a plan limit will be full
@@ -3751,7 +3759,7 @@ test("a task pauses after the requests it is allowed, and asks", async ($, on) =
   expect(await step($, 3)).toContain("Cost Guard paused this task");
   expect(w.modelCalls).toBe(3);
   expect(w.asked[0]).toContain("has made 3 model requests, the most allowed for one task");
-  expect(w.options[0]).toEqual(["Allow another 3 requests", "Stop the task"]);
+  expect(w.options[0]).toEqual(["Allow another 3 requests", "Wrap up", "Stop the task"]);
   await finish($);
   expect(d.ledger).toContain('"stoppedBy":"steps"');
 });
@@ -3790,7 +3798,7 @@ test("a task pauses after the minutes it is allowed, and asks", async ($, on) =>
   w.now += 2 * MINUTE; // 31 minutes since it started
   expect(await step($, 2)).toContain("Cost Guard paused this task");
   expect(w.asked[0]).toContain("has run for 31 minutes, past the 30 allowed for one task");
-  expect(w.options[0]).toEqual(["Allow another 30 minutes", "Stop the task"]);
+  expect(w.options[0]).toEqual(["Allow another 30 minutes", "Wrap up", "Stop the task"]);
   await finish($);
   expect(d.ledger).toContain('"stoppedBy":"minutes"');
 });
@@ -4081,4 +4089,84 @@ test("a question before a task starts, left unanswered, does not start the task"
   await w.pass(60 * MINUTE);
   expect(await first).toContain("Cost Guard did not start this task");
   expect(w.modelCalls).toBe(0);
+});
+
+// ---------------------------------------------------------------- 0.6.0: wrap up
+
+/** A task at its $5 limit: four requests made, and the next would pass it. */
+async function atItsLimit($: any): Promise<void> {
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i);
+}
+
+test('"Wrap up" asks for a summary, allows two more requests from the main chat, and stops', async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  const d = disk(on);
+  await atItsLimit($);
+  expect(await step($, 4)).toBe(""); // the request that was held goes
+  expect(w.options[0]).toEqual(["Add $1", "Wrap up", "Finish on Sonnet (+$2.50)", "Stop the task"]);
+  // The instruction goes into the turn that is running, not after it.
+  expect(w.submitted.length).toBe(1);
+  expect(w.submitted[0]!.text).toContain("summary");
+  expect(w.submitted[0]!.wait).toBe(false);
+  expect(await step($, 5)).toBe(""); // the one that carries the instruction
+  expect(await step($, 6)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(6);
+  expect(w.asked.length).toBe(1);
+  await finish($);
+  expect(d.ledger).toContain('"stoppedBy":"task"');
+  expect(d.ledger).toContain('"wrapped":true');
+  expect(d.ledger).toContain('"actual":7.2');
+});
+
+test("a task that ends by itself after Wrap up is still logged as stopped at its limit", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  const d = disk(on);
+  await atItsLimit($);
+  await step($, 4);
+  await finish($); // the model summarised and ended the turn
+  expect(d.ledger).toContain('"isStopped":true');
+  expect(d.ledger).toContain('"wrapped":true');
+  // A stopped task teaches nothing.
+  expect(w.store.samples).toBe(undefined);
+});
+
+test("while a task wraps up, a subagent's request does not go", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  await atItsLimit($);
+  await step($, 4);
+  await subStep($, "sonnet");
+  expect(w.modelCalls).toBe(5);
+  expect(await step($, 5)).toBe(""); // the main chat still has its second request
+  expect(w.modelCalls).toBe(6);
+  expect(w.asked.length).toBe(1);
+});
+
+test("when the instruction cannot be sent, Wrap up stops the task and says why", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  await atItsLimit($);
+  w.dropSubmit = true;
+  expect(await step($, 4)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(4);
+  expect(w.toasts.some((t) => t.includes("could not ask for a summary"))).toBe(true);
+});
+
+test("Wrap up is offered at the limit on requests, and logged under that limit", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, stepLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 5; i += 1) expect(await step($, i)).toBe(""); // three, then two to wrap up
+  expect(await step($, 5)).toContain("Cost Guard paused this task");
+  await finish($);
+  expect(d.ledger).toContain('"stoppedBy":"steps"');
+  expect(d.ledger).toContain('"wrapped":true');
+});
+
+test("the exported dashboard says a task wrapped up at its limit", async ($, on) => {
+  world(on);
+  const row = logged({ actual: 6, isStopped: true, stoppedBy: "task", wrapped: true });
+  const f = folder(on, { [`${DATA}/ledger.jsonl`]: `${row}\n` });
+  await $.command.run(spend("export"));
+  expect(f[`${DATA}/dashboard.html`] ?? "").toContain("paused at limit, wrapped up");
 });

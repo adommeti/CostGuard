@@ -59,10 +59,17 @@ Before a model request that would pass the limit, the task pauses and asks.
 | Choice           | What happens                                                     |
 | ---------------- | ---------------------------------------------------------------- |
 | Add $1           | The limit rises by $1 and the task continues                     |
-| Double the limit | The limit doubles and the task continues                         |
+| Wrap up          | The task is told to say where it got to, and then stops          |
 | Finish on Sonnet | The rest of the task runs on Sonnet, and the limit rises by half |
 | Stop the task    | The turn ends with a note of what was spent                      |
 | Other            | Type an amount to add, such as `3`                               |
+
+"Wrap up" is for a task you do not want to pay more for but do not want to lose
+the thread of. It tells the task to make no more tool calls and to reply with
+what is done, what is not, and the next step. The main chat gets two more
+requests for that and is then stopped, so the limit is passed by a little, on
+purpose. The task is logged as stopped at its limit. To double a limit instead,
+type the amount under Other.
 
 Under Other, type the amount and nothing else: `3`, `$2.50` or `add 3`. Anything
 else typed there stops the task. Closing the question without answering stops

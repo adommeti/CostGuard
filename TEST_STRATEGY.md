@@ -242,6 +242,13 @@ line; the notice with `notify` on; the wait changed, turned off, and refused as
 question before a task starts. These use a test clock that fires the mod's
 timers.
 
+Added in 0.6.0, for "Wrap up": the instruction sent into the running turn, two
+more requests from the main chat and then a stop, with the cost of both in the
+ledger line; a task that ends by itself after it; a subagent's request refused
+meanwhile; the instruction refused; the same at the limit on requests; the
+exported dashboard's wording. The options of every question at a task's own
+limits are pinned.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -292,6 +299,9 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
     its question is left alone. After a minute the task stops and says so. Note
     whether the question is still on the screen, and what pressing it does.
     `docs/adr/ADR-011` rests on the answer.
+12. With `/spend set task 0.50`, a task pauses; "Wrap up" is pressed. The task
+    replies with a summary and stops within two requests. Note how the
+    instruction reads in the transcript, and which request it reached.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

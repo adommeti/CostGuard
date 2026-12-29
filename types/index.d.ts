@@ -121,6 +121,10 @@ export type Active = {
   sent: number;
   /** How many minutes a question about the task waited before the task was stopped for want of an answer; null where none did. */
   unanswered: number | null;
+  /** Requests the main chat may still make to say where the task got to, once it has been told to wrap up; 0 otherwise. */
+  wrapUp: number;
+  /** The task was told to wrap up at its limit. */
+  isWrapped: boolean;
   /** Input tokens across every request of the task, subagents included: read from the cache, written to it, and neither. */
   cacheRead: number;
   cacheWrite: number;
@@ -168,6 +172,8 @@ export type LedgerRow = {
   isStopped: boolean;
   /** The limit a stopped task was stopped at. Rows from before 0.4.1 have none: read them as "task". */
   stoppedBy?: StopCause;
+  /** At its limit the task was told to say where it had got to, and stopped after that. */
+  wrapped?: boolean;
   /** The turn was cut short, so its cost is not what the task would have cost. */
   isAborted?: boolean;
   isExplicit?: boolean;

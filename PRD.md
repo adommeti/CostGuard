@@ -59,9 +59,11 @@ Team reporting is out of scope (section 8).
 
 - FR-7: Before each model request, if the request would pass a limit, the task
   pauses and asks.
-- FR-8: Task-limit choices: add $1, double the limit, finish on Sonnet, stop; a
-  typed amount is accepted. A typed answer that is not an amount stops the task:
-  an answer is never read for a number or a word it happens to contain.
+- FR-8: Task-limit choices: add $1, wrap up, finish on Sonnet, stop; a typed
+  amount is accepted. "Wrap up" asks the task to say where it got to, lets the
+  main chat make two more requests for that, and then stops it as stopped at its
+  limit (ADR-012). A typed answer that is not an amount stops the task: an
+  answer is never read for a number or a word it happens to contain.
 - FR-9: The task continues in place after an answer. Stop, or dismissing the
   question, ends the turn with a message.
 - FR-42: A question that holds a task waits 60 minutes for its answer by

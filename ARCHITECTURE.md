@@ -130,12 +130,17 @@ When a check fails, the hook awaits a question (`$.ui.ask`). The wait is raced
 against a timer (`$.clock.after`) of `unattendedMin` minutes; if the timer wins,
 the task is stopped as for a dismissed question and marked as unanswered, so the
 turn's last message can say the question no longer does anything (ADR-011). A
-hook's time budget stands still while its question is open. An answer that
-raises a limit lets the loop re-check, up to four times, and if a limit is still
-in the way after the fourth answer the task pauses; Stop, or a dismissed
-question, ends the turn by yielding a text chunk and a stop chunk in place of
-the request. Subagents that reach a limit at the same moment share one in-flight
-question.
+hook's time budget stands still while its question is open.
+
+"Wrap up" (ADR-012) submits an instruction into the running turn
+(`$.prompt.submit` with `wait: false`), marks the task stopped at its limit, and
+gives the main chat two requests that the gate lets through. Each main-chat
+request takes one; a subagent's is refused. With none left the task is stopped
+as any other. An answer that raises a limit lets the loop re-check, up to four
+times, and if a limit is still in the way after the fourth answer the task
+pauses; Stop, or a dismissed question, ends the turn by yielding a text chunk
+and a stop chunk in place of the request. Subagents that reach a limit at the
+same moment share one in-flight question.
 
 The gate is a check before a request, not a meter inside one. Two consequences
 are accepted (ADR-001):

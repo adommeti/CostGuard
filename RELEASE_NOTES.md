@@ -3,7 +3,7 @@
 ## 0.6.0 — Pre-release
 
 Cost Guard 0.6.0 is a **pre-1.0 release**. It is feature-complete against
-`PRD.md` and passes its 214 hook tests, validation and formatting checks. It has
+`PRD.md` and passes its 220 hook tests, validation and formatting checks. It has
 had very little use in live sessions. Try it on your own work before
 recommending it to others.
 
@@ -326,6 +326,14 @@ Listed in `TEST_STRATEGY.md` section 4.
   Covered by hook tests. Not checked in an interactive session: a question
   cannot be taken off the screen once asked, so it may still be showing after
   the task has stopped, and the stop message says it no longer does anything.
+- **Changed:** at a task's limit, "Wrap up" takes the place of "Double the
+  limit". It tells the task to stop and say where it got to: what is done, what
+  is not, and the next step. The main chat gets two more requests for that and
+  is then stopped, and the task is logged as stopped at its limit, marked
+  `wrapped`. To double a limit, type the amount under Other. "Wrap up" is also
+  offered at a task's share of the plan limit and at its limits on requests and
+  minutes (ADR-012). Covered by hook tests; not checked in an interactive
+  session.
 
 ### 0.5.2
 
