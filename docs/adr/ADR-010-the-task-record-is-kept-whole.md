@@ -56,8 +56,11 @@ rules.
   was read. A miss is tried again.
 - Where the write cannot be made safely, the new line is given up: the ledger
   cannot be read, or other writers win every try. The ledger is left as it is.
-- A ledger is set aside by a move that replaces nothing. Where two sessions set
-  it aside at once, one of them does it and the other does not.
+- A ledger is set aside by a move that replaces nothing: the new name is created
+  first, which one session alone can do for any one name. Two sessions setting
+  it aside in the same second are one move. A second apart, the later one may
+  set aside the fresh ledger the earlier one started, as a small file of its
+  own. No line is lost either way.
 - A task that could not be logged is said to the person. Reports are built from
   the record, so a gap in it is not hidden.
 
