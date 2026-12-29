@@ -31,6 +31,12 @@ later. ADR-003 decision 2 says that reading never delays an ordinary prompt, and
   turned `ask` on and no one else.
 - The wait is the sizing call's own time cap, eight seconds, and usually a
   second or two. If the call fails, the keyword estimate is used.
+- The reading is handed from the sizing call to the check directly. It is not
+  read back from the task: in the test harness a value one hook has just written
+  to session state was not yet what another hook's read returned.
+- The estimate asked about is made again for the model the request is on. Until
+  the first request, a task's estimate takes the model of the chat's last
+  request, which is wrong after a change of model.
 - Asking on the keyword estimate alone was not adopted. It would ask about short
   prompts that happen to contain a costly word and miss a short prompt that asks
   for a large job. A question that is often wrong is turned off.

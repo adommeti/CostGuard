@@ -122,7 +122,9 @@ Added in 0.6.0, for asking first: a prompt above the amount is asked about
 before its first request, having waited for the small model, and once only; one
 below it, and any prompt with the setting off, is not; cancelling spends nothing
 and is not treated as a pause at a limit; no limit, a typed limit, and the
-Sonnet offer; a `/spend` task is not asked again; the setting.
+Sonnet offer; a `/spend` task is not asked again; the setting; the estimate
+taken for the model the request is on; no question once a task has started; a
+typed `.50` and a typed negative amount; no second Sonnet offer in the band.
 
 ## 4. Known gaps in automated coverage
 

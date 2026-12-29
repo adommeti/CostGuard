@@ -162,6 +162,9 @@ Listed in `TEST_STRATEGY.md` section 4.
   gives. Cancelling spends nothing. Off by default. While it is on, the first
   request of every prompt waits for the small model's reading (ADR-008). Covered
   by hook tests; not checked in an interactive session.
+- Fixed: an amount typed with a leading point, such as `.50`, was read as 50,
+  and a negative amount as a positive one. This applied wherever an amount is
+  typed: at a pause question, in setup and in `/spend set`.
 
 ### 0.5.2
 
