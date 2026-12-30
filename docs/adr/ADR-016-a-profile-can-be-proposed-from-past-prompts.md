@@ -30,11 +30,21 @@ text was used in memory to sort a task into a kind, and dropped.
 ### 2. What is sent is bounded
 
 - One call to the small model, holding the first 400 characters of at most the
-  200 most recent past prompts.
-- The sample is cut down, oldest first, where the call would cost more than 3
-  cents at list prices. At built-in prices the whole sample costs under a cent.
-- It goes to the provider the session already uses, which received each of those
-  prompts when it was first sent. There is no new recipient.
+  200 most recent past prompts. A prompt is cut to 400 characters before its
+  spacing is tidied, so nothing beyond them can be sent. No more than that many
+  openings are held in memory while past chats are read, and none where a
+  profile has already been chosen.
+- The whole request is counted at a token a character, which errs toward too
+  many, with its reply. Where that would cost more than 3 cents the oldest
+  prompts are left out, and where not one fits nothing is sent. At built-in
+  prices the whole sample costs under a cent.
+- It goes to the provider the session uses. Past chats are read from every
+  project, and Cost Guard cannot tell which provider each prompt first went to,
+  so this may send a prompt to a provider that has not seen it. The question
+  says where the prompts go, and picking by hand sends nothing.
+- The permission to read past chats is looked at again before the call and
+  before a proposal is kept. A question can stay open for hours; `/spend forget`
+  in that time means nothing is sent and nothing taken from past chats is kept.
 
 ### 3. One word of the reply is used
 
@@ -88,12 +98,16 @@ stays.
   nothing to do with past chats.
 - **Nothing is stored about the proposal** beyond the profile and how it was
   chosen, as the plan says.
+- **"No new recipient" does not hold without a condition.** The plan takes the
+  provider that receives the proposal to be the one that received the prompts.
+  That is so for someone who has used one provider, and cannot be checked.
 
 ## Consequences
 
-- Old prompts are sent to the provider a second time, once, when asked for.
-  `SECURITY_AND_PRIVACY.md` section 3 says so.
+- Old prompts are sent to a provider again, once, when asked for.
+  `SECURITY_AND_PRIVACY.md` section 3 says so, and says which provider.
 - The question arrives when the reading of past chats ends, which can be some
   seconds after `/spend learn` was typed. Where it appears if the chat has moved
   on has not been seen in an interactive session.
-- The 3-cent ceiling is not reached at built-in prices and has no test.
+- The 3-cent ceiling is not reached at built-in prices. It is tested with a
+  prices file that makes the small model dear.

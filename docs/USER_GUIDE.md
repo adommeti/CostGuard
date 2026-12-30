@@ -401,11 +401,13 @@ started with.
 - After `/spend learn` has read your past chats, and if you have not chosen a
   profile, it asks how you want to choose: pick by hand, stay on Daily driver,
   or have one proposed. A proposal sends the small model the openings of up to
-  200 of your most recent past prompts, once, and keeps none of them. It is
-  shown with what your past tasks were ("75% of your past tasks were research,
-  25% code"), which Cost Guard counts itself, and you keep it or pick another.
-  If the small model gives no usable answer, the profile is worked out from the
-  kinds of your past tasks, where there are at least 20.
+  200 of your most recent past prompts, once, and keeps none of them. They come
+  from every project and go to the provider this session uses; if you have used
+  more than one provider and that matters, pick by hand. It is shown with what
+  your past tasks were ("75% of your past tasks were research, 25% code"), which
+  Cost Guard counts itself, and you keep it or pick another. If the small model
+  gives no usable answer, the profile is worked out from the kinds of your past
+  tasks, where there are at least 20.
 
 `/spend forget` puts a profile that came from your past chats back to Daily
 driver. One you picked yourself stays.

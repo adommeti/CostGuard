@@ -369,9 +369,15 @@ picked at the proposal counted as by hand; staying on Daily driver not asked
 about again, and a question closed asked again; a question left open not keeping
 past chats from being read; no proposal offered with no prompts found; setup's
 question, and its being closed; `/spend forget` and the two sorts of profile;
-the notice given once, and not to someone new or someone who has chosen. The
-3-cent ceiling has no test: at built-in prices the largest sample costs under a
-cent. Each of the first group was checked by breaking the rule it guards and
+the notice given once, and not to someone new or someone who has chosen; the
+question saying whose prompts go where; nothing past a prompt's first 400
+characters sent, however it is spaced; `/spend forget` while either question is
+open, with nothing sent and nothing kept; a profile that could not be put back
+on `/spend forget` said to be so; a profile picked in setup kept whole over one
+chosen elsewhere meanwhile; the 3-cent ceiling, with a prices file that makes
+the small model dear, sending fewer prompts and then none. That no more than 200
+openings are held while past chats are read has no test: it shows only in memory
+used. Each of the first group was checked by breaking the rule it guards and
 seeing the test fail.
 
 ## 4. Known gaps in automated coverage

@@ -271,11 +271,12 @@ Team reporting is out of scope (section 8).
   been chosen, Cost Guard asks how to choose one: have the small model propose
   it, pick by hand, or stay on Daily driver. A proposal is one call, made only
   when asked for, holding the first 400 characters of at most the 200 most
-  recent past prompts, and fewer where it would cost more than 3 cents. One word
-  of the reply is used, and only if it names exactly one profile. Where it does
-  not, a profile is worked out from the kinds of past tasks, given at least 20
-  of them. The proposal is shown with a reason counted locally, and the person
-  keeps it or picks another. No prompt text is stored (ADR-016).
+  recent past prompts, fewer where it would cost more than 3 cents, and nothing
+  if `/spend forget` was run meanwhile. One word of the reply is used, and only
+  if it names exactly one profile. Where it does not, a profile is worked out
+  from the kinds of past tasks, given at least 20 of them. The proposal is shown
+  with a reason counted locally, and the person keeps it or picks another. No
+  prompt text is stored (ADR-016).
 - FR-58: `/spend forget` puts a profile that was proposed or worked out from
   past chats back to Daily driver, and leaves one chosen by hand.
 - FR-59: Someone who had Cost Guard before there were profiles is told of them

@@ -262,11 +262,12 @@ the first 4,000 characters of the prompt:
 - **Profile proposal** (ADR-016) is made once, when the person asks for it after
   `/spend learn`. It sends the first 400 characters of at most the 200 most
   recent past prompts, fewer where the call would cost more than 3 cents, and is
-  told they are material to sort and not instructions. Time cap 20 seconds. The
-  reply is searched for the four profile names; it is used only if exactly one
-  is there, and nothing else of it is used or shown. Any failure falls back to a
-  profile worked out from the kinds of past tasks (`profileFromKinds`), or to
-  none with fewer than 20 tasks.
+  told they are material to sort and not instructions. Consent to read past
+  chats is read again before the call and before a proposal is kept. Time cap 20
+  seconds. The reply is searched for the four profile names; it is used only if
+  exactly one is there, and nothing else of it is used or shown. Any failure
+  falls back to a profile worked out from the kinds of past tasks
+  (`profileFromKinds`), or to none with fewer than 20 tasks.
 
 For ordinary prompts sizing runs after the turn has started, so it never delays
 the first request (ADR-003). With `ask` set, the first request waits for it,

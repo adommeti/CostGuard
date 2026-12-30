@@ -233,8 +233,9 @@ Merged since 0.7.0 and not yet in a tagged version.
   `/spend learn`, if you have not chosen one, Cost Guard asks whether to have
   one proposed, to pick by hand, or to stay on Daily driver. A proposal sends
   the small model the openings of up to 200 of your most recent past prompts,
-  once, to the provider that received them the first time, and keeps none of
-  them; the question says so before anything is sent. The reply is read for a
+  once, from every project, to the provider this session uses, and keeps none of
+  them; the question says so before anything is sent. If you have used more than
+  one provider and that matters to you, pick by hand. The reply is read for a
   profile's name and nothing else. `/spend forget` puts a profile chosen this
   way back to Daily driver. If you had Cost Guard before, one notice at the
   start of a session says that profiles exist (ADR-016). Covered by hook tests;
