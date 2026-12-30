@@ -1,12 +1,11 @@
 # Release Notes
 
-## 0.7.0 — Pre-release
+## 0.8.0 — Pre-release
 
-Cost Guard 0.7.0 is a **pre-1.0 release**, and the first version to be tagged:
-0.6.0 and those before it were the version written in the manifest on `main`,
-and no tag was made for them. It is feature-complete against `PRD.md` and passes
-its 257 hook tests, validation and formatting checks. It has had very little use
-in live sessions. Try it on your own work before recommending it to others.
+Cost Guard 0.8.0 is a **pre-1.0 release**, and the second version to be tagged,
+after 0.7.0. It is feature-complete against `PRD.md` and passes its 388 hook
+tests, validation and formatting checks. It has had very little use in live
+sessions. Try it on your own work before recommending it to others.
 
 ---
 
@@ -31,7 +30,11 @@ and its buttons and the report sections added in 0.5.0, the notice sent with
 Sonnet and effort tips, and "Edit it" on a rewrite. From 0.7.0 two more: what
 the screen shows when a pause question goes unanswered for its hour, since a
 question cannot be taken down once asked, and what "Wrap up" does in a real
-turn. These are the manual checks in `TEST_STRATEGY.md` section 5.
+turn. From 0.8.0 more again, none of them seen on a screen: the question about a
+lapsed cache, before a task and part-way through one; "Always" and "Undo for
+this task" in the band; the profile's name in the band; and the questions about
+a profile, at the end of setup and after `/spend learn`. These are the manual
+checks in `TEST_STRATEGY.md` section 5.
 
 On 2026-12-29 three things added in 0.7.0 were run in headless sessions, the mod
 loaded from its folder: the report as text, the git branch on a task's line, and
@@ -160,9 +163,7 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 ## What changed in this release
 
-### Unreleased
-
-Merged since 0.7.0 and not yet in a tagged version.
+### 0.8.0
 
 - On a day's first session, one line says what yesterday cost and over how many
   tasks: "Cost Guard: yesterday cost $3.60 over 2 tasks." It is said the morning
@@ -605,6 +606,27 @@ test; none has been checked in an interactive session.
 Settings, totals and history carry over between versions. Session state from an
 older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
+
+From 0.7.0 to 0.8.0:
+
+- Nothing changes in what a task is limited to or offered until a profile is
+  picked. One notice at the start of a session says that profiles exist, and
+  `/spend setup` asks one more question, at its end.
+- A task limit of exactly $5 in the settings is read as not chosen by hand. On
+  Daily driver that changes nothing. On another profile, `/spend set task 5`
+  keeps $5.
+- One new question can appear without being turned on: coming back to a long
+  chat whose prompt cache has lapsed, where writing it again would cost $1 or
+  more. `/spend tips off cache` turns it off.
+- A project is now the repository's main folder. Tasks logged before this keep
+  the folder they were logged under, so a worktree or a subfolder used before
+  shows as a project of its own in older rows.
+- The settings gain `profile`, `profileBy`, `profiles`, `isTaskLimitSet`,
+  `rules`, `correction`, `correctionLog`, `projects`, `agentModels` and
+  `agentsAtOnce`. A copy older than 0.8.0 reading them ignores what it does not
+  know.
+- Ledger rows gain an optional `profile`, and `stoppedBy` gains the value
+  `cache`. Older rows are read as before.
 
 From 0.6.0 to 0.7.0:
 
