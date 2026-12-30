@@ -64,7 +64,9 @@ Tab to move to the pane first. A click works only in fullscreen rendering.
 ### A task stopped and I did not choose Stop
 
 **Cause:** the pause question was closed without an answer, which counts as
-Stop. Or it was left unanswered for an hour, which does too.
+Stop. Or it was left unanswered for an hour, which does too. The message that
+ends the turn says which: "Its question was closed without an answer", or "went
+unanswered for 60 minutes". A message with neither means Stop was chosen.
 
 **Fix:** send your next message to continue the work as a new task. To avoid
 frequent pauses, raise the default: `/spend set task 10`. To have a question

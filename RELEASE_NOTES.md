@@ -211,6 +211,13 @@ Merged since 0.7.0 and not yet in a tagged version.
   on, the first request of each prompt waits a moment for the small model's
   reading (ADR-014). Covered by hook tests; not checked in an interactive
   session.
+- The question about a lapsed cache is asked part-way through a task as well as
+  before one: after a command that ran a long time, or a question that waited
+  longer than the cache lasts. In one real task on the hour-long cache this
+  happened three times, at about $12 each, with nothing said. Stopping there is
+  logged as "stopped to compact".
+- When a task stops because its question was closed without an answer, the
+  message says so. Before, it read the same as a stop that was chosen.
 
 ### 0.7.0
 

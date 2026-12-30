@@ -107,7 +107,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-7" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-18" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-19" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
@@ -775,6 +775,7 @@ function taskOf(
     minuteAllow: null,
     sent: 0,
     unanswered: null,
+    isClosed: false,
     wrapUp: 0,
     isWrapped: false,
     ruled: null,
@@ -1283,7 +1284,12 @@ async function choose<K extends string>(
     void tell($, c, text);
     return null;
   }
-  if (first === null) return null;
+  if (first === null) {
+    // Closed without an answer, or never shown. It counts as stop, and the task is
+    // marked so that the stop can say this is why: from the screen the two look alike.
+    await update($, active, (x) => (x && x.turnId === about ? { ...x, isClosed: true } : x));
+    return null;
+  }
   const hit = choices.find((x) => x.label === first.ans);
   return { id: hit?.id ?? null, typed: hit ? "" : first.ans };
 }
@@ -1506,20 +1512,22 @@ async function resolveGate(
 const LAPSE_CTX = 60_000;
 
 /**
- * Before a task's first request: if the chat's prompt cache has lapsed since
- * the last request, this one pays to write the whole chat to it again. Where
- * that comes to the band's amount or more, the person is asked first, while
- * there is still something to be done about it. 'asked' means they chose to
- * send; 'stop' that they chose not to.
+ * Before a request from the main chat: if the chat's prompt cache has lapsed
+ * since the last one came back, this one pays to write the chat to it again.
+ * Where that comes to the band's amount or more, the person is asked first,
+ * while there is still something to be done about it. That can be a task's
+ * first request, after a break, or one part-way through: after a long command,
+ * or a question that waited longer than the cache lasts. 'asked' means they
+ * chose to send; 'stop' that they chose not to.
  */
-async function lapseFirst(
+async function lapseCheck(
   $: EngineInterface,
   c: Config,
   turnId: string,
 ): Promise<"go" | "asked" | "stop"> {
   const a = await read($, active);
-  // Only a task's first request can be the one that finds the cache gone.
-  if (!c.tips || !a || a.turnId !== turnId || a.isStopped || a.sent > 0) return "go";
+  // A task that is wrapping up has its last requests whatever they cost: they were asked for.
+  if (!c.tips || !a || a.turnId !== turnId || a.isStopped || a.wrapUp > 0) return "go";
   const l = await read($, last);
   if (!l || l.at === null || l.fiveShare === null || !l.priced || l.ctx < LAPSE_CTX) return "go";
   const idle = (await $.clock.now()) - l.at;
@@ -1554,10 +1562,12 @@ async function lapseFirst(
   await update($, active, (x) => {
     if (!x || x.turnId !== turnId) return x;
     isUnanswered = x.unanswered != null;
-    return { ...x, isStopped: true, stoppedBy: "cancelled" as const };
+    // Before its first request the task was never started. Part-way, it is stopped.
+    const stoppedBy: StopCause = x.sent === 0 ? "cancelled" : "cache";
+    return { ...x, isStopped: true, stoppedBy };
   });
   if (!isUnanswered)
-    $.ui.toast("Cost Guard did not send that message. Run /compact, then send it again.");
+    $.ui.toast("Cost Guard did not send that request. Run /compact, then send a message.");
   return "stop";
 }
 
@@ -2728,31 +2738,27 @@ export const register: Register = (on, options) => {
   // Before every model request, main chat and subagents: is a limit in the way?
   on("turn.step", async function* ($, e, next) {
     const c = await loadConfig($);
-    // A main-chat request may be a task's first. Where the chat's cache has lapsed, that is
-    // asked about before anything else: it is paid whatever the task turns out to be.
-    const lapse = e.agentId === undefined ? await lapseFirst($, c, e.turnId) : "go";
     // A standing rule acts on what the small model says of the task, so with one on, the
     // first request waits for that reading. What the rule set is taken from the reading
     // itself: the task as read here is as it stood when this request began.
     const began = e.agentId === undefined ? await read($, active) : null;
     const isFirst = began !== null && began.turnId === e.turnId && began.sent === 0;
     const ruled =
-      isFirst && lapse !== "stop" && c.tips && c.rules.length > 0
+      isFirst && c.tips && c.rules.length > 0
         ? ((await sizing.get(e.turnId))?.ruled ?? null)
         : null;
     // Then: ask before it, if the person wants that.
     let isHalted =
-      lapse === "stop" ||
-      (e.agentId === undefined &&
-        c.askAbove !== null &&
-        (await askFirst(
-          $,
-          c,
-          e.turnId,
-          ruled?.model ?? e.model,
-          ruled?.effortTo ?? (typeof e.effort === "string" ? e.effort : null),
-          ruled?.model ?? null,
-        )) === "stop");
+      e.agentId === undefined &&
+      c.askAbove !== null &&
+      (await askFirst(
+        $,
+        c,
+        e.turnId,
+        ruled?.model ?? e.model,
+        ruled?.effortTo ?? (typeof e.effort === "string" ? e.effort : null),
+        ruled?.model ?? null,
+      )) === "stop";
     for (let asks = 0; !isHalted; asks += 1) {
       const v = await verdictOf($, c, e.agentId === undefined);
       if (v.kind === "ok") break;
@@ -2766,6 +2772,11 @@ export const register: Register = (on, options) => {
         isHalted = true;
       }
     }
+    // Where the chat's prompt cache has lapsed, this request pays to write the chat to it
+    // again. That is asked about last of all: any question before this one may itself have
+    // waited longer than the cache lasts.
+    const lapse = !isHalted && e.agentId === undefined ? await lapseCheck($, c, e.turnId) : "go";
+    if (lapse === "stop") isHalted = true;
     // This request is about to go out. It is counted now, before it is answered, and in
     // the same step it is seen that the task still has a request to give it: looked at
     // and then counted in two steps, subagents asking together would each find room. An
@@ -2804,16 +2815,28 @@ export const register: Register = (on, options) => {
       }
     }
     if (isHalted) {
-      const halted = await read($, active);
-      // A question cannot be taken off the screen, so one may still be showing.
-      const stale =
-        halted?.unanswered != null
-          ? ` Its question went unanswered for ${halted.unanswered} minutes. If that question is still on the screen, it no longer does anything.`
-          : "";
+      // The task as it stands now: an update is given that, where a read gives the task
+      // as it stood when this request began, before any question about it was asked.
+      let halted = null as Active | null;
+      await update($, active, (x) => {
+        halted = x;
+        return x;
+      });
+      const h = halted as Active | null;
+      // Why it stopped, where that was not an answer the person picked. A question cannot be
+      // taken off the screen, so one that went unanswered may still be showing.
+      const why =
+        h?.unanswered != null
+          ? ` Its question went unanswered for ${h.unanswered} minutes. If that question is still on the screen, it no longer does anything.`
+          : h?.isClosed
+            ? " Its question was closed without an answer, which counts as stop."
+            : "";
       const msg =
-        halted?.stoppedBy === "cancelled"
-          ? `Cost Guard did not start this task.${stale} Send it again to start it, or use /spend <task> to see an estimate first.`
-          : `Cost Guard paused this task at your limit.${stale} Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.`;
+        h?.stoppedBy === "cancelled"
+          ? `Cost Guard did not start this task.${why} Send it again to start it, or use /spend <task> to see an estimate first.`
+          : h?.stoppedBy === "cache"
+            ? `Cost Guard stopped this task before a request that would have written the whole chat to the prompt cache again.${why} Run /compact, then send a message to carry on.`
+            : `Cost Guard paused this task at your limit.${why} Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.`;
       yield { kind: "text" as const, index: 0, text: msg };
       yield { kind: "stop" as const, stopReason: "end_turn" as const, usage: null };
       return {
@@ -3433,17 +3456,19 @@ export const register: Register = (on, options) => {
       const d = p.done;
       const isOver = d.actual > d.p50;
       const verdict = d.isStopped
-        ? d.stoppedBy === "day"
-          ? "Paused at the daily budget."
-          : d.stoppedBy === "period"
-            ? "Paused at the weekly or monthly budget."
-            : d.stoppedBy === "plan"
-              ? "Paused at its share of the plan limit."
-              : d.stoppedBy === "steps"
-                ? "Paused at the requests allowed for one task."
-                : d.stoppedBy === "minutes"
-                  ? "Paused at the minutes allowed for one task."
-                  : `Paused at the ${m(d.limit ?? 0)} limit.`
+        ? d.stoppedBy === "cache"
+          ? "Stopped to compact first."
+          : d.stoppedBy === "day"
+            ? "Paused at the daily budget."
+            : d.stoppedBy === "period"
+              ? "Paused at the weekly or monthly budget."
+              : d.stoppedBy === "plan"
+                ? "Paused at its share of the plan limit."
+                : d.stoppedBy === "steps"
+                  ? "Paused at the requests allowed for one task."
+                  : d.stoppedBy === "minutes"
+                    ? "Paused at the minutes allowed for one task."
+                    : `Paused at the ${m(d.limit ?? 0)} limit.`
         : isOver
           ? "Went over the estimate."
           : "Came in under the estimate.";

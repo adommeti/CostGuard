@@ -24,11 +24,15 @@ hour.
 
 ### 1. The question comes before the request that would pay
 
-- Before a task's first request, Cost Guard works out how much of the chat's
-  cache has lapsed since the main chat's last request came back. A session can
-  cache part of a chat for five minutes and part for an hour; each part is taken
-  to be the share that request's own writes had of each, and lapses in its own
-  time.
+- Before each request from the main chat, Cost Guard works out how much of the
+  chat's cache has lapsed since its last request came back. That is a task's
+  first request, after a break, and equally one part-way through: after a
+  command that ran a long time, or a question that waited longer than the cache
+  lasts. It is asked last of all before the request goes, so that the wait at
+  any earlier question is counted. A task that is wrapping up is not asked. A
+  session can cache part of a chat for five minutes and part for an hour; each
+  part is taken to be the share that request's own writes had of each, and
+  lapses in its own time.
 - If so, and writing the chat again would cost the band's amount ($1 by default)
   or more over reading it, the person is asked: send it, or stop and compact
   first.
@@ -64,6 +68,16 @@ hour.
 - The time is from the main chat's last request. A subagent's requests in
   between do not keep the main chat's cache warm, and are not counted as doing
   so.
+- This was first decided for a task's first request alone. A real session on the
+  hour-long cache then showed the rest: in one task the cache lapsed three times
+  part-way, after waits of 177, 83 and 117 minutes at questions, and each cost
+  about $12 to write a chat of 700,000 to 800,000 tokens again. That was some
+  $36 of a $50 task, and nothing asked about it.
+- Stopping part-way ends the turn where it stands. The task is logged as stopped
+  to compact, and before its first request as not started.
+- Raising a limit after a long wait is now followed at once by this question.
+  That is the point: a dollar added buys nothing if the next request costs
+  twelve.
 - A session that has just been resumed has no last request on record, so its
   first message is not asked about. It is the most likely one to find the cache
   gone.

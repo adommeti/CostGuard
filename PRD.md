@@ -69,7 +69,8 @@ Team reporting is out of scope (section 8).
   limit (ADR-012). A typed answer that is not an amount stops the task: an
   answer is never read for a number or a word it happens to contain.
 - FR-9: The task continues in place after an answer. Stop, or dismissing the
-  question, ends the turn with a message.
+  question, ends the turn with a message. Where the question was closed without
+  an answer, or went unanswered for its time, the message says so.
 - FR-43: `/spend set prompts off` keeps no prompt text and no folder path: a
   task is logged by its kind and size, and its project by the folder's own name.
   Rows already written are not changed, and the reply says so.
@@ -131,10 +132,11 @@ Team reporting is out of scope (section 8).
   three habits with rough savings. On a day's first session one line says what
   yesterday cost and over how many tasks, where that day passed the band
   threshold; it is off with `tips` off.
-- FR-46: Before a task's first request, where the chat's prompt cache has lapsed
-  and writing the chat to it again would cost the band threshold or more, the
-  person is asked: send it, or stop and compact first. It is asked only where
-  the session's requests have said how long its cache lasts (ADR-013).
+- FR-46: Before a request from the main chat, a task's first or one part-way
+  through, where the chat's prompt cache has lapsed and writing the chat to it
+  again would cost the band threshold or more, the person is asked: send it, or
+  stop and compact first. It is asked only where the session's requests have
+  said how long its cache lasts (ADR-013).
 - FR-22: A kind of tip declined three times and never accepted stops appearing.
   `/spend tips` lists each kind with what was done with it, turns one kind off,
   and brings one back.

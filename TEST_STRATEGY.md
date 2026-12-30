@@ -337,6 +337,13 @@ prompt the small model sizes above the ask-first amount, with a rule on; the
 rule's note and Undo after that question; a kind of tip turned off; the note
 gone when the task ends; a rule settled while another question is open.
 
+Added after 0.7.0, for a cache that lapses part-way: the question before a
+task's second request after six idle minutes, and not again once it is sent;
+stopping to compact, logged as that; a limit question that waits past the
+cache's lifetime, followed by this one; a task that is wrapping up, not asked.
+And for why a task stopped: a question closed without an answer said to be so,
+and a chosen Stop not.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
