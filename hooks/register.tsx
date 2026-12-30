@@ -254,7 +254,7 @@ async function learn($: EngineInterface): Promise<void> {
       prompts.push({ ms, text: text.slice(0, PROPOSAL_OPENING) });
       if (prompts.length > PROPOSAL_PROMPTS * 2) prompts = recentOf(prompts);
     };
-    const h = await scanTranscripts($, 30, undefined, c.profileBy === null ? onPrompt : undefined);
+    const h = await scanTranscripts($, 30, c.profileBy === null ? onPrompt : undefined);
     prompts = recentOf(prompts);
     const days: Record<string, number> = {};
     for (const [d, n] of Object.entries(h.days)) days[d] = round2(n * mult);

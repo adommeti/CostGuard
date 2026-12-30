@@ -429,7 +429,6 @@ const MAX_FILES = 600;
 export async function scanTranscripts(
   $: EngineInterface,
   daysBack = 30,
-  onProgress?: (done: number, all: number) => void,
   // Told of each prompt found and when it was sent, for a caller that has a use for them.
   // Nothing this returns, and so nothing that is stored, holds prompt text.
   onPrompt?: (ms: number, text: string) => void,
@@ -490,7 +489,6 @@ export async function scanTranscripts(
 
   for (let i = 0; i < chosen.length; i += 1) {
     const f = chosen[i]!;
-    onProgress?.(i, chosen.length);
     let text = "";
     try {
       text = await readTail($, f.path, f.size);
