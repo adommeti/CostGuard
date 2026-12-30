@@ -1745,7 +1745,8 @@ test("setup asks a subscriber about the 5-hour limit", async ($, on) => {
   const w = world(on, ["Subscription plan", "20%", "$5", "No daily budget", "No longer budget"]);
   const out = await $.command.run(spend("setup"));
   expect(out.text).toContain("Saved");
-  expect(w.asked.length).toBe(5);
+  // The five about paying and limits, and the one about a profile that ends every setup.
+  expect(w.asked.length).toBe(6);
   expect(w.asked[1]).toContain("5-hour usage limit");
   expect((w.store.config as any).basis).toBe("subscription");
   expect((w.store.config as any).windowShare).toBe(20);
@@ -6124,4 +6125,404 @@ test("limits raised under one profile are not counted with those raised under an
   expect(lowLimitToasts(w)).toEqual([
     "Tasks keep reaching the $8.00 limit. Raise it with /spend set task 16.",
   ]);
+});
+
+// ---------------------------------------------------------------- choosing a profile
+
+/**
+ * Past chats holding these prompts, oldest first, each answered by one request that
+ * cost a cent. `calls` gathers what is sent to the small model, which answers `reply`.
+ */
+function pastPrompts(
+  on: any,
+  prompts: string[],
+  reply: string | null = "research",
+  // The person's own prices file, where a test needs the small model to be dear.
+  prices: object | null = null,
+) {
+  const calls: any[] = [];
+  const at = (i: number) => new Date(NOW - (prompts.length - i) * 60_000).toISOString();
+  const chat = prompts
+    .flatMap((text, i) => [
+      { type: "user", timestamp: at(i), message: { content: text } },
+      {
+        type: "assistant",
+        timestamp: at(i),
+        // 2,500 input tokens on Opus 5.5 at $4 a million: a cent.
+        message: { id: `m${i}`, model: "claude-opus-5-5", usage: { input_tokens: 2500 } },
+      },
+    ])
+    .map((r) => JSON.stringify(r))
+    .join("\n");
+  const entry = (kind: "file" | "dir", name: string, size = 0) => ({
+    kind,
+    name,
+    size,
+    mtimeMs: NOW,
+    isLink: false,
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.list", (_: unknown, e: any) => {
+    const p = String(e.path);
+    if (p.endsWith("/projects")) return { value: [entry("dir", "proj")] };
+    if (p.endsWith("/projects/proj")) return { value: [entry("file", "s1.jsonl", chat.length)] };
+    return { value: [] };
+  });
+  const isPrices = (e: any) => String(e.path).endsWith("/prices.json");
+  on("fs.exists", (_: unknown, e: any) => ({ value: prices !== null && isPrices(e) }));
+  on("fs.read", (_: unknown, e: any) => ({ value: isPrices(e) ? JSON.stringify(prices) : chat }));
+  on("model.complete", (_: unknown, e: any) => {
+    calls.push(e);
+    if (reply === null) throw new Error("the small model cannot be reached");
+    return { value: { isAnswered: true, text: reply, usage: USAGE } };
+  });
+  return calls;
+}
+
+/** Twenty-four past prompts: eighteen about research and six about code. */
+const MOSTLY_RESEARCH = [
+  ...Array.from({ length: 18 }, (_, i) => `investigate how supplier ${i} prices its plans`),
+  ...Array.from({ length: 6 }, (_, i) => `add a helper for case ${i}`),
+];
+
+const PROPOSE = "Propose one from my past prompts";
+
+async function learned($: any, w: any): Promise<void> {
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  await settle();
+}
+
+test("after /spend learn, a profile proposed by the small model is kept on one press", async ($, on) => {
+  const w = world(on, [PROPOSE, "Keep Research"]);
+  const calls = pastPrompts(on, MOSTLY_RESEARCH, "research");
+  await learned($, w);
+  await until(() => (w.store.config as any)?.profile === "research");
+  expect(w.asked[0]).toContain("How should one be chosen?");
+  // What proposing sends is said before it is sent.
+  expect(w.asked[0]).toContain("200 of your past prompts");
+  expect(w.options[0]).toEqual([PROPOSE, "Pick by hand", "Stay on Daily driver"]);
+  expect(calls.length).toBe(1);
+  // The reason is counted here from the tasks found: 18 of 24 were research, 6 code.
+  expect(w.asked[1]).toContain("Proposed profile: Research");
+  expect(w.asked[1]).toContain("75% of your past tasks were research, 25% code");
+  expect(w.options[1]).toEqual(["Keep Research", "Daily driver", "Developer", "Operations"]);
+  expect((w.store.config as any).profile).toBe("research");
+  expect((w.store.config as any).profileBy).toBe("proposed");
+});
+
+test("nothing is sent to the small model unless a proposal is asked for", async ($, on) => {
+  const w = world(on, ["Pick by hand", "Operations"]);
+  const calls = pastPrompts(on, MOSTLY_RESEARCH);
+  await learned($, w);
+  await until(() => (w.store.config as any)?.profile === "operations");
+  expect(calls.length).toBe(0);
+  expect(w.options[1]).toEqual(["Daily driver", "Developer", "Operations", "Research"]);
+  expect((w.store.config as any).profile).toBe("operations");
+  expect((w.store.config as any).profileBy).toBe("hand");
+});
+
+test("a proposal sends the openings of the most recent prompts, and no more", async ($, on) => {
+  const w = world(on, [PROPOSE, "Keep Research"]);
+  // 250 prompts, oldest first, each some 500 characters long and beginning with its own number.
+  const long = Array.from({ length: 250 }, (_, i) => `investigate case ${i} ${"x".repeat(480)}`);
+  const calls = pastPrompts(on, long, "research");
+  await learned($, w);
+  await until(() => calls.length > 0);
+  const sent = String(calls[0].prompt);
+  const openings = sent.split("\n").filter((l: string) => l.startsWith("- investigate"));
+  // The 200 most recent, numbers 50 to 249, each cut to 400 characters after its dash.
+  expect(openings.length).toBe(200);
+  expect(Math.max(...openings.map((l: string) => l.length))).toBe(402);
+  expect(sent).toContain("case 249 ");
+  expect(sent).toContain("case 50 ");
+  expect(sent).not.toContain("case 49 ");
+  // None of it is kept.
+  expect(JSON.stringify(w.store)).not.toContain("investigate");
+});
+
+test("a profile question left open does not stop past chats being read again", async ($, on) => {
+  const w = world(on);
+  pastPrompts(on, MOSTLY_RESEARCH);
+  w.isAway = true;
+  await learned($, w);
+  await until(() => w.asked.length === 1);
+  w.store.history = undefined;
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  expect(w.store.history).not.toBe(undefined);
+});
+
+test("a reply that names no profile is not used: one is worked out from the tasks found", async ($, on) => {
+  const w = world(on, [PROPOSE, "Keep Research"]);
+  pastPrompts(on, MOSTLY_RESEARCH, "You seem to be a wizard <b>of sorts</b>");
+  await learned($, w);
+  await until(() => (w.store.config as any)?.profile === "research");
+  // Research, review, docs and data are 18 of the 24: over half.
+  expect(w.asked[1]).toContain("Proposed profile: Research");
+  // Nothing the model said reaches the screen.
+  expect(w.asked.join(" ")).not.toContain("wizard");
+  expect((w.store.config as any).profileBy).toBe("calculated");
+});
+
+test("a reply that names two profiles is not used", async ($, on) => {
+  const w = world(on, [PROPOSE, "Keep Research"]);
+  pastPrompts(on, MOSTLY_RESEARCH, "developer or operations");
+  await learned($, w);
+  await until(() => (w.store.config as any)?.profile === "research");
+  expect((w.store.config as any).profileBy).toBe("calculated");
+});
+
+test("where the small model cannot be reached and code is most of the work, Developer is worked out", async ($, on) => {
+  const w = world(on, [PROPOSE, "Keep Developer"]);
+  const mostlyCode = [
+    ...Array.from({ length: 15 }, (_, i) => `add a helper for case ${i}`),
+    ...Array.from({ length: 5 }, (_, i) => `investigate supplier ${i}`),
+  ];
+  pastPrompts(on, mostlyCode, null);
+  await learned($, w);
+  await until(() => (w.store.config as any)?.profile === "developer");
+  expect(w.asked[1]).toContain("75% of your past tasks were code, 25% research");
+  expect((w.store.config as any).profileBy).toBe("calculated");
+});
+
+test("with fewer than twenty past tasks and no usable reply, the profile stays Daily driver", async ($, on) => {
+  const w = world(on, [PROPOSE]);
+  pastPrompts(on, MOSTLY_RESEARCH.slice(0, 19), null);
+  await learned($, w);
+  await until(() => w.toasts.some((t) => t.includes("too few past tasks")));
+  expect(w.toasts.some((t) => t.includes("too few past tasks"))).toBe(true);
+  expect(w.asked.length).toBe(1);
+  expect((w.store.config as any)?.profile ?? "daily").toBe("daily");
+});
+
+test("another profile picked at the proposal is one chosen by hand", async ($, on) => {
+  const w = world(on, [PROPOSE, "Developer"]);
+  pastPrompts(on, MOSTLY_RESEARCH, "research");
+  await learned($, w);
+  await until(() => (w.store.config as any)?.profile === "developer");
+  expect((w.store.config as any).profile).toBe("developer");
+  expect((w.store.config as any).profileBy).toBe("hand");
+});
+
+test("staying on Daily driver is a choice, and is not asked about again", async ($, on) => {
+  const w = world(on, ["Stay on Daily driver"]);
+  pastPrompts(on, MOSTLY_RESEARCH);
+  await learned($, w);
+  await until(() => (w.store.config as any)?.profileBy === "hand");
+  expect((w.store.config as any).profile).toBe("daily");
+  expect((w.store.config as any).profileBy).toBe("hand");
+  w.store.history = undefined;
+  await learned($, w);
+  expect(w.asked.length).toBe(1);
+});
+
+test("a profile question that is closed changes nothing, and is asked at the next /spend learn", async ($, on) => {
+  const w = world(on);
+  pastPrompts(on, MOSTLY_RESEARCH);
+  await learned($, w);
+  await until(() => w.asked.length === 1);
+  expect((w.store.config as any)?.profileBy ?? null).toBe(null);
+  w.store.history = undefined;
+  await learned($, w);
+  await until(() => w.asked.length === 2);
+  expect(w.asked.length).toBe(2);
+});
+
+test("with no past prompts found, a proposal is not offered", async ($, on) => {
+  const w = world(on, ["Stay on Daily driver"]);
+  pastPrompts(on, []);
+  await learned($, w);
+  await until(() => w.asked.length === 1);
+  expect(w.options[0]).toEqual(["Pick by hand", "Stay on Daily driver"]);
+});
+
+test("setup ends by asking which profile, and a pick there is one chosen by hand", async ($, on) => {
+  const w = world(on, [
+    "API or Enterprise at list prices",
+    "$10",
+    "No daily budget",
+    "No longer budget",
+    "Operations",
+  ]);
+  const out = (await $.command.run(spend("setup"))).text;
+  expect(w.asked[4]).toContain("profile");
+  expect(w.asked[4]).toContain("/spend learn");
+  expect(w.options[4]).toEqual(["Daily driver", "Developer", "Operations", "Research"]);
+  expect((w.store.config as any).profile).toBe("operations");
+  expect((w.store.config as any).profileBy).toBe("hand");
+  // The limit answered a moment before is the person's, and is not the profile's $3.
+  expect(out).toContain("Task limit $10.00 ·");
+});
+
+test("setup's profile question left unanswered keeps the profile and saves the rest", async ($, on) => {
+  const w = world(on, ["API or Enterprise at list prices", "$10", "$25", "No longer budget"]);
+  w.store.config = { profile: "research", profileBy: "hand" };
+  const out = (await $.command.run(spend("setup"))).text;
+  expect(out).toContain("Saved.");
+  expect((w.store.config as any).dailyBudget).toBe(25);
+  expect((w.store.config as any).profile).toBe("research");
+});
+
+test("/spend forget puts a profile that came from past chats back to Daily driver", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "research", profileBy: "proposed" };
+  const out = (await $.command.run(spend("forget"))).text;
+  expect(out).toContain("Daily driver");
+  expect((w.store.config as any).profile).toBe("daily");
+  expect((w.store.config as any).profileBy).toBe(null);
+});
+
+test("/spend forget leaves a profile that was chosen by hand", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "research", profileBy: "hand" };
+  const out = (await $.command.run(spend("forget"))).text;
+  expect(out).not.toContain("Daily driver");
+  expect((w.store.config as any).profile).toBe("research");
+});
+
+const profileNotices = (w: any) => w.toasts.filter((t: string) => t.includes("/spend profile"));
+
+test("someone who had Cost Guard before profiles is told of them once", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  await start($);
+  expect(profileNotices(w).length).toBe(1);
+  await start($);
+  expect(profileNotices(w).length).toBe(1);
+});
+
+test("someone new is welcomed, and not also told that profiles are new", async ($, on) => {
+  const w = world(on);
+  await start($);
+  await start($);
+  expect(w.toasts.some((t) => t.includes("Cost Guard is on"))).toBe(true);
+  expect(profileNotices(w).length).toBe(0);
+});
+
+test("someone who has already chosen a profile is not told they exist", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  w.store.config = { profile: "research", profileBy: "hand" };
+  await start($);
+  expect(profileNotices(w).length).toBe(0);
+});
+
+test("the question about a proposal says whose prompts go where", async ($, on) => {
+  const w = world(on, ["Stay on Daily driver"]);
+  pastPrompts(on, MOSTLY_RESEARCH);
+  await learned($, w);
+  await until(() => w.asked.length === 1);
+  // Past chats are read from every project, and may have gone to another provider when first sent.
+  expect(w.asked[0]).toContain("from every project");
+  expect(w.asked[0]).toContain("to the provider this session uses");
+});
+
+test("what follows the first 400 characters of a prompt is not sent, however it is spaced", async ($, on) => {
+  const w = world(on, [PROPOSE, "Keep Research"]);
+  const spaced = `investigate the outage${" ".repeat(450)}the password is hunter2`;
+  const calls = pastPrompts(on, [...MOSTLY_RESEARCH, spaced], "research");
+  await learned($, w);
+  await until(() => calls.length > 0);
+  expect(String(calls[0].prompt)).toContain("investigate the outage");
+  expect(String(calls[0].prompt)).not.toContain("hunter2");
+});
+
+test("/spend forget while the profile question is open means nothing is sent", async ($, on) => {
+  const w = world(on, [PROPOSE, "Keep Research"]);
+  const calls = pastPrompts(on, MOSTLY_RESEARCH, "research");
+  let asked = 0;
+  w.whileAsked = async () => {
+    asked += 1;
+    if (asked === 1) await $.command.run(spend("forget"));
+  };
+  await learned($, w);
+  await until(() => w.toasts.some((t) => t.includes("no longer has your permission")));
+  expect(calls.length).toBe(0);
+  expect(w.asked.length).toBe(1);
+  expect((w.store.config as any)?.profileBy ?? null).toBe(null);
+});
+
+test("/spend forget while a proposal is shown means it is not kept", async ($, on) => {
+  const w = world(on, [PROPOSE, "Keep Research"]);
+  pastPrompts(on, MOSTLY_RESEARCH, "research");
+  let asked = 0;
+  w.whileAsked = async () => {
+    asked += 1;
+    if (asked === 2) await $.command.run(spend("forget"));
+  };
+  await learned($, w);
+  await until(() => w.toasts.some((t) => t.includes("no longer has your permission")));
+  expect(w.asked.length).toBe(2);
+  expect((w.store.config as any)?.profile ?? "daily").toBe("daily");
+  expect((w.store.config as any)?.profileBy ?? null).toBe(null);
+});
+
+test("/spend forget says so when a profile from past chats could not be put back", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "research", profileBy: "proposed" };
+  w.failSet = "config";
+  const out = (await $.command.run(spend("forget"))).text;
+  expect(out).toContain("could not finish");
+  expect(out).toContain("profile");
+  expect((w.store.config as any).profile).toBe("research");
+});
+
+test("a profile picked in setup is kept whole, whatever was chosen elsewhere meanwhile", async ($, on) => {
+  const w = world(on, [
+    "API or Enterprise at list prices",
+    "$10",
+    "No daily budget",
+    "No longer budget",
+    "Daily driver",
+  ]);
+  // While setup's last question is open, another session keeps a proposed Research.
+  let asked = 0;
+  w.whileAsked = async () => {
+    asked += 1;
+    if (asked === 5) w.put("config", { profile: "research", profileBy: "proposed" });
+  };
+  await $.command.run(spend("setup"));
+  expect((w.store.config as any).profile).toBe("daily");
+  expect((w.store.config as any).profileBy).toBe("hand");
+});
+
+/** Sixty past prompts, oldest first, each 400 characters long and beginning with its own number. */
+const SIXTY_LONG = Array.from({ length: 60 }, (_, i) =>
+  `investigate case ${i} ${"x".repeat(400)}`.slice(0, 400),
+);
+
+test("a proposal that would cost more than three cents sends fewer prompts, the most recent", async ($, on) => {
+  const w = world(on, [PROPOSE, "Keep Research"]);
+  // The person's own prices put Haiku at $2 a million tokens in, $10 out.
+  const calls = pastPrompts(on, SIXTY_LONG, "research", {
+    models: { haiku: { input: 2, output: 10 } },
+  });
+  await start($);
+  await learned($, w);
+  await until(() => calls.length > 0);
+  const sent = String(calls[0].prompt) + String(calls[0].system);
+  const openings = String(calls[0].prompt)
+    .split("\n")
+    .filter((l: string) => l.startsWith("- investigate"));
+  // All sixty would be 24,000 characters. Counted as a token each, which errs high, three
+  // cents buys 15,000 at $2 a million, less the 20 tokens of reply at $10.
+  expect(openings.length).toBeLessThan(60);
+  expect(openings.length).toBeGreaterThan(20);
+  expect((sent.length * 2 + 20 * 10) / 1_000_000).toBeLessThanOrEqual(0.03);
+  expect(sent).toContain("case 59 ");
+  expect(sent).not.toContain("case 0 ");
+});
+
+test("where not even one prompt can be sent for three cents, none is, and the tasks found decide", async ($, on) => {
+  const w = world(on, [PROPOSE, "Keep Research"]);
+  // At $100 a million tokens, three cents buys 300: fewer than the instructions alone.
+  const calls = pastPrompts(on, MOSTLY_RESEARCH, "research", {
+    models: { haiku: { input: 100, output: 500 } },
+  });
+  await start($);
+  await learned($, w);
+  await until(() => (w.store.config as any)?.profile === "research");
+  expect(calls.length).toBe(0);
+  expect((w.store.config as any).profileBy).toBe("calculated");
 });

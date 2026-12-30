@@ -264,6 +264,25 @@ Team reporting is out of scope (section 8).
   that was not Daily driver, and the week's habits count a task as routine by
   it.
 
+- FR-56: `/spend setup` ends by asking which profile, and a pick there is one
+  chosen by hand. Closing that question keeps the profile and saves the answers
+  before it.
+- FR-57: After `/spend learn` has read past chats, and only where no profile has
+  been chosen, Cost Guard asks how to choose one: have the small model propose
+  it, pick by hand, or stay on Daily driver. A proposal is one call, made only
+  when asked for, holding the first 400 characters of at most the 200 most
+  recent past prompts, fewer where it would cost more than 3 cents, and nothing
+  if `/spend forget` was run meanwhile. One word of the reply is used, and only
+  if it names exactly one profile. Where it does not, a profile is worked out
+  from the kinds of past tasks, given at least 20 of them. The proposal is shown
+  with a reason counted locally, and the person keeps it or picks another. No
+  prompt text is stored (ADR-016).
+- FR-58: `/spend forget` puts a profile that was proposed or worked out from
+  past chats back to Daily driver, and leaves one chosen by hand.
+- FR-59: Someone who had Cost Guard before there were profiles is told of them
+  once, at the start of a session. Someone new, or someone who has chosen a
+  profile already, is not.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent.

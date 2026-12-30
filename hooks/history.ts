@@ -430,6 +430,9 @@ export async function scanTranscripts(
   $: EngineInterface,
   daysBack = 30,
   onProgress?: (done: number, all: number) => void,
+  // Told of each prompt found and when it was sent, for a caller that has a use for them.
+  // Nothing this returns, and so nothing that is stored, holds prompt text.
+  onPrompt?: (ms: number, text: string) => void,
 ): Promise<History> {
   const home = await homeOf($);
   const root = `${home}/.claude/projects`;
@@ -508,6 +511,7 @@ export async function scanTranscripts(
       if (!Number.isFinite(ms) || ms < cutoff) continue;
       const prompt = f.isSub ? null : promptText(row);
       if (prompt !== null) {
+        onPrompt?.(ms, prompt);
         tasks.push({ startMs: ms, kind: kindOf(prompt), usd: 0, day: dayOf(ms) });
         continue;
       }

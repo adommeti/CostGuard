@@ -47,6 +47,25 @@ its own.
 The same text is already being sent to that provider as the prompt itself. Cost
 Guard adds a second, smaller request; it adds no new recipient.
 
+One other call sends prompt text, and it sends old prompts a second time:
+
+- **What:** the first 400 characters of at most the 200 most recent prompts in
+  the past chats `/spend learn` read, from every project. Each prompt is cut to
+  400 characters before anything else is done to it. Fewer prompts where the
+  call would cost more than 3 cents, and none where not one would fit.
+- **When:** once, when the person chooses "Propose one from my past prompts"
+  after `/spend learn`. The question says what will be sent before it is.
+  Nothing is sent where they pick a profile by hand, stay on Daily driver, or
+  close the question. Nothing is sent, and no proposal is kept, if
+  `/spend forget` was run while a question was open.
+- **Where:** the provider this session uses. That is not always the one a prompt
+  first went to: past chats are read from every project, and Cost Guard cannot
+  tell which provider each was sent to. Someone who has used Claude Code with
+  more than one provider, and for whom that matters, should pick by hand. The
+  question says where the prompts go before it is answered.
+- **Kept:** the name of the profile and how it was chosen. No prompt text.
+- **Undo:** `/spend forget` puts a profile chosen this way back to Daily driver.
+
 ## 4. Data read from past chats
 
 - Read only after the person answers yes to `/spend learn`, and only once that
@@ -58,7 +77,8 @@ Guard adds a second, smaller request; it adds no new recipient.
 - Scope: transcripts modified in the last 30 days, at most 600 files (the chats
   used most recently, with their subagents' files), the last 4 MB of each.
 - Kept: the kind, model family, cost and day of each task. Prompt text is used
-  in memory to classify the task and is not stored.
+  in memory to classify the task, and to propose a profile if that is asked for
+  (section 3), and is not stored.
 
 ## 5. Data stored locally
 

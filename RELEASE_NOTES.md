@@ -229,6 +229,17 @@ Merged since 0.7.0 and not yet in a tagged version.
   drafts (ADR-015). Not built from the plan: starter estimates that differ by
   profile, for which the plan gives no figures. Covered by hook tests; the
   profile's name in the band has not been seen in an interactive session.
+- **Choosing a profile.** `/spend setup` ends by asking which profile. After
+  `/spend learn`, if you have not chosen one, Cost Guard asks whether to have
+  one proposed, to pick by hand, or to stay on Daily driver. A proposal sends
+  the small model the openings of up to 200 of your most recent past prompts,
+  once, from every project, to the provider this session uses, and keeps none of
+  them; the question says so before anything is sent. If you have used more than
+  one provider and that matters to you, pick by hand. The reply is read for a
+  profile's name and nothing else. `/spend forget` puts a profile chosen this
+  way back to Daily driver. If you had Cost Guard before, one notice at the
+  start of a session says that profiles exist (ADR-016). Covered by hook tests;
+  the questions have not been seen in an interactive session.
 - If you had a task limit of exactly $5 stored, it is now read as not chosen by
   hand, since every setting was stored before. On Daily driver nothing changes.
   On another profile, say `/spend set task 5` to keep $5.
