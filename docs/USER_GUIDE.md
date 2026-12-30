@@ -147,7 +147,10 @@ checked beside the budget over everything: a task in that project pauses at
 whichever is reached, and work in other projects is not counted toward it. The
 pane shows it as "This week in billing". A project is the repository, so a
 worktree or a subfolder of it counts toward the same budget. `off here` removes
-it. Spend from before the budget was set is not counted toward it.
+it. Each budget counts the project's spend from the day it was set, so spend
+from before then, or under another budget for the same project, is not counted
+toward it. When a project's last budget is removed, what Cost Guard kept for it
+goes too.
 
 Daily and longer budgets give one notice at 80%. To be told earlier, or more
 than once, choose the shares: `/spend set warn 50,80` gives a notice at half and

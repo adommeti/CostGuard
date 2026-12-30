@@ -7,6 +7,18 @@ export type Size = "small" | "medium" | "large";
 /** Which limit a task was stopped at, or "cancelled" when the person chose not to start it. */
 export type StopCause = "task" | "day" | "period" | "plan" | "steps" | "minutes" | "cancelled";
 
+/**
+ * The budgets of one project. Each is kept with the day it was set, and counts
+ * the project's spend from that day: a budget added later does not take in what
+ * was spent under another.
+ */
+export type ProjectBudgets = {
+  weekly: number | null;
+  monthly: number | null;
+  weeklyFrom?: string;
+  monthlyFrom?: string;
+};
+
 /** The user's settings, kept across sessions. */
 export type Config = {
   /** How cost is counted: list prices, list prices less a discount, or a subscription plan. */
@@ -39,7 +51,7 @@ export type Config = {
    * main folder for anything inside the repository. A project is here only
    * while it has a budget.
    */
-  projects: Record<string, { weekly: number | null; monthly: number | null }>;
+  projects: Record<string, ProjectBudgets>;
   /** The shares of a daily or longer budget, in percent and rising, at which a notice is given. None for no notices. */
   warnAt: number[];
   /**

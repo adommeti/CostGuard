@@ -1,6 +1,6 @@
 import type { EngineInterface } from "claude-code";
 
-import type { Config, PeriodTotal, PlanLimit, Spend, Totals } from "../types";
+import type { Config, PeriodTotal, PlanLimit, ProjectBudgets, Spend, Totals } from "../types";
 import { dayBefore, dayOf } from "./history";
 
 // ---------------------------------------------------------------- settings
@@ -55,17 +55,29 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   return c;
 }
 
-/** One longer budget: over everything, or for one project by its folder. */
-export type Budget = { kind: "week" | "month"; usd: number; project: string | null };
+/**
+ * One longer budget: over everything, or for one project by its folder. A
+ * project's counts that project's spend from the day it was set, `from`.
+ */
+export type Budget = {
+  kind: "week" | "month";
+  usd: number;
+  project: string | null;
+  from: string | null;
+};
 
 /**
  * The longer budgets that apply: those over everything, the week's before the
  * month's, then those of the project the session is in, if it has any.
  */
 export function budgetsOf(c: Config, project: string | null = null): Budget[] {
-  const of = (b: { weekly: number | null; monthly: number | null }, p: string | null) => [
-    ...(b.weekly !== null ? [{ kind: "week" as const, usd: b.weekly, project: p }] : []),
-    ...(b.monthly !== null ? [{ kind: "month" as const, usd: b.monthly, project: p }] : []),
+  const of = (b: ProjectBudgets, p: string | null): Budget[] => [
+    ...(b.weekly !== null
+      ? [{ kind: "week" as const, usd: b.weekly, project: p, from: b.weeklyFrom ?? null }]
+      : []),
+    ...(b.monthly !== null
+      ? [{ kind: "month" as const, usd: b.monthly, project: p, from: b.monthlyFrom ?? null }]
+      : []),
   ];
   const mine = project ? c.projects[project] : undefined;
   return [...of(c, null), ...(mine && project ? of(mine, project) : [])];
@@ -268,11 +280,11 @@ async function doFlush($: EngineInterface, c: Config, project: string | null): P
   sess[id] = round4(list);
   // Spend is also kept by project, for the projects that have a budget and for no other:
   // a folder's path is not recorded for nothing. A session is in one project throughout.
+  // What is already kept is not dropped here for want of a budget in the settings: they
+  // may only have failed to load. It is dropped when the budget is taken away.
   const projects: Record<string, Record<string, number>> = {};
-  for (const [path, byDay] of Object.entries(s.projects ?? {})) {
-    if (!c.projects[path]) continue;
+  for (const [path, byDay] of Object.entries(s.projects ?? {}))
     projects[path] = Object.fromEntries(Object.entries(byDay).filter(([d]) => d >= cutoff));
-  }
   if (project && c.projects[project]) {
     const mine = projects[project] ?? {};
     projects[project] = { ...mine, [today]: round4((mine[today] ?? 0) + delta) };
@@ -285,6 +297,19 @@ async function doFlush($: EngineInterface, c: Config, project: string | null): P
   };
   await $.store.set("spend", out).catch(() => undefined);
   return out;
+}
+
+/** Drops what was kept of a project's spend, when its last budget is taken away. */
+export function forgetProject($: EngineInterface, project: string): Promise<void> {
+  const run = chain.then(async () => {
+    const s = await loadSpend($);
+    if (!s.projects?.[project]) return;
+    const { [project]: _gone, ...rest } = s.projects;
+    const { projects: _all, ...base } = s;
+    await $.store.set("spend", Object.keys(rest).length > 0 ? { ...base, projects: rest } : base);
+  });
+  chain = run.catch(() => undefined);
+  return run.catch(() => undefined);
 }
 
 // ---------------------------------------------------------------- periods
@@ -327,9 +352,9 @@ export function totalsOf(
   const periods = budgetsOf(c, project).map((b): PeriodTotal => {
     const { kind, usd } = b;
     const p = periodDays(kind, nowMs);
-    // A project's budget is set against that project's own days.
+    // A project's budget is set against that project's own days, from the day it was set.
     const byDay = b.project ? (s.projects?.[b.project] ?? {}) : s.days;
-    const spent = p.days.reduce((sum, d) => sum + (byDay[d] ?? 0), 0);
+    const spent = p.days.reduce((sum, d) => sum + (b.from && d < b.from ? 0 : (byDay[d] ?? 0)), 0);
     // Taken as the day began, so the figure holds still while today's spend moves against it.
     const left = usd - (spent - (byDay[day] ?? 0));
     const perDay = spent / Math.max(1, p.days.length);

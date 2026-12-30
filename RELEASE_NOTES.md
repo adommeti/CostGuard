@@ -195,7 +195,8 @@ Merged since 0.7.0 and not yet in a tagged version.
 - `/spend set weekly 50 here` and `/spend set monthly 200 here` set a budget for
   the project the session is in. It is checked beside the budget over
   everything, pauses work in that project only, and shows in the pane as "This
-  week in billing". Spend from before it was set is not counted toward it.
+  week in billing". Each budget counts the project's spend from the day it was
+  set, and removing a project's last budget removes what was kept for it.
 - A project is now the repository: a worktree or a subfolder is logged under the
   repository's main folder, where before each folder was its own project.
 - Fixed: a request was counted toward a task's limit on requests a moment after

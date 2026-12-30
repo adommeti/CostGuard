@@ -16,6 +16,7 @@ import type {
   Offer,
   Panel,
   Pending,
+  ProjectBudgets,
   Report,
   Size,
   StopCause,
@@ -32,6 +33,7 @@ import {
   listNow,
   budgetKey,
   budgetsOf,
+  forgetProject,
   correctionOn,
   loadConfig,
   loadSpend,
@@ -2241,6 +2243,8 @@ async function runSetup($: EngineInterface): Promise<string> {
 
 async function setOne($: EngineInterface, name: string, value: string): Promise<string> {
   const c = { ...(await loadConfig($)) };
+  // A project's budget that this takes away, to clear what was kept for it once it is saved.
+  let gone = null as null | { project: string; kind: "week" | "month"; isLast: boolean };
   const amount = amountOf(value);
   const need = `Give an amount as a plain number, or "off", for example /spend set ${name} 25. A comma or a letter in it is not read.`;
   switch (name) {
@@ -2267,14 +2271,23 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
         if (sum === undefined) return `${need} Add "here" for this project alone.`;
         const project = await projectOf($);
         if (!project) return "Cost Guard cannot tell which project this session is in.";
-        const mine = { weekly: null, monthly: null, ...c.projects[project] };
+        const mine: ProjectBudgets = { weekly: null, monthly: null, ...c.projects[project] };
         if (sum === null && mine[name] === null)
           return `No ${name} budget is set for ${projectName(project)}.`;
-        const next = { ...mine, [name]: sum };
+        // A budget counts the project's spend from the day it is set, so one added later
+        // does not take in what was spent under another. Changing its amount keeps the day.
+        const from = `${name}From` as const;
+        const { [from]: since, ...rest } = mine;
+        const next: ProjectBudgets = {
+          ...rest,
+          [name]: sum,
+          ...(sum === null ? {} : { [from]: since ?? dayOf(await $.clock.now()) }),
+        };
         const { [project]: _was, ...others } = c.projects;
         // A project with no budget left is not kept in the settings, nor its folder's path.
-        c.projects =
-          next.weekly === null && next.monthly === null ? others : { ...others, [project]: next };
+        const isLast = next.weekly === null && next.monthly === null;
+        c.projects = isLast ? others : { ...others, [project]: next };
+        if (sum === null) gone = { project, kind: name === "weekly" ? "week" : "month", isLast };
         break;
       }
       if (amount === undefined) return need;
@@ -2371,6 +2384,17 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
+  if (gone) {
+    // The mark of its notice goes, so the budget set again is told about afresh, and with
+    // its last budget the project's spend goes too. Neither keeps the folder's path behind.
+    const key = budgetKey(gone);
+    const held = await $.store.get("noticed").catch(() => undefined);
+    if (held && typeof held === "object" && (held as Noticed).periods?.[key]) {
+      const { [key]: _mark, ...kept } = (held as Noticed).periods ?? {};
+      await $.store.set("noticed", { ...held, periods: kept }).catch(() => undefined);
+    }
+    if (gone.isLast) await forgetProject($, gone.project);
+  }
   // A task that is running takes the new count, from its own start. The other count,
   // and anything allowed on it at a pause, is left as it stands.
   if (name === "steps")

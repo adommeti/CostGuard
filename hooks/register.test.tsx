@@ -5251,8 +5251,9 @@ test("a budget set for a project pauses in that project and in no other", async 
   const w = world(on, ["Stop"]);
   const out = (await $.command.run(spend("set weekly 3 here"))).text;
   expect(out).toContain("in billing: $3.00 a week");
+  // Kept with the day it was set, from which its spend is counted.
   expect((w.store.config as any).projects).toEqual({
-    "/Users/me/work/billing": { weekly: 3, monthly: null },
+    "/Users/me/work/billing": { weekly: 3, monthly: null, weeklyFrom: "2025-11-24" },
   });
   w.store.config = { ...(w.store.config as object), taskLimit: null };
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
@@ -5334,9 +5335,69 @@ test("a project's budget is taken away by itself, and no folder is recorded wher
   await $.command.run(spend("set weekly off here"));
   const c = w.store.config as any;
   expect(c.weekly).toBe(100);
-  expect(c.projects["/Users/me/work/billing"]).toEqual({ weekly: null, monthly: 40 });
+  expect(c.projects["/Users/me/work/billing"]).toEqual({
+    weekly: null,
+    monthly: 40,
+    monthlyFrom: "2025-11-24",
+  });
   // With its last budget gone, the project is no longer in the settings.
   const out = (await $.command.run(spend("set monthly off here"))).text;
   expect((w.store.config as any).projects).toEqual({});
   expect(out).not.toContain("in billing");
+});
+
+/** The home pane's line for the project's budget this week. */
+async function billingWeek($: any): Promise<string> {
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const line = (await ui.find({ type: "Text", text: /This week in billing/ }))?.text ?? "";
+  await ui.unmount();
+  return line;
+}
+const BILLING = "/Users/me/work/billing";
+
+test("settings that cannot be read for a moment do not lose what a project has spent", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, projects: { [BILLING]: { weekly: 100, monthly: null } } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $2.40 in billing
+  w.failGet = "config";
+  await step($, 2); // counted into the day, with no project to count it under
+  w.failGet = null;
+  await step($, 3);
+  // The $2.40 from before is still there, with the $1.20 since.
+  expect(await billingWeek($)).toContain("This week in billing $3.60 of $100.00");
+});
+
+test("taking away a project's last budget takes away what was kept for it", async ($, on) => {
+  const w = world(on, ["Carry on today"]);
+  w.store.config = { taskLimit: null, projects: { [BILLING]: { weekly: 3, monthly: null } } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) await step($, i); // $3.60, past 80% on the way
+  await finish($);
+  expect(Object.keys((w.store.noticed as any).periods)).toEqual([`week@${BILLING}`]);
+  await $.command.run(spend("set weekly off here"));
+  // Neither its spend nor the mark of its notice is kept, and with them its folder's path.
+  expect((w.store.spend as any).projects).toBe(undefined);
+  expect((w.store.noticed as any).periods).toEqual({});
+  // Set again, it starts from nothing.
+  await $.command.run(spend("set weekly 3 here"));
+  expect(await billingWeek($)).toContain("This week in billing $0.00 of $3.00");
+});
+
+test("a second budget for a project does not count what was spent before it was set", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  await $.command.run(spend("set monthly 100 here"));
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) await step($, i); // $3.60 on Monday
+  await finish($);
+  w.now += DAY;
+  // A weekly budget from Tuesday: Monday's $3.60 is the month's, not this one's.
+  await $.command.run(spend("set weekly 3 here"));
+  expect(await billingWeek($)).toContain("This week in billing $0.00 of $3.00");
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  expect(await step($, 0, "t2")).toBe("");
+  expect(w.asked.length).toBe(0);
 });
