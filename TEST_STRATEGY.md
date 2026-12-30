@@ -342,7 +342,10 @@ task's second request after six idle minutes, and not again once it is sent;
 stopping to compact, logged as that; a limit question that waits past the
 cache's lifetime, followed by this one; a task that is wrapping up, not asked.
 And for why a task stopped: a question closed without an answer said to be so,
-and a chosen Stop not.
+and a chosen Stop not. Also: the minutes a cache question waits, counted against
+the minutes a task may run. A wait in the count of requests that outlasts the
+cache is handled by the same going-round and has no test: the harness cannot
+place another request between the check and the count.
 
 ## 4. Known gaps in automated coverage
 

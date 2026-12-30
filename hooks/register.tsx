@@ -2759,30 +2759,50 @@ export const register: Register = (on, options) => {
         ruled?.effortTo ?? (typeof e.effort === "string" ? e.effort : null),
         ruled?.model ?? null,
       )) === "stop";
-    for (let asks = 0; !isHalted; asks += 1) {
-      const v = await verdictOf($, c, e.agentId === undefined);
-      if (v.kind === "ok") break;
-      if (v.kind === "stopped") isHalted = true;
-      else if (asks < 4) isHalted = (await askOnce(() => resolveGate($, c, v, e.model))) === "stop";
-      else {
-        // Four answers and a limit is still in the way: the safe reading is not to spend.
-        const stoppedBy: StopCause = v.kind;
-        await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
-        $.ui.toast("Cost Guard paused: after four answers a limit was still in the way.");
-        isHalted = true;
-      }
-    }
-    // Where the chat's prompt cache has lapsed, this request pays to write the chat to it
-    // again. That is asked about last of all: any question before this one may itself have
-    // waited longer than the cache lasts.
-    const lapse = !isHalted && e.agentId === undefined ? await lapseCheck($, c, e.turnId) : "go";
-    if (lapse === "stop") isHalted = true;
-    // This request is about to go out. It is counted now, before it is answered, and in
-    // the same step it is seen that the task still has a request to give it: looked at
-    // and then counted in two steps, subagents asking together would each find room. An
-    // update is given the task as it stands at that moment, which a read is not.
     const isMain = e.agentId === undefined;
-    for (let tries = 0; !isHalted; tries += 1) {
+    // Three things stand between this request and its going out: the limits, the chat's
+    // prompt cache, and the count of requests. Each may ask a question, and a question
+    // lets time pass, which can bring another of them into the way: a limit on minutes,
+    // or a cache that lapses. So whenever one has asked and been told to carry on, all
+    // three are looked at again, until the request is counted with nothing left to ask.
+    let lapse: "go" | "asked" | "stop" = "go";
+    for (let rounds = 0; !isHalted; rounds += 1) {
+      if (rounds >= 8) {
+        // Still something in the way after this many answers: the safe reading is not to spend.
+        await update($, active, (x) =>
+          x && !x.isStopped ? { ...x, isStopped: true, stoppedBy: "task" as const } : x,
+        );
+        $.ui.toast("Cost Guard paused: after several answers something was still in the way.");
+        isHalted = true;
+        break;
+      }
+      for (let asks = 0; !isHalted; asks += 1) {
+        const v = await verdictOf($, c, isMain);
+        if (v.kind === "ok") break;
+        if (v.kind === "stopped") isHalted = true;
+        else if (asks < 4)
+          isHalted = (await askOnce(() => resolveGate($, c, v, e.model))) === "stop";
+        else {
+          // Four answers and a limit is still in the way: the safe reading is not to spend.
+          const stoppedBy: StopCause = v.kind;
+          await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
+          $.ui.toast("Cost Guard paused: after four answers a limit was still in the way.");
+          isHalted = true;
+        }
+      }
+      if (isHalted) break;
+      // Where the chat's prompt cache has lapsed, this request pays to write the chat to it
+      // again. Asked once for the request: sent after that, the limits are looked at again,
+      // since the question took time of its own.
+      if (isMain && lapse !== "asked") {
+        lapse = await lapseCheck($, c, e.turnId);
+        if (lapse === "stop") isHalted = true;
+        if (lapse !== "go") continue;
+      }
+      // The request is counted now, before it is answered, and in the same step it is seen
+      // that the task still has a request to give it: looked at and then counted in two
+      // steps, subagents asking together would each find room. An update is given the task
+      // as it stands at that moment, which a read is not.
       let full = null as null | { used: number; more: number };
       let isOver = false;
       await update($, active, (x) => {
@@ -2803,13 +2823,9 @@ export const register: Register = (on, options) => {
       });
       if (isOver) isHalted = true;
       else if (full === null) break;
-      // Another request took the last one allowed. Asked as at any limit, and looked at again.
-      else if (tries >= 4) {
-        await update($, active, (x) =>
-          x ? { ...x, isStopped: true, stoppedBy: "steps" as const } : x,
-        );
-        isHalted = true;
-      } else {
+      else {
+        // Another request took the last one allowed. Asked as at any limit, and then
+        // everything is looked at again.
         const v = { kind: "steps" as const, ...(full as { used: number; more: number }) };
         isHalted = (await askOnce(() => resolveGate($, c, v, e.model))) === "stop";
       }

@@ -287,10 +287,12 @@ because the question it may raise is about the task's size (ADR-008).
   is kept with the time it came back, the model the provider named, how many of
   its tokens were in the cache, and what share of its cache writes lasts five
   minutes, the rest lasting an hour (from the two counts in its usage). Before
-  each request from the main chat, after every other question, if either
-  lifetime has passed and writing that part of the chat again would cost the
-  band's amount or more, the hook asks whether to send. Where it asked and the
-  person sent, the note is not given.
+  each request from the main chat, once the limits have been looked at, if
+  either lifetime has passed and writing that part of the chat again would cost
+  the band's amount or more, the hook asks whether to send. Where it asked and
+  the person sent, the note is not given. The limits, this check and the count
+  of requests are gone round again whenever one of them has asked a question and
+  been told to carry on, since the wait may have brought another into the way.
 - **Muting:** three straight dismissals turn the feedback question off; a kind
   of tip declined three times and never accepted stops appearing (ADR-004).
   `/spend tips` turns one kind off by name, notes included, or clears a kind's

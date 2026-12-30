@@ -5693,3 +5693,21 @@ test("a task stopped by choosing Stop does not say its question was closed", asy
   expect(text).not.toContain("closed without an answer");
   expect(w.asked.length).toBe(1);
 });
+
+test("time spent at the cache question is counted against the minutes a task may run", async ($, on) => {
+  const w = world(on, ["Send it", "Stop the task"]);
+  await longChatTask($, w, { minuteLimit: 30 });
+  // Twenty-nine minutes in, the cache has long lapsed. The question about it waits three more.
+  w.now += 29 * MINUTE;
+  w.whileAsked = async () => {
+    w.now += 3 * MINUTE;
+    w.whileAsked = null;
+  };
+  const text = await step($, 1);
+  expect(w.asked.length).toBe(2);
+  expect(w.asked[0]).toContain("prompt cache has lapsed");
+  // Thirty-two minutes now: past the thirty allowed, and asked about before anything is sent.
+  expect(w.asked[1]).toContain("has run for 32 minutes");
+  expect(text).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(1);
+});
