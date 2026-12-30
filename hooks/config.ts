@@ -183,11 +183,6 @@ export async function listNow($: EngineInterface): Promise<number> {
   return u?.cost?.usd ?? 0;
 }
 
-/** The session's cost so far, in the user's dollars. An estimate. */
-export async function usdNow($: EngineInterface, c: Config): Promise<number> {
-  return (await listNow($)) * multOf(c);
-}
-
 /** Formats dollars; on a subscription they are API-equivalent, marked with ≈. */
 export const fmt = (c: Config) => (n: number) =>
   `${c.basis === "subscription" ? "≈" : ""}$${n.toFixed(2)}`;
