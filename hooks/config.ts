@@ -1,6 +1,15 @@
 import type { EngineInterface } from "claude-code";
 
-import type { Config, PeriodTotal, PlanLimit, ProjectBudgets, Spend, Totals } from "../types";
+import type {
+  Config,
+  PeriodTotal,
+  PlanLimit,
+  ProfileName,
+  ProjectBudgets,
+  Spend,
+  Totals,
+} from "../types";
+import { isProfile, PROFILES } from "./guidance";
 import { dayBefore, dayOf } from "./history";
 
 // ---------------------------------------------------------------- settings
@@ -9,6 +18,10 @@ export const DEFAULTS: Config = {
   basis: "list",
   discountPct: 0,
   taskLimit: 5,
+  isTaskLimitSet: false,
+  profile: "daily",
+  profileBy: null,
+  profiles: {},
   autoLimit: false,
   askAbove: null,
   dailyBudget: null,
@@ -54,8 +67,46 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   if (!Array.isArray(c.rules)) c.rules = [];
   if (!c.agentModels || typeof c.agentModels !== "object") c.agentModels = {};
   if (!c.projects || typeof c.projects !== "object") c.projects = {};
+  // Before profiles every setting was stored, so the limit everyone started with says
+  // nothing of a choice. Any other limit, or none, was chosen.
+  if (typeof stored.isTaskLimitSet !== "boolean")
+    c.isTaskLimitSet = stored.taskLimit !== undefined && stored.taskLimit !== DEFAULTS.taskLimit;
+  if (!isProfile(c.profile)) c.profile = DEFAULTS.profile;
+  c.profiles = Object.fromEntries(
+    Object.entries(c.profiles && typeof c.profiles === "object" ? c.profiles : {}).filter(([, p]) =>
+      isProfile(p),
+    ),
+  );
   return c;
 }
+
+/** At most this many projects keep a profile of their own; the oldest is dropped for a new one. */
+export const PROFILES_KEPT = 50;
+
+/**
+ * The folder whose own profile a project uses: itself, or the nearest folder
+ * above it that has one. Null where none does.
+ */
+export function profileFolderOf(c: Config, project: string | null): string | null {
+  if (!project) return null;
+  const above = Object.keys(c.profiles).filter(
+    (p) => project === p || (project.startsWith(p) && /^[\\/]/.test(project.slice(p.length))),
+  );
+  return above.sort((a, b) => b.length - a.length)[0] ?? null;
+}
+
+/** The profile in force in a project: its own, or the one used everywhere else. */
+export function profileOf(c: Config, project: string | null): ProfileName {
+  const own = profileFolderOf(c, project);
+  return own !== null ? (c.profiles[own] ?? c.profile) : c.profile;
+}
+
+/**
+ * The limit a task gets where it has none of its own and limits do not follow
+ * estimates: the one set by hand, or else the profile's.
+ */
+export const taskLimitOf = (c: Config, profile: ProfileName): number | null =>
+  c.isTaskLimitSet ? c.taskLimit : PROFILES[profile].taskLimit;
 
 /**
  * One longer budget: over everything, or for one project by its folder. A

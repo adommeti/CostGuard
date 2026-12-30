@@ -16,6 +16,7 @@ import type {
   Offer,
   Panel,
   Pending,
+  ProfileName,
   ProjectBudgets,
   Report,
   Size,
@@ -45,10 +46,14 @@ import {
   planLine,
   planName,
   planOf,
+  profileFolderOf,
+  profileOf,
+  PROFILES_KEPT,
   safeLine,
   saveConfig,
   spark,
   SPEND_DAYS_KEPT,
+  taskLimitOf,
   toneOf,
   totalsOf,
   whenOf,
@@ -61,6 +66,8 @@ import {
   EFFORTS,
   isAbove,
   lowerEffortFor,
+  PROFILE_NAMES,
+  PROFILES,
   REREAD_NOTE_SHARE,
   REREAD_NOTE_USD,
   REVIEWED,
@@ -107,7 +114,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-7" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-19" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-20" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
@@ -140,6 +147,8 @@ const HELP = [
   "  /spend why                where the last task's money went",
   "  /spend tips               each kind of tip, and: off <kind>, reset <kind>",
   "  /spend rules              what is done without asking, and: on <kind>, off <kind>",
+  "  /spend profile            the profile in force and what it sets, and: daily, developer,",
+  '                            operations or research (add "here" for this project alone), clear here',
   "  /spend report             14-day dashboard in the pane",
   "  /spend report text        the report as text, as where no pane can be drawn",
   "  /spend export             save the dashboard as an HTML page and open it",
@@ -393,9 +402,10 @@ function cheaperFor(
   tier: string | null | undefined,
   ctx = 0,
   mult = 1,
+  profile: ProfileName = "daily",
 ): { model: string; p50: number; reread: number } | null {
   const ratio = tier === "opus" || tier === "fable" ? ratioOf(tier, "sonnet") : 1;
-  if (ratio <= 1 || !tier || !isRoutine(o.kind, o.size)) return null;
+  if (ratio <= 1 || !tier || !isRoutine(o.kind, o.size, profile)) return null;
   // A chat already under way is read again in full by the new model, once. On a
   // long chat that can cost more than the cheaper model saves.
   const reread = round2(switchCostOf(ctx, tier, "sonnet") * mult);
@@ -424,7 +434,7 @@ async function recheckTip(
   if (!t || t.isInfo || t.turnId !== task.turnId) return;
   const tier = tierOf(model);
   if (t.kind === "model") {
-    const alt = cheaperFor(task, tier, chat, multOf(c));
+    const alt = cheaperFor(task, tier, chat, multOf(c), task.profile);
     await update($, tip, (x) =>
       x && x.turnId === task.turnId && x.kind === "model"
         ? alt
@@ -533,6 +543,7 @@ async function hintOf($: EngineInterface): Promise<Hint> {
     mult: multOf(c),
     reread: l ? rereadOf(l.model, l.ctx, c) : 0,
     since: recentSince(await $.clock.now()),
+    profile: await profileNow($, c),
   };
 }
 
@@ -547,7 +558,7 @@ async function reoffer($: EngineInterface, o: Offer): Promise<Offer> {
     kind: o.kind,
     size: o.size,
   });
-  const alt = o.alt ? cheaperFor(again, hint.tier, hint.ctx, hint.mult) : null;
+  const alt = o.alt ? cheaperFor(again, hint.tier, hint.ctx, hint.mult, hint.profile) : null;
   return {
     ...again,
     isVague: o.isVague ?? false,
@@ -602,7 +613,7 @@ async function resize(
   const c = await loadConfig($);
   if (!c.tips) return sized;
   const m = fmt(c);
-  const alt = cheaperFor(o, hint.tier, hint.ctx, multOf(c));
+  const alt = cheaperFor(o, hint.tier, hint.ctx, multOf(c), hint.profile);
   const lower = lowerEffortFor(o.size, hint.effort);
   // A change of effort can cost the prompt cache, and the chat is then written to it again.
   // It is suggested only where that would be a small part of the task.
@@ -613,12 +624,17 @@ async function resize(
   // that nothing has been chosen for yet, and says so with a way back. It is not held to
   // the band's amount: a tip under it is not worth a line, but a rule costs no attention.
   // Where the tip would have been offered: so not for a kind that is turned off or muted.
-  const rule =
-    alt && c.rules.includes("model") && !(await isMuted($, "model"))
-      ? ("model" as const)
-      : isLowerWorthIt && c.rules.includes("effort") && !(await isMuted($, "effort"))
-        ? ("effort" as const)
-        : null;
+  // Where both fit, the cheaper model comes before the lower effort, unless the
+  // profile puts effort first.
+  const first = PROFILES[hint.profile ?? "daily"].first;
+  const kinds: ("model" | "effort")[] =
+    first.includes("effort") && !first.slice(0, first.indexOf("effort")).includes("model")
+      ? ["effort", "model"]
+      : ["model", "effort"];
+  const fits = { model: alt !== null, effort: isLowerWorthIt };
+  let rule: "model" | "effort" | null = null;
+  for (const k of kinds)
+    if (rule === null && fits[k] && c.rules.includes(k) && !(await isMuted($, k))) rule = k;
   if (rule) {
     const set: NonNullable<Reading["ruled"]> =
       rule === "model" ? { model: "sonnet" } : lower ? { effortTo: lower } : {};
@@ -644,24 +660,26 @@ async function resize(
 
   if (o.p50 < c.alertUsd) return sized;
   let t: Tip | null = null;
-  if (alt && !(await isMuted($, "model"))) {
-    t = {
-      kind: "model",
-      text: `This looks routine. ${sonnetLine(m, alt, o.p50)}`,
-      turnId,
-      isInfo: false,
-    };
-  } else if (lower && isLowerWorthIt && !(await isMuted($, "effort"))) {
-    t = {
-      kind: "effort",
-      effortTo: lower,
-      text:
-        lower === "medium"
-          ? `This looks small, and the chat is at ${hint.effort} effort. Medium effort would cost less.`
-          : `The chat is at ${hint.effort} effort. Above high, more effort seldom changes the result and always costs more.`,
-      turnId,
-      isInfo: false,
-    };
+  for (const k of kinds) {
+    if (t !== null || !fits[k] || (await isMuted($, k))) continue;
+    if (k === "model" && alt)
+      t = {
+        kind: "model",
+        text: `This looks routine. ${sonnetLine(m, alt, o.p50)}`,
+        turnId,
+        isInfo: false,
+      };
+    else if (k === "effort" && lower)
+      t = {
+        kind: "effort",
+        effortTo: lower,
+        text:
+          lower === "medium"
+            ? `This looks small, and the chat is at ${hint.effort} effort. Medium effort would cost less.`
+            : `The chat is at ${hint.effort} effort. Above high, more effort seldom changes the result and always costs more.`,
+        turnId,
+        isInfo: false,
+      };
   }
   // The small model can answer after the task has ended. A tip for a task that is over
   // could only be pressed to no effect.
@@ -681,9 +699,10 @@ async function noteLowLimit($: EngineInterface): Promise<void> {
   if (c.autoLimit) return;
   const t = await tallyOf($);
   const n = t.lowLimit + 1;
-  if (n >= 3 && c.taskLimit !== null) {
+  const limit = taskLimitOf(c, await profileNow($, c));
+  if (n >= 3 && limit !== null) {
     $.ui.toast(
-      `Tasks keep reaching the ${fmt(c)(c.taskLimit)} limit. Raise it with /spend set task ${Math.ceil(c.taskLimit * 2)}.`,
+      `Tasks keep reaching the ${fmt(c)(limit)} limit. Raise it with /spend set task ${Math.ceil(limit * 2)}.`,
     );
     await $.store.set("tally", { ...t, lowLimit: 0 }).catch(() => undefined);
   } else await $.store.set("tally", { ...t, lowLimit: n }).catch(() => undefined);
@@ -778,6 +797,8 @@ function taskOf(
     isClosed: false,
     wrapUp: 0,
     isWrapped: false,
+    profile: "daily",
+    isOwnProfile: false,
     ruled: null,
     cacheRead: 0,
     cacheWrite: 0,
@@ -812,6 +833,10 @@ async function projectOf($: EngineInterface): Promise<string | null> {
   const repo = await $.session.repo().catch(() => null);
   return repo?.root || (await rootOf($));
 }
+
+/** The profile in force where the session is. */
+const profileNow = async ($: EngineInterface, c: Config): Promise<ProfileName> =>
+  profileOf(c, await projectOf($));
 
 /**
  * The git branch checked out in a project folder: what its `.git/HEAD` names.
@@ -1011,6 +1036,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     // A path can name a client or an employer. The folder's own name is what reports show anyway.
     ...(a.project ? { project: keeps ? a.project : projectName(a.project) } : {}),
     ...(a.branch && keeps ? { branch: a.branch } : {}),
+    ...(a.profile && a.profile !== "daily" ? { profile: a.profile } : {}),
     ...(session ? { session } : {}),
     ...(a.cacheRead ? { cacheRead: a.cacheRead } : {}),
     ...(a.cacheWrite ? { cacheWrite: a.cacheWrite } : {}),
@@ -1636,7 +1662,7 @@ async function askFirst(
   const alt =
     // A standing rule has already put the task on Sonnet: there is nothing cheaper to offer.
     c.tips && !handed && !(await isMuted($, "model"))
-      ? cheaperFor(a, tierOf(model), chat, multOf(c))
+      ? cheaperFor(a, tierOf(model), chat, multOf(c), a.profile)
       : null;
   // The question makes the Sonnet offer itself: the band must not make it a second time.
   // A note that a rule has acted is not an offer, and stays, with its way back.
@@ -1855,6 +1881,7 @@ async function buildReport($: EngineInterface, given?: Config): Promise<Report> 
   const within = judged.filter((t) => t.actual <= t.p80).length;
   const hasConsent = (await consentOf($)) === "yes";
   const usage = await $.session.usage().catch(() => undefined);
+  const project = await projectOf($);
   const unpriced = [
     ...((hasConsent ? (await loadHistory($))?.unknown : undefined) ?? []),
     ...(usage?.cost?.hasUnknownPrice ? ["a model used in this session"] : []),
@@ -1868,7 +1895,7 @@ async function buildReport($: EngineInterface, given?: Config): Promise<Report> 
     tasks,
     withinP80: judged.length ? within / judged.length : 0,
     score: scoreOf(rows),
-    digest: digestOf(rows, now, fmt(c), await projectOf($)),
+    digest: digestOf(rows, now, fmt(c), project, profileOf(c, project)),
     cache: cacheOf(rows, now),
     unpriced,
   };
@@ -1964,7 +1991,7 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<boolean> {
   // Last week's tasks are in this month's ledger or the one before.
   const rows = await readLedger<LedgerRow>($, dayBefore(week.startMs, 8));
   // The seven days that ended on Sunday.
-  const d = digestOf(rows, week.startMs - 86_400_000, fmt(c));
+  const d = digestOf(rows, week.startMs - 86_400_000, fmt(c), null, await profileNow($, c));
   if (d.tasks === 0) return false;
   const m = fmt(c);
   // The habit is named here, not left to the report: the report covers the last seven days, not last week.
@@ -2045,7 +2072,9 @@ async function reconcileCommand(
     return true;
   };
   if (month?.toLowerCase() === "off")
-    return (await change(1)) ? `The correction is removed. ${settingsLine(c)}` : UNSAVED;
+    return (await change(1))
+      ? `The correction is removed. ${settingsLine(c, await profileNow($, c))}`
+      : UNSAVED;
   if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return RECONCILE_HELP;
   if (c.basis === "subscription")
     return "On a subscription the bill is not by the token, so there is no invoice to set these figures beside. They are what the same work would cost at API prices.";
@@ -2086,7 +2115,7 @@ async function reconcileCommand(
     )
     .catch(() => null);
   if (ans !== yes) return "Nothing was changed.";
-  return (await change(next)) ? `Saved. ${settingsLine(c)}` : UNSAVED;
+  return (await change(next)) ? `Saved. ${settingsLine(c, await profileNow($, c))}` : UNSAVED;
 }
 
 /** Where the last finished task's money went, in a few lines. */
@@ -2131,7 +2160,98 @@ async function whyLast($: EngineInterface): Promise<string> {
 
 const UNSAVED = "That could not be saved, so nothing was changed.";
 
-function settingsLine(c: Config): string {
+/** What a profile sets, in a sentence: its limit, what it offers Sonnet for, and the advice it puts first. */
+function profileSets(c: Config, name: ProfileName): string {
+  const p = PROFILES[name];
+  const kinds = p.routineMedium;
+  const sonnet =
+    kinds.length === 0
+      ? "small tasks only"
+      : kinds.length === KINDS.length
+        ? "small tasks, and mid-sized tasks of every kind"
+        : `small tasks, and mid-sized ${kinds.slice(0, -1).join(", ")}${kinds.length > 1 ? " and " : ""}${kinds.at(-1)} tasks`;
+  const named: Record<string, string> = {
+    model: "Sonnet offers",
+    effort: "effort offers",
+    reread: "long chats",
+    vague: "vague prompts",
+  };
+  const first = p.first.map((k) => named[k] ?? k);
+  return `a ${fmt(c)(p.taskLimit)} limit for a task; Sonnet offered for ${sonnet}${first.length > 0 ? `; advice put first: ${first.join(", ")}` : ""}`;
+}
+
+/**
+ * Shows the profile in force, or changes it: everywhere, or for the project the
+ * session is in. A change waits for the next task.
+ */
+async function profileCommand(
+  $: EngineInterface,
+  word: string | undefined,
+  isHere: boolean,
+): Promise<string> {
+  const c = { ...(await loadConfig($)) };
+  const project = await projectOf($);
+  const where = project ? projectName(project) : null;
+  const own = profileFolderOf(c, project);
+  if (word === undefined) {
+    const name = profileOf(c, project);
+    const how =
+      own !== null
+        ? `set for ${projectName(own)}`
+        : c.profileBy === "hand"
+          ? "chosen by hand"
+          : c.profileBy === "proposed"
+            ? "proposed from your past chats"
+            : c.profileBy === "calculated"
+              ? "worked out from your past tasks"
+              : name === "daily"
+                ? "the one everyone starts on"
+                : "set in the settings";
+    const limit = c.autoLimit
+      ? " Limits follow each task's estimate (/spend set task auto), so the profile's limit is not used."
+      : c.isTaskLimitSet
+        ? ` A task gets ${c.taskLimit === null ? "no limit, as" : `the ${fmt(c)(c.taskLimit)}`} you set by hand in place of the profile's: /spend set task profile gives the limit back to the profile.`
+        : "";
+    return [
+      `Profile: ${PROFILES[name].label}, ${how}. For ${PROFILES[name].work}.`,
+      `It sets ${profileSets(c, name)}.${limit}`,
+      ...(own !== null ? [`Everywhere else: ${PROFILES[c.profile].label}.`] : []),
+      `The four: ${PROFILE_NAMES.map((n) => `${PROFILES[n].label} (${PROFILES[n].work})`).join(", ")}.`,
+      `Change it with /spend profile ${PROFILE_NAMES.join(" | ")}, and add "here" for this project alone. /spend profile clear here takes a project's own away.`,
+    ].join("\n");
+  }
+  if (word === "clear") {
+    if (!isHere)
+      return "To take this project's own profile away: /spend profile clear here. To go back to Daily driver everywhere: /spend profile daily.";
+    if (!project || c.profiles[project] === undefined)
+      return `${where ?? "This project"} has no profile of its own.`;
+    const { [project]: _gone, ...rest } = c.profiles;
+    c.profiles = rest;
+    if (!(await saveConfig($, c))) return UNSAVED;
+    return `Saved. ${where} has no profile of its own now, and uses ${PROFILES[profileOf(c, project)].label} from the next task.`;
+  }
+  const name = word as ProfileName;
+  if (isHere) {
+    if (!project)
+      return "Cost Guard cannot tell which project this session is in, so nothing was changed.";
+    // Set again, a project goes to the end: the one longest unchanged is the first to be dropped.
+    const { [project]: _was, ...others } = c.profiles;
+    c.profiles = Object.fromEntries(
+      [...Object.entries(others), [project, name] as const].slice(-PROFILES_KEPT),
+    );
+  } else {
+    c.profile = name;
+    c.profileBy = "hand";
+  }
+  if (!(await saveConfig($, c))) return UNSAVED;
+  const shadowed =
+    !isHere && own !== null
+      ? ` ${projectName(own)} keeps its own, ${PROFILES[profileOf(c, project)].label}.`
+      : "";
+  return `Saved. ${isHere ? `In ${where} the` : "The"} profile is now ${PROFILES[name].label}: ${profileSets(c, name)}. It applies from the next task.${shadowed}`;
+}
+
+function settingsLine(c: Config, profile: ProfileName): string {
   const m = fmt(c);
   const off = (n: number | null) => (n === null ? "off" : m(n));
   const set = budgetsOf(c).map((b) => `${m(b.usd)} a ${b.kind}`);
@@ -2169,7 +2289,12 @@ function settingsLine(c: Config): string {
     (c.agentsAtOnce !== null ? ` · at most ${c.agentsAtOnce} subagents at once` : "") +
     (c.rules.length > 0 ? ` · standing rules: ${c.rules.join(", ")}` : "") +
     (c.prompts ? "" : " · no prompt text is kept");
-  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget${longer}${projects}${shares} · band from ${m(c.alertUsd)}.`;
+  // A limit that is the profile's and not the person's says whose it is.
+  const whose =
+    c.autoLimit || c.isTaskLimitSet || profile === "daily"
+      ? ""
+      : ` (${PROFILES[profile].label} profile)`;
+  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(taskLimitOf(c, profile))}${whose}${first}${run} · daily ${off(c.dailyBudget)} · longer budget${longer}${projects}${shares} · band from ${m(c.alertUsd)}.`;
 }
 
 /**
@@ -2225,7 +2350,11 @@ async function limitNow($: EngineInterface, value: string | undefined): Promise<
 async function relimitTracked($: EngineInterface, c: Config): Promise<void> {
   await update($, active, (x) =>
     x && !x.isExplicit && !x.isStopped
-      ? { ...x, limit: c.autoLimit ? autoLimitOf(x.p80) : c.taskLimit, isAutoLimit: c.autoLimit }
+      ? {
+          ...x,
+          limit: c.autoLimit ? autoLimitOf(x.p80) : taskLimitOf(c, x.profile),
+          isAutoLimit: c.autoLimit,
+        }
       : x,
   );
 }
@@ -2298,7 +2427,9 @@ async function runSetup($: EngineInterface): Promise<string> {
     const task = amountOf(limit);
     if (/^auto$/i.test(limit.trim())) c.autoLimit = true;
     else if (task !== undefined) {
+      // An answer here is a limit chosen by hand: it is used in place of any profile's.
       c.taskLimit = task;
+      c.isTaskLimitSet = true;
       c.autoLimit = false;
     }
 
@@ -2338,6 +2469,7 @@ async function runSetup($: EngineInterface): Promise<string> {
     "discountPct",
     "windowShare",
     "taskLimit",
+    "isTaskLimitSet",
     "autoLimit",
     "dailyBudget",
     "weekly",
@@ -2351,9 +2483,12 @@ async function runSetup($: EngineInterface): Promise<string> {
   } as Config;
   if (!(await saveConfig($, next))) return UNSAVED;
   // Only a default that changed is passed on: the same answer again must not undo a limit raised at a pause.
-  if (c.taskLimit !== was.taskLimit || c.autoLimit !== was.autoLimit) await relimitTracked($, next);
+  // What a task gets is what is compared: a $5 that was the profile's and is now the person's is the same answer.
+  const under = (await read($, active))?.profile ?? "daily";
+  if (taskLimitOf(next, under) !== taskLimitOf(was, under) || c.autoLimit !== was.autoLimit)
+    await relimitTracked($, next);
   await refreshTotals($, next).catch(() => undefined);
-  return `Saved. ${settingsLine(next)}`;
+  return `Saved. ${settingsLine(next, await profileNow($, next))}`;
 }
 
 async function setOne($: EngineInterface, name: string, value: string): Promise<string> {
@@ -2368,9 +2503,16 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
         c.autoLimit = true;
         break;
       }
+      // "profile" gives the limit back to the profile in force.
+      if (/^profile$/i.test(value.trim())) {
+        c.isTaskLimitSet = false;
+        c.autoLimit = false;
+        break;
+      }
       if (amount === undefined)
-        return 'Give an amount as a plain number, "auto" or "off", for example /spend set task 5.';
+        return 'Give an amount as a plain number, "auto", "profile" or "off", for example /spend set task 5.';
       c.taskLimit = amount;
+      c.isTaskLimitSet = true;
       c.autoLimit = false;
       break;
     case "daily":
@@ -2527,7 +2669,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     name === "prompts" && !c.prompts
       ? ` Rows already written are left as they are: to clear them, delete the ledger files in ${await dataDir($)}, and the dashboard and exports beside them.`
       : "";
-  return `Saved. ${settingsLine(c)}${idle}${kept}`;
+  return `Saved. ${settingsLine(c, await profileNow($, c))}${idle}${kept}`;
 }
 
 /** Model families, cheapest first. A setting moves a subagent down this list and never up. */
@@ -2557,11 +2699,12 @@ export const register: Register = (on, options) => {
     await refreshTotals($, c).catch(() => undefined);
     if ((await $.store.get("welcomed").catch(() => true)) !== true) {
       await $.store.set("welcomed", true).catch(() => undefined);
+      const each = taskLimitOf(c, await profileNow($, c));
       const limit = c.autoLimit
         ? "a limit from each task's estimate"
-        : c.taskLimit === null
+        : each === null
           ? "no task limit"
-          : `${fmt(c)(c.taskLimit)} limit per task`;
+          : `${fmt(c)(each)} limit per task`;
       $.ui.toast(
         `Cost Guard is on: counting at ${basisLabel(c)}, ${limit}. Type /spend setup to change it.`,
       );
@@ -2653,6 +2796,12 @@ export const register: Register = (on, options) => {
     // "/spend rules", or one turned on or off. Other words after "rules" are a task.
     const rules = /^rules(?:\s+(on|off)\s+(model|effort))?$/i.exec(args);
     if (rules) return say(await rulesCommand($, rules[1]?.toLowerCase(), rules[2]?.toLowerCase()));
+    // "/spend profile", one named, or "clear here". Other words after "profile" are a task.
+    const prof = new RegExp(
+      `^profile(?:\\s+(${PROFILE_NAMES.join("|")}|clear)(?:\\s+(here))?)?$`,
+      "i",
+    ).exec(args);
+    if (prof) return say(await profileCommand($, prof[1]?.toLowerCase(), prof[2] !== undefined));
     // "/spend tips", or one kind turned off or brought back. Other words after "tips" are a task.
     const tips = /^tips(?:\s+(reset|off)(?:\s+(\S+))?)?$/i.exec(args);
     if (tips) return say(await tipsCommand($, tips[1]?.toLowerCase(), tips[2]));
@@ -2675,7 +2824,7 @@ export const register: Register = (on, options) => {
     });
     offer = { ...offer, isVague: sized?.isVague ?? false };
     if (c.tips) {
-      const alt = cheaperFor(offer, hint.tier, hint.ctx, multOf(c));
+      const alt = cheaperFor(offer, hint.tier, hint.ctx, multOf(c), hint.profile);
       if (alt && !(await isMuted($, "model"))) offer = { ...offer, alt };
       if (sized?.isVague && !(await isMuted($, "rewrite"))) {
         const rewrite = await rewriteOf($, text);
@@ -2700,13 +2849,21 @@ export const register: Register = (on, options) => {
       // turn stays, as prompts sent before it go first.
       const still = waiting.filter((x, i) => (p ? i !== own : x.isBehind));
       if (still.length !== waiting.length) await update($, pending, () => still);
+      // The profile is settled here, for the whole of the task.
+      const place = await placeOf($);
+      const profile = profileOf(c, place.project);
+      const under = {
+        profile,
+        isOwnProfile: profileFolderOf(c, place.project) !== null && profile !== c.profile,
+      };
       if (p) {
         // Counted from here, not from when the button was pressed: a turn that was
         // running then has spent since.
         const task = {
           ...taskOf(p, p.limit, await listNow($), await $.clock.now(), e.turnId, true),
           model: p.model,
-          ...(await placeOf($)),
+          ...place,
+          ...under,
           ...(await planFields($, c)),
           ...runFields(c),
         };
@@ -2714,11 +2871,12 @@ export const register: Register = (on, options) => {
       } else {
         const hint = await hintOf($);
         const o = estimate(e.text || "continue", await loadHistory($), null, hint);
-        const limit = c.autoLimit ? autoLimitOf(o.p80) : c.taskLimit;
+        const limit = c.autoLimit ? autoLimitOf(o.p80) : taskLimitOf(c, profile);
         const task = {
           ...taskOf(o, limit, await listNow($), await $.clock.now(), e.turnId, false),
           isAutoLimit: c.autoLimit,
-          ...(await placeOf($)),
+          ...place,
+          ...under,
           ...(await planFields($, c)),
           ...runFields(c),
         };
@@ -3178,6 +3336,7 @@ export const register: Register = (on, options) => {
             {todayText ? ` · ${todayText}` : ""}
             {a.model ? ` · on ${a.model}` : ""}
             {a.effortTo ? ` · ${a.effortTo} effort` : ""}
+            {a.isOwnProfile ? ` · ${PROFILES[a.profile].label} profile` : ""}
             {a.stepReread >= REREAD_NOTE_USD
               ? ` · re-reading the chat costs about ${m(a.stepReread)} a step`
               : ""}
@@ -3445,7 +3604,9 @@ export const register: Register = (on, options) => {
             )}
             {plan !== "" && <Text dimColor>Plan limits used: {plan}</Text>}
           </Box>
-          <Text dimColor>{settingsLine(c)} Change with /spend setup. Estimates only.</Text>
+          <Text dimColor>
+            {settingsLine(c, await profileNow($, c))} Change with /spend setup. Estimates only.
+          </Text>
           <Box gap={1}>
             <Button
               key="report"

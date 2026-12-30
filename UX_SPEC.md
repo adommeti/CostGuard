@@ -28,9 +28,11 @@ band threshold.
   `success` below 75%, `warning` from 75%, `error` at the limit.
 - Without a limit, the ratio is spend against the 80% figure.
 - Suffixes appear only when true: `on <model>`, `<level> effort`,
-  `re-reading the chat costs about $0.36 a step`, `paused`. The re-reading
-  suffix shows when the main chat's last request spent at least $0.05, and at
-  least 30% of its cost, reading the chat from the cache.
+  `<name> profile`, `re-reading the chat costs about $0.36 a step`, `paused`.
+  The profile is named only where the project has one of its own that is not the
+  one used everywhere else. The re-reading suffix shows when the main chat's
+  last request spent at least $0.05, and at least 30% of its cost, reading the
+  chat from the cache.
 
 When no task qualifies and a daily or longer budget is at 80% or more, the row
 shows that budget instead. Failing that, on a subscription basis, it shows a

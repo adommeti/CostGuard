@@ -6,11 +6,19 @@ import type {
   Digest,
   LedgerRow,
   Offer,
+  ProfileName,
   Score,
   Size,
   TaskKind,
 } from "../types";
-import { ENOUGH_EFFORT, isAbove, SMALL_TASK_EFFORT, SUBAGENT_SHARE } from "./guidance";
+import {
+  ENOUGH_EFFORT,
+  isAbove,
+  isProfile,
+  PROFILES,
+  SMALL_TASK_EFFORT,
+  SUBAGENT_SHARE,
+} from "./guidance";
 import { costOf, isKnown, ratioOf, type RawUsage } from "./pricing";
 
 // ---------------------------------------------------------------- paths
@@ -587,6 +595,8 @@ export type Hint = {
   reread?: number;
   /** The first day of the stretch estimates prefer to draw on. */
   since?: string;
+  /** The profile in force, which says which mid-sized tasks are routine. */
+  profile?: ProfileName;
 };
 
 // A person's work and prices change. Estimates draw on this many days of tasks
@@ -768,9 +778,17 @@ export function cacheOf(rows: readonly LedgerRow[], nowMs: number): CacheStats {
   return { ...out, saved: round2(out.saved), premium: round2(out.premium) };
 }
 
-/** A small task, or a medium one of a kind that seldom needs the largest model. */
-export function isRoutine(kind: TaskKind, size: Size | null | undefined): boolean {
-  return size === "small" || (size === "medium" && kind !== "code" && kind !== "debug");
+/**
+ * A small task, or a medium one of a kind that seldom needs the largest model.
+ * Which kinds those are is the profile's to say.
+ */
+export function isRoutine(
+  kind: TaskKind,
+  size: Size | null | undefined,
+  profile: ProfileName = "daily",
+): boolean {
+  const p = PROFILES[isProfile(profile) ? profile : "daily"];
+  return size === "small" || (size === "medium" && p.routineMedium.includes(kind));
 }
 
 /** The model family a logged task ran on: "mixed" where it changed part-way, "unknown" where none was logged. */
@@ -798,6 +816,7 @@ export function digestOf(
   nowMs: number,
   usd: (n: number) => string,
   project: string | null = null,
+  profile: ProfileName = "daily",
 ): Digest {
   const from = dayBefore(nowMs, 6);
   const to = dayOf(nowMs);
@@ -805,23 +824,32 @@ export function digestOf(
   const sum = (list: readonly LedgerRow[]) => list.reduce((s, r) => s + r.actual, 0);
   const total = sum(week);
   const kinds = [...new Set(week.map((r) => r.kind))];
-  const habits: { text: string; saves: number }[] = [];
+  // `kind` is what a profile knows a habit by, where it puts some first.
+  const habits: { text: string; saves: number; kind?: string }[] = [];
   // The week's cost under each value of some property of a task, costliest first.
   const split = (of: (r: LedgerRow) => string) =>
     [...new Set(week.map(of))]
       .map((name) => ({ name, usd: round2(sum(week.filter((r) => of(r) === name))) }))
       .sort((a, b) => b.usd - a.usd);
 
+  const first = PROFILES[isProfile(profile) ? profile : "daily"].first;
+  const rank = (kind?: string) =>
+    kind && first.includes(kind) ? first.indexOf(kind) : first.length;
   const here = project ? week.filter((r) => r.project === project) : [];
   const reread = week.reduce((s, r) => s + (r.reread ?? 0), 0);
   if (total > 0 && reread >= total * 0.15) {
     habits.push({
       text: `${usd(reread)} (${Math.round((reread / total) * 100)}% of the week) went on re-reading long chat history. Run /compact when a chat gets long, and start a fresh chat for a new topic.`,
       saves: reread * 0.5,
+      kind: "reread",
     });
   }
   const pricey = week.filter(
-    (r) => isRoutine(r.kind, r.size) && (r.tier === "opus" || r.tier === "fable") && !r.handed,
+    (r) =>
+      // By the profile the task ran under: what was routine then is what could have been offered.
+      isRoutine(r.kind, r.size, r.profile) &&
+      (r.tier === "opus" || r.tier === "fable") &&
+      !r.handed,
   );
   if (pricey.length > 0) {
     // On Sonnet a task costs about its price ratio less: half of Opus, a quarter of Fable.
@@ -832,6 +860,7 @@ export function digestOf(
     habits.push({
       text: `${pricey.length} routine tasks ran on Opus or Fable and cost ${usd(sum(pricey))}. Sonnet would likely have done them: switch with /model for routine work.`,
       saves,
+      kind: "model",
     });
   }
   const tasks = (n: number, what = "task") => `${n} ${what}${n === 1 ? "" : "s"}`;
@@ -843,6 +872,7 @@ export function digestOf(
     habits.push({
       text: `${tasks(eager.length, "small task")} ran above ${SMALL_TASK_EFFORT} effort and cost ${usd(sum(eager))}. ${SMALL_TASK_EFFORT.charAt(0).toUpperCase()}${SMALL_TASK_EFFORT.slice(1)} effort is usually enough for a small task.`,
       saves: sum(eager) * 0.3,
+      kind: "effort",
     });
   }
   const beyond = week.filter(
@@ -853,6 +883,7 @@ export function digestOf(
     habits.push({
       text: `${tasks(beyond.length)} ran above ${ENOUGH_EFFORT} effort and cost ${usd(sum(beyond))}. Above ${ENOUGH_EFFORT}, more effort seldom changes the result and always costs more.`,
       saves: 0,
+      kind: "effort",
     });
   }
   const shared = week.filter((r) => r.subShare !== undefined);
@@ -868,6 +899,7 @@ export function digestOf(
     habits.push({
       text: `${vague.length} prompts were vague about the goal or where to look, and cost ${usd(sum(vague))}. Naming the files and what "done" means cuts exploration.`,
       saves: sum(vague) * 0.2,
+      kind: "vague",
     });
   }
   const paused = week.filter((r) => r.isStopped && (r.stoppedBy ?? "task") === "task").length;
@@ -920,7 +952,8 @@ export function digestOf(
         ...(r.project ? { project: projectName(r.project) } : {}),
       })),
     habits: habits
-      .sort((a, b) => b.saves - a.saves)
+      // What the profile puts first, in its order, then by what each would save.
+      .sort((a, b) => rank(a.kind) - rank(b.kind) || b.saves - a.saves)
       .slice(0, 3)
       .map((h) => ({ text: h.text, saves: round2(h.saves) })),
   };

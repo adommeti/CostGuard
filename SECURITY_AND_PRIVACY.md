@@ -78,6 +78,11 @@ and `tasks.csv` does not carry it. From 0.7.0 each row also holds the name of
 the git branch the task started on, which can name a client or a ticket as a
 folder can; `prompts off` keeps it out.
 
+The settings hold the full path of each project folder that has a budget or a
+profile of its own, since that is how the project is known again. They are in
+Claude Code's plugin store and are written to no report. `prompts off` does not
+remove them; taking the budget or the profile away does.
+
 The report as text (`/spend report text`, and the reply where no pane can be
 drawn) holds figures and the names of project folders, and no prompt text: a
 reply is kept in the transcript, and in a log where a script runs it.

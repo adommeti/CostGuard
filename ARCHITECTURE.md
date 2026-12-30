@@ -35,6 +35,7 @@ hooks/
   hooks.json           points Claude Code at register.tsx
   register.tsx         all hooks
   config.ts  history.ts  pricing.ts  dashboard.ts
+  guidance.ts          what Cost Guard knows about working cheaply, and the profiles
   register.test.tsx    the test suite
 types/index.d.ts       state contract
 docs/                  guides and ADRs
@@ -298,6 +299,31 @@ because the question it may raise is about the task's size (ADR-008).
   `/spend tips` turns one kind off by name, notes included, or clears a kind's
   counts so it is shown again. Both are kept with the counts, in the plugin
   store's `tips`.
+
+### 11.1 Profiles (ADR-015)
+
+`hooks/guidance.ts` holds four profiles as data: a task limit, the kinds of
+mid-sized task that are routine, and the kinds of advice put first. Nothing
+about a profile is written into logic.
+
+- **Which is in force.** `profileOf` takes the settings and the session's
+  project: the profile of that folder or of the nearest folder above it that has
+  one, else the one used everywhere. A stored name that is none of the four is
+  Daily driver.
+- **When it is settled.** As a task starts, and kept on the task (`profile`), so
+  a change waits for the next one. The estimate's hint carries it to the Sonnet
+  offer, the standing rule and the ask-first question.
+- **The limit.** `taskLimitOf` gives the limit set by hand where there is one
+  (`isTaskLimitSet`), else the profile's. Settings stored before profiles have
+  no such mark: any limit but the $5 everyone started with is taken as set by
+  hand.
+- **What comes first.** Where a cheaper model and a lower effort both fit, the
+  model is offered first unless the profile puts effort before it. The week's
+  habits are ordered by what the profile names, then by what each would save.
+- **Where it is kept.** In the settings: `profile`, `profileBy` and `profiles`,
+  a map of project folder to profile, at most 50, oldest dropped first. The plan
+  named a store entry of its own; the settings are read at every hook already,
+  so one read serves.
 
 ## 12. State and storage
 

@@ -1,6 +1,9 @@
 /** A task kind, guessed from the words of the request. */
 export type TaskKind = "research" | "code" | "debug" | "review" | "docs" | "data" | "other";
 
+/** The four kinds of work Cost Guard has starting points for. "daily" is the one everyone starts on. */
+export type ProfileName = "daily" | "developer" | "operations" | "research";
+
 /** How big a task looks: minutes, a solid piece of work, or a long multi-step job. */
 export type Size = "small" | "medium" | "large";
 
@@ -35,6 +38,17 @@ export type Config = {
   discountPct: number;
   /** The limit every task gets unless one is given; null for none. */
   taskLimit: number | null;
+  /**
+   * `taskLimit` was chosen by the person. Where it was not, a task gets the
+   * limit of the profile in force, and `taskLimit` is not looked at.
+   */
+  isTaskLimitSet: boolean;
+  /** The profile used wherever a project has none of its own. */
+  profile: ProfileName;
+  /** How that profile came to be chosen; null where none has been. */
+  profileBy: "hand" | "proposed" | "calculated" | null;
+  /** Projects with a profile of their own, by folder, oldest first. */
+  profiles: Record<string, ProfileName>;
   /** Each task's limit comes from its own estimate, in place of `taskLimit`. */
   autoLimit: boolean;
   /** A prompt estimated at or above this is asked about before its first request; null for never. */
@@ -187,6 +201,10 @@ export type Active = {
   unanswered: number | null;
   /** A question about the task was closed, or could not be shown, without an answer. That counts as stop, and the stop says so. */
   isClosed: boolean;
+  /** The profile in force as the task started. A change of profile waits for the next task. */
+  profile: ProfileName;
+  /** That profile is the project's own and not the one used everywhere else, so the band names it. */
+  isOwnProfile: boolean;
   /** The standing rule that set this task's model or effort, until it is undone for the task; null where none did. */
   ruled: "model" | "effort" | null;
   /** Requests the main chat may still make to say where the task got to, once it has been told to wrap up; 0 otherwise. */
@@ -259,6 +277,8 @@ export type LedgerRow = {
   project?: string;
   /** The git branch checked out there when the task started. */
   branch?: string;
+  /** The profile the task ran under, where it was not Daily driver. */
+  profile?: ProfileName;
   /** The id of the session the task ran in. */
   session?: string;
   cacheRead?: number;

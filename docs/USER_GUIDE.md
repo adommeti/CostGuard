@@ -13,6 +13,7 @@ each command does, and how to read its figures.
 - [How you pay](#how-you-pay)
 - [Estimates and how they learn](#estimates-and-how-they-learn)
 - [Tips](#tips)
+- [Profiles](#profiles)
 - [Reports](#reports)
 - [Commands](#commands)
 - [Settings](#settings)
@@ -367,6 +368,38 @@ choose how to start. While a rule is on, the first request of each prompt waits
 a moment for the small model's reading, since the rule needs it. Rules do
 nothing with `tips` or `sizing` off.
 
+## Profiles
+
+A profile is a set of starting points for one kind of work. There are four.
+
+| Profile      | For                                              | A task's limit | Sonnet is offered for                                      | Put first                    |
+| ------------ | ------------------------------------------------ | -------------- | ---------------------------------------------------------- | ---------------------------- |
+| Daily driver | Mixed work                                       | $5             | Small tasks; mid-sized ones that are not code or debugging | Nothing: what saves the most |
+| Developer    | Code, debugging and review                       | $5             | Small tasks; mid-sized docs and review                     | Effort offers, vague prompts |
+| Operations   | Scripts, logs, configuration and many short jobs | $3             | Small and mid-sized tasks of every kind                    | Sonnet offers, effort offers |
+| Research     | Research, review, investigation, docs and data   | $8             | Small tasks only                                           | Long chats                   |
+
+You start on Daily driver, which is what Cost Guard has always done, and nothing
+changes until you pick another.
+
+- `/spend profile` shows the profile in force, how it was chosen and what it
+  sets.
+- `/spend profile research` changes the profile used everywhere.
+- `/spend profile research here` sets one for the project you are in, and for
+  folders below it. `/spend profile clear here` takes it away. Where a project's
+  profile is not the one used everywhere else, the band names it.
+
+A change waits for the next task: the one that is running keeps the profile it
+started with.
+
+**The limit.** A limit you set yourself, with `/spend set task` or in setup,
+wins over any profile's. `/spend set task profile` gives the limit back to the
+profile. With `/spend set task auto` the limit follows each task's estimate and
+the profile's is not used.
+
+A profile changes nothing you have spent, no budget, and nothing estimates have
+learned. Its figures are first drafts and will be gone over against real use.
+
 ## Reports
 
 - `/spend` — today, budgets, a 7-day sparkline, the current task.
@@ -463,6 +496,7 @@ be shares of only part of the task.
 | `/spend why`                        | Where the last finished task's money went                                      |
 | `/spend tips`                       | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back        |
 | `/spend rules`                      | What is done without asking; `on <kind>` and `off <kind>` change it            |
+| `/spend profile`                    | The profile in force; a name changes it, `here` for this project alone         |
 | `/spend report`                     | The report in the pane; `/spend dashboard` does the same                       |
 | `/spend report text`                | The report as text, for a script or a log                                      |
 | `/spend export`                     | The report as an HTML page                                                     |
@@ -477,7 +511,7 @@ be shares of only part of the task.
 
 | Name                 | Values                                   | Default | Meaning                                                                                                                                                         |
 | -------------------- | ---------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `task`               | dollars, `auto` or `off`                 | 5       | Limit on every task; `auto` takes it from each task's estimate                                                                                                  |
+| `task`               | dollars, `auto`, `profile` or `off`      | profile | Limit on every task; `auto` takes it from each task's estimate, `profile` from the profile in force, which is $5 on Daily driver                                |
 | `ask`                | dollars or `off`                         | off     | A prompt estimated at or above this is asked about before it starts                                                                                             |
 | `steps`              | a whole number or `off`                  | off     | The most model requests one task may make before it pauses and asks                                                                                             |
 | `minutes`            | a whole number or `off`                  | off     | The most minutes one task may run before it pauses and asks                                                                                                     |

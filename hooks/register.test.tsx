@@ -1,5 +1,7 @@
 import { expect, test } from "claude-code/testing";
 
+import { PROFILES } from "./guidance";
+
 const PANE = {
   plugin: "cost-guard",
   component: "Pane",
@@ -5710,4 +5712,369 @@ test("time spent at the cache question is counted against the minutes a task may
   expect(w.asked[1]).toContain("has run for 32 minutes");
   expect(text).toContain("Cost Guard paused this task");
   expect(w.modelCalls).toBe(1);
+});
+
+// ---------------------------------------------------------------- profiles
+
+/** How many $1.20 requests of a tracked task go through before its limit asks. */
+async function requestsBeforeAsked($: any, w: any): Promise<number> {
+  // Setup asks questions of its own before the task starts.
+  const before = w.asked.length;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 9; i += 1) {
+    await step($, i);
+    if (w.asked.length > before) return i;
+  }
+  return 9;
+}
+
+test("Daily driver is what everyone had before there were profiles", async ($, on) => {
+  const w = world(on);
+  const daily = PROFILES.daily;
+  expect(daily.taskLimit).toBe(5);
+  // A medium task is routine unless it is code or debugging.
+  expect([...daily.routineMedium].sort()).toEqual(["data", "docs", "other", "research", "review"]);
+  expect(daily.first).toEqual([]);
+  // And with nothing chosen it is the profile in force: $4.80 after four requests, of $5.
+  expect(await requestsBeforeAsked($, w)).toBe(4);
+});
+
+test("/spend profile operations gives the next task Operations' $3 limit", async ($, on) => {
+  const w = world(on);
+  const out = (await $.command.run(spend("profile operations"))).text;
+  expect(out).toContain("Operations");
+  expect((w.store.config as any).profile).toBe("operations");
+  expect((w.store.config as any).profileBy).toBe("hand");
+  // $2.40 after two requests: the third would pass $3.
+  expect(await requestsBeforeAsked($, w)).toBe(2);
+});
+
+test("on Research a task gets an $8 limit", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "research" };
+  // $7.20 after six requests: the seventh would pass $8.
+  expect(await requestsBeforeAsked($, w)).toBe(6);
+});
+
+test("a task limit set by hand wins over the profile's", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "research" };
+  await $.command.run(spend("set task 5"));
+  expect(await requestsBeforeAsked($, w)).toBe(4);
+});
+
+test("a limit other than $5 stored before profiles is taken as set by hand", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "operations", taskLimit: 8 };
+  expect(await requestsBeforeAsked($, w)).toBe(6);
+});
+
+test("a $5 limit stored before profiles is not taken as set by hand", async ($, on) => {
+  const w = world(on);
+  // Every setting was stored then, so the $5 everyone started with says nothing of a choice.
+  w.store.config = { profile: "research", taskLimit: 5 };
+  expect(await requestsBeforeAsked($, w)).toBe(6);
+});
+
+test("/spend set task profile gives the limit back to the profile", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "operations", taskLimit: 12 };
+  const out = (await $.command.run(spend("set task profile"))).text;
+  expect(out).toContain("Task limit $3.00 (Operations profile)");
+  expect(await requestsBeforeAsked($, w)).toBe(2);
+});
+
+test("a limit answered in setup is one set by hand", async ($, on) => {
+  const w = world(on, [
+    "API or Enterprise at list prices",
+    "$5",
+    "No daily budget",
+    "No longer budget",
+  ]);
+  w.store.config = { profile: "research" };
+  await $.command.run(spend("setup"));
+  expect(await requestsBeforeAsked($, w)).toBe(4);
+});
+
+test("a profile set for one project applies there", async ($, on) => {
+  const w = world(on);
+  const out = (await $.command.run(spend("profile operations here"))).text;
+  expect(out).toContain("billing");
+  expect((w.store.config as any).profiles).toEqual({ [BILLING]: "operations" });
+  expect((w.store.config as any).profile).toBe("daily");
+  expect(await requestsBeforeAsked($, w)).toBe(2);
+});
+
+test("a profile set for one project does not apply in another", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profiles: { [BILLING]: "operations" } };
+  // The name begins the same way, and it is another folder.
+  w.root = "/Users/me/work/billing-archive";
+  expect(await requestsBeforeAsked($, w)).toBe(4);
+});
+
+test("a folder below one with its own profile uses the nearest above it", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profiles: { "/Users/me/work": "research", [BILLING]: "operations" } };
+  w.root = `${BILLING}/api`;
+  expect(await requestsBeforeAsked($, w)).toBe(2);
+});
+
+test("/spend profile clear here takes a project's own profile away", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profiles: { [BILLING]: "operations", "/Users/me/work/site": "research" } };
+  const out = (await $.command.run(spend("profile clear here"))).text;
+  expect(out).toContain("Daily driver");
+  expect((w.store.config as any).profiles).toEqual({ "/Users/me/work/site": "research" });
+  expect(await requestsBeforeAsked($, w)).toBe(4);
+});
+
+test("no more than fifty projects keep a profile of their own, and the oldest goes first", async ($, on) => {
+  const w = world(on);
+  w.store.config = {
+    profiles: Object.fromEntries(Array.from({ length: 50 }, (_, i) => [`/p/${i}`, "research"])),
+  };
+  await $.command.run(spend("profile operations here"));
+  const kept = Object.keys((w.store.config as any).profiles);
+  expect(kept.length).toBe(50);
+  expect(kept).not.toContain("/p/0");
+  expect(kept).toContain("/p/1");
+  expect(kept.at(-1)).toBe(BILLING);
+});
+
+test("a change of profile waits for the next task", async ($, on) => {
+  const w = world(on);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1);
+  await $.command.run(spend("profile operations"));
+  // $2.40 spent, and still under the $5 the task started with.
+  await step($, 2);
+  await step($, 3);
+  expect(w.asked.length).toBe(0);
+});
+
+test("/spend profile says which profile is in force, how it was chosen and what it sets", async ($, on) => {
+  const w = world(on);
+  const before = (await $.command.run(spend("profile"))).text;
+  expect(before).toContain("Daily driver");
+  expect(before).toContain("the one everyone starts on");
+  expect(before).toContain("$5.00");
+  for (const name of ["Developer", "Operations", "Research"]) expect(before).toContain(name);
+  w.store.config = { profile: "operations", profileBy: "hand", taskLimit: 12 };
+  const after = (await $.command.run(spend("profile"))).text;
+  expect(after).toContain("Operations, chosen by hand");
+  // The profile's own limit is given, and that a limit set by hand is used in its place.
+  expect(after).toContain("$3.00");
+  expect(after).toContain("$12.00 you set by hand");
+});
+
+test("/spend profile shows a project's own profile where it has one", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "developer", profiles: { [BILLING]: "research" } };
+  const out = (await $.command.run(spend("profile"))).text;
+  expect(out).toContain("Research, set for billing");
+  expect(out).toContain("Everywhere else: Developer");
+});
+
+test("words after /spend profile that name no profile are a task", async ($, on) => {
+  const w = world(on);
+  const out = (await $.command.run(spend("profile the slow endpoint"))).text;
+  expect(out).toContain("Estimate for this");
+  expect(w.store.config).toBe(undefined);
+});
+
+test("a profile in the settings that is none of the four is Daily driver", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "wizard", profiles: { [BILLING]: "sorcerer" } };
+  expect(await requestsBeforeAsked($, w)).toBe(4);
+});
+
+/** Whether a prompt the small model reads this way is offered Sonnet on an Opus chat. */
+async function sonnetOffered($: any, w: any, on: any, reading: string, profile: string) {
+  sizedAs(on, reading);
+  w.store.config = { alertUsd: 0.3, taskLimit: null, profile };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
+  await $.turn.start({ turnId: "t1", text: "look into how the release went" });
+  await settle();
+  return (await tipSoon($))?.text.includes("Sonnet would cost") ?? false;
+}
+
+test("on Daily driver a medium research task is offered Sonnet", async ($, on) => {
+  expect(await sonnetOffered($, world(on), on, "research medium clear", "daily")).toBe(true);
+});
+
+test("on Developer a medium research task is not offered Sonnet", async ($, on) => {
+  expect(await sonnetOffered($, world(on), on, "research medium clear", "developer")).toBe(false);
+});
+
+test("on Developer a medium docs task is still offered Sonnet", async ($, on) => {
+  expect(await sonnetOffered($, world(on), on, "docs medium clear", "developer")).toBe(true);
+});
+
+test("on Daily driver a medium code task is not offered Sonnet", async ($, on) => {
+  expect(await sonnetOffered($, world(on), on, "code medium clear", "daily")).toBe(false);
+});
+
+test("on Operations a medium code task is offered Sonnet", async ($, on) => {
+  expect(await sonnetOffered($, world(on), on, "code medium clear", "operations")).toBe(true);
+});
+
+test("on Research a medium docs task is not offered Sonnet, and a small one is", async ($, on) => {
+  expect(await sonnetOffered($, world(on), on, "docs medium clear", "research")).toBe(false);
+});
+
+test("on Research a small task is offered Sonnet", async ($, on) => {
+  expect(await sonnetOffered($, world(on), on, "code small clear", "research")).toBe(true);
+});
+
+test("a standing rule follows the profile on what is routine", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3, rules: ["model"], profile: "research" };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("opus");
+});
+
+/** The tip offered for a small code task on Opus at xhigh effort: both a cheaper model and a lower effort fit. */
+async function smallAtXhigh($: any, w: any, on: any, profile: string) {
+  sizedAs(on, "code small clear");
+  w.store.config = { alertUsd: 0.01, profile };
+  w.stepUsd = 0.1;
+  await chatSoFar($, w, "claude-opus-5-6", "xhigh", 0);
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  return tipSoon($);
+}
+
+test("where Sonnet and a lower effort both fit, Daily driver offers Sonnet", async ($, on) => {
+  const tip = await smallAtXhigh($, world(on), on, "daily");
+  expect(tip?.text).toContain("Sonnet would cost");
+});
+
+test("where Sonnet and a lower effort both fit, Developer offers the effort first", async ($, on) => {
+  const tip = await smallAtXhigh($, world(on), on, "developer");
+  expect(tip?.label).toContain("Use medium effort");
+});
+
+/** A week where moving routine work to Sonnet would save more than compacting would. */
+const TWO_HABITS = [
+  // A small docs task on Opus: routine, and Sonnet would have halved its $2.00.
+  logged({ actual: 2, kind: "docs", size: "small", tier: "opus" }),
+  // $1.00 of this one's $2.00 went on re-reading the chat: a quarter of the week, half of it to be saved.
+  logged({ actual: 2, kind: "code", size: "large", tier: "sonnet", reread: 1 }),
+].join("\n");
+
+async function habitsInOrder($: any): Promise<string[]> {
+  const out = (await $.command.run(spend("report text"))).text;
+  return out.split("\n").filter((l: string) => l.startsWith("Habit:"));
+}
+
+test("the week's habits are in order of what they would save", async ($, on) => {
+  world(on);
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${TWO_HABITS}\n` });
+  const habits = await habitsInOrder($);
+  expect(habits[0]).toContain("routine task");
+  expect(habits[1]).toContain("re-reading long chat history");
+});
+
+test("on Research the habit about long chats is put first", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "research" };
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${TWO_HABITS}\n` });
+  const habits = await habitsInOrder($);
+  expect(habits[0]).toContain("re-reading long chat history");
+  expect(habits[1]).toContain("routine task");
+});
+
+test("the week counts a task as routine by the profile it ran under", async ($, on) => {
+  world(on);
+  const rows = [
+    // A medium code task is routine on Operations, and on no other profile.
+    logged({ actual: 2, kind: "code", size: "medium", tier: "opus", profile: "operations" }),
+    logged({ actual: 3, kind: "code", size: "medium", tier: "opus" }),
+  ].join("\n");
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${rows}\n` });
+  const habits = await habitsInOrder($);
+  expect(habits.join("\n")).toContain("1 routine tasks ran on Opus or Fable and cost $2.00");
+});
+
+test("a task's row says which profile it ran under, unless it was Daily driver", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  w.store.config = { profile: "operations", taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).toContain('"profile":"operations"');
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t2", text: "add another helper" });
+  await step($, 0, "t2");
+  await finish($, "t2");
+  expect(d.ledger.trim().split("\n").at(-1)).not.toContain('"profile"');
+});
+
+/** The band's line for a task that is running. */
+async function bandLine($: any): Promise<string> {
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  const text = (await band.find({ type: "Text", text: /est \$/ }))?.text ?? "";
+  await band.unmount();
+  return String(text);
+}
+
+test("the band names the profile where the project's is not the one used everywhere else", async ($, on) => {
+  const w = world(on);
+  w.store.config = { alertUsd: 0.05, profiles: { [BILLING]: "research" } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(await bandLine($)).toContain("Research profile");
+});
+
+test("the band does not name the profile that is used everywhere", async ($, on) => {
+  const w = world(on);
+  w.store.config = { alertUsd: 0.05, profile: "research" };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  const line = await bandLine($);
+  expect(line).toContain("est $");
+  expect(line).not.toContain("profile");
+});
+
+test("the settings say whose limit a task gets", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "operations" };
+  expect((await $.command.run(spend("set daily 25"))).text).toContain(
+    "Task limit $3.00 (Operations profile)",
+  );
+  // On Daily driver, and with a limit set by hand, the limit is given as it always was.
+  expect((await $.command.run(spend("set task 4"))).text).toContain("Task limit $4.00 ·");
+  w.store.config = {};
+  expect((await $.command.run(spend("set daily 25"))).text).toContain("Task limit $5.00 ·");
+});
+
+test("a limit that keeps being raised is named as the profile has it", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "operations" };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (const amount of ["4", "5", "6"]) await $.command.run(spend(`limit ${amount}`));
+  expect(
+    w.toasts.some((t) =>
+      t.includes("Tasks keep reaching the $3.00 limit. Raise it with /spend set task 6"),
+    ),
+  ).toBe(true);
+});
+
+test("a limit given back to the profile reaches the running task as its own profile has it", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "operations", taskLimit: 12 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1);
+  // The profile used everywhere changes, which waits for the next task. This one began on Operations.
+  await $.command.run(spend("profile research"));
+  await $.command.run(spend("set task profile"));
+  // $2.40 spent: a third request would pass Operations' $3, though not Research's $8.
+  await step($, 2);
+  expect(w.asked.length).toBe(1);
 });
