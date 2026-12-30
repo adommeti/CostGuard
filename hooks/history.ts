@@ -730,8 +730,6 @@ export function sumDays(days: Record<string, number>, todayMs: number, count: nu
   return round2(lastDays(days, todayMs, count).reduce((s, d) => s + d.usd, 0));
 }
 
-export type { LedgerRow };
-
 // ---------------------------------------------------------------- scorecard
 
 /** How good the estimates have been, over tasks that ran to their end. */
