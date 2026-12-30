@@ -138,10 +138,12 @@ a model the person set for a kind of subagent, "Finish on Sonnet" at a pause,
 and an accepted Sonnet tip. A model set for a kind of subagent can be Haiku,
 below what the cap alone would give; it is applied only where it is cheaper than
 what the subagent would have run on. It rewrites effort only on an accepted
-effort tip. Each is either a setting the person can turn off or a button the
-person pressed. A hand-off changes the main chat's requests only; a subagent
-keeps the model and effort it asked for. It never raises a model or an effort
-level.
+effort tip. A standing rule (ADR-014) is such a tip taken ahead of time: the
+person made the rule, by pressing "Always" or with `/spend rules`, and it acts
+only where that tip would have been offered. Each is either a setting the person
+can turn off or a button the person pressed. A hand-off changes the main chat's
+requests only; a subagent keeps the model and effort it asked for. It never
+raises a model or an effort level.
 
 ## 9. Fail open
 

@@ -105,11 +105,11 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-7" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-17" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-18" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
-const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
+const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-3" });
 const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-4" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
 const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-5" });
@@ -137,6 +137,7 @@ const HELP = [
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
   "  /spend why                where the last task's money went",
   "  /spend tips               each kind of tip, and: off <kind>, reset <kind>",
+  "  /spend rules              what is done without asking, and: on <kind>, off <kind>",
   "  /spend report             14-day dashboard in the pane",
   "  /spend report text        the report as text, as where no pane can be drawn",
   "  /spend export             save the dashboard as an HTML page and open it",
@@ -452,6 +453,56 @@ async function answerTip($: EngineInterface, t: Tip, isAccepted: boolean): Promi
     );
 }
 
+/** "Always": takes this tip, and makes its kind a standing rule. */
+async function alwaysTip($: EngineInterface, t: Tip): Promise<void> {
+  await answerTip($, t, true);
+  if (t.kind !== "model" && t.kind !== "effort") return;
+  const c = { ...(await loadConfig($)) };
+  if (c.rules.includes(t.kind)) return;
+  c.rules = [...c.rules, t.kind];
+  if (!(await saveConfig($, c))) return;
+  $.ui.toast(
+    `Cost Guard will do this without asking from now on: ${RULES[t.kind]}. /spend rules lists your rules and turns one off.`,
+  );
+}
+
+/** Takes back, for this task alone, what a standing rule set. The rule stands. */
+async function undoRule($: EngineInterface, t: Tip): Promise<void> {
+  await update($, tip, () => null);
+  await update($, active, (x) =>
+    x && x.turnId === t.turnId && x.ruled !== null
+      ? { ...x, ...(x.ruled === "model" ? { model: null } : { effortTo: null }), ruled: null }
+      : x,
+  );
+}
+
+/** A tip has to be taken this many times before "Always" is offered beside it. */
+const ALWAYS_AFTER = 3;
+
+/** What each standing rule does, as it is listed and announced. */
+const RULES: Record<"model" | "effort", string> = {
+  model: "routine tasks start on Sonnet, where the switch pays",
+  effort: "tasks start at less effort where more buys little",
+};
+
+/** /spend rules: the standing rules and whether each is on, or one turned on or off. */
+async function rulesCommand($: EngineInterface, verb?: string, kind?: string): Promise<string> {
+  const c = { ...(await loadConfig($)) };
+  if (verb && (kind === "model" || kind === "effort")) {
+    const named: "model" | "effort" = kind;
+    c.rules = [...c.rules.filter((k) => k !== named), ...(verb === "on" ? [named] : [])];
+    if (!(await saveConfig($, c))) return UNSAVED;
+  }
+  return [
+    "Standing rules: what Cost Guard does without asking, on an ordinary prompt.",
+    ...(["model", "effort"] as const).map(
+      (k) => `  ${k.padEnd(7)} ${RULES[k].padEnd(54)} · ${c.rules.includes(k) ? "on" : "off"}`,
+    ),
+    ...(c.tips ? [] : ["Rules act only while tips are on: /spend set tips on."]),
+    "/spend rules on <kind> or off <kind>. A rule never raises a model or an effort, and one press in the band undoes it for a task.",
+  ].join("\n");
+}
+
 type Calib = { ratios: number[] };
 type Tally = { lowLimit: number; dismissed: number };
 
@@ -504,7 +555,13 @@ async function reoffer($: EngineInterface, o: Offer): Promise<Offer> {
 }
 
 /** What the small model said of a request. */
-type Reading = { kind: TaskKind; size: Size; isVague: boolean };
+type Reading = {
+  kind: TaskKind;
+  size: Size;
+  isVague: boolean;
+  /** What a standing rule set for the task on the strength of this reading. */
+  ruled?: { model?: string; effortTo?: "medium" | "high" };
+};
 
 /**
  * After the turn has started: size the task with the small model, sharpen its
@@ -541,13 +598,48 @@ async function resize(
   );
 
   const c = await loadConfig($);
-  if (!c.tips || o.p50 < c.alertUsd) return sized;
+  if (!c.tips) return sized;
   const m = fmt(c);
   const alt = cheaperFor(o, hint.tier, hint.ctx, multOf(c));
   const lower = lowerEffortFor(o.size, hint.effort);
   // A change of effort can cost the prompt cache, and the chat is then written to it again.
   // It is suggested only where that would be a small part of the task.
   const rewrite = hint.tier ? switchCostOf(hint.ctx ?? 0, hint.tier, hint.tier) * multOf(c) : 0;
+  const isLowerWorthIt = lower !== null && rewrite <= o.p50 * EFFORT_SWITCH_SHARE;
+
+  // A standing rule acts where the tip would have been offered, on an ordinary prompt
+  // that nothing has been chosen for yet, and says so with a way back. It is not held to
+  // the band's amount: a tip under it is not worth a line, but a rule costs no attention.
+  const rule =
+    alt && c.rules.includes("model")
+      ? ("model" as const)
+      : isLowerWorthIt && c.rules.includes("effort")
+        ? ("effort" as const)
+        : null;
+  if (rule) {
+    const set: NonNullable<Reading["ruled"]> =
+      rule === "model" ? { model: "sonnet" } : lower ? { effortTo: lower } : {};
+    let isSet = false;
+    await update($, active, (x) => {
+      isSet =
+        x !== null &&
+        x.turnId === turnId &&
+        !x.isExplicit &&
+        !x.isStopped &&
+        x.model === null &&
+        x.effortTo === null;
+      return isSet && x ? { ...x, ...set, ruled: rule } : x;
+    });
+    if (!isSet) return sized;
+    const text =
+      rule === "model" && alt
+        ? `This task is on Sonnet by your standing rule. ${sonnetLine(m, alt, o.p50)}`
+        : `This task is at ${lower} effort by your standing rule.`;
+    await update($, tip, (): Tip => ({ kind: rule, text, turnId, isInfo: true, isRule: true }));
+    return { ...sized, ruled: set };
+  }
+
+  if (o.p50 < c.alertUsd) return sized;
   let t: Tip | null = null;
   if (alt && !(await isMuted($, "model"))) {
     t = {
@@ -556,7 +648,7 @@ async function resize(
       turnId,
       isInfo: false,
     };
-  } else if (lower && rewrite <= o.p50 * EFFORT_SWITCH_SHARE && !(await isMuted($, "effort"))) {
+  } else if (lower && isLowerWorthIt && !(await isMuted($, "effort"))) {
     t = {
       kind: "effort",
       effortTo: lower,
@@ -682,6 +774,7 @@ function taskOf(
     unanswered: null,
     wrapUp: 0,
     isWrapped: false,
+    ruled: null,
     cacheRead: 0,
     cacheWrite: 0,
     fresh: 0,
@@ -1478,6 +1571,7 @@ async function askFirst(
   turnId: string,
   model: string,
   effort: string | null,
+  handed: string | null = null,
 ): Promise<"go" | "stop"> {
   const before = await read($, active);
   if (!before || before.turnId !== turnId) return "go";
@@ -1526,7 +1620,10 @@ async function askFirst(
   const m = fmt(c);
   const limit = suggestLimit(a.p80);
   const alt =
-    c.tips && !(await isMuted($, "model")) ? cheaperFor(a, tierOf(model), chat, multOf(c)) : null;
+    // A standing rule has already put the task on Sonnet: there is nothing cheaper to offer.
+    c.tips && !handed && !(await isMuted($, "model"))
+      ? cheaperFor(a, tierOf(model), chat, multOf(c))
+      : null;
   // The question makes the Sonnet offer itself: the band must not make it a second time.
   await update($, tip, (t) => (t && t.turnId === turnId && t.kind === "model" ? null : t));
   void tell($, c, `Cost Guard: a task estimated at ${m(a.p50)} is waiting to start.`);
@@ -2053,6 +2150,7 @@ function settingsLine(c: Config): string {
       .map(([kind, model]) => ` · ${kind} subagents on ${model}`)
       .join("") +
     (c.agentsAtOnce !== null ? ` · at most ${c.agentsAtOnce} subagents at once` : "") +
+    (c.rules.length > 0 ? ` · standing rules: ${c.rules.join(", ")}` : "") +
     (c.prompts ? "" : " · no prompt text is kept");
   return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget${longer}${projects}${shares} · band from ${m(c.alertUsd)}.`;
 }
@@ -2535,6 +2633,9 @@ export const register: Register = (on, options) => {
     // "/spend prune 90". More words after "prune" are a task.
     const prune = /^prune(?:\s+(\S+))?$/i.exec(args);
     if (prune) return say(await pruneCommand($, prune[1]));
+    // "/spend rules", or one turned on or off. Other words after "rules" are a task.
+    const rules = /^rules(?:\s+(on|off)\s+(model|effort))?$/i.exec(args);
+    if (rules) return say(await rulesCommand($, rules[1]?.toLowerCase(), rules[2]?.toLowerCase()));
     // "/spend tips", or one kind turned off or brought back. Other words after "tips" are a task.
     const tips = /^tips(?:\s+(reset|off)(?:\s+(\S+))?)?$/i.exec(args);
     if (tips) return say(await tipsCommand($, tips[1]?.toLowerCase(), tips[2]));
@@ -2624,6 +2725,13 @@ export const register: Register = (on, options) => {
     // A main-chat request may be a task's first. Where the chat's cache has lapsed, that is
     // asked about before anything else: it is paid whatever the task turns out to be.
     const lapse = e.agentId === undefined ? await lapseFirst($, c, e.turnId) : "go";
+    // A standing rule acts on what the small model says of the task, so with one on, the
+    // first request waits for that reading. What the rule set is taken from the reading
+    // itself: the task as read here is as it stood when this request began.
+    const ruled =
+      e.agentId === undefined && lapse !== "stop" && c.tips && c.rules.length > 0
+        ? ((await sizing.get(e.turnId))?.ruled ?? null)
+        : null;
     // Then: ask before it, if the person wants that.
     let isHalted =
       lapse === "stop" ||
@@ -2633,8 +2741,9 @@ export const register: Register = (on, options) => {
           $,
           c,
           e.turnId,
-          e.model,
-          typeof e.effort === "string" ? e.effort : null,
+          ruled?.model ?? e.model,
+          ruled?.effortTo ?? (typeof e.effort === "string" ? e.effort : null),
+          ruled?.model ?? null,
         )) === "stop");
     for (let asks = 0; !isHalted; asks += 1) {
       const v = await verdictOf($, c, e.agentId === undefined);
@@ -2710,6 +2819,12 @@ export const register: Register = (on, options) => {
     }
 
     let a = await read($, active);
+    if (a && ruled)
+      a = {
+        ...a,
+        ...(ruled.model ? { model: ruled.model } : {}),
+        ...(ruled.effortTo ? { effortTo: ruled.effortTo } : {}),
+      };
     if (e.agentId === undefined) {
       // What the main chat runs on, for matching this task to past ones.
       const effort = typeof e.effort === "string" ? e.effort : null;
@@ -3085,6 +3200,19 @@ export const register: Register = (on, options) => {
 
     // A cost-saving tip: a switch to accept or decline, or a note to acknowledge.
     const tp = await read($, tip);
+    // A tip taken three times can be made a rule. Offered until it is one.
+    const taken =
+      tp && !tp.isInfo && (tp.kind === "model" || tp.kind === "effort")
+        ? ((
+            (await $.store.get("tips").catch(() => undefined)) as
+              Record<string, { yes?: number }> | undefined
+          )?.[tp.kind]?.yes ?? 0)
+        : 0;
+    const canAlways =
+      taken >= ALWAYS_AFTER &&
+      tp !== null &&
+      (tp.kind === "model" || tp.kind === "effort") &&
+      !c.rules.includes(tp.kind);
     if (tp && c.tips) {
       rows.push(
         <Box gap={1}>
@@ -3092,7 +3220,7 @@ export const register: Register = (on, options) => {
             <Text color="suggestion">{c.emoji ? "💡 " : "Tip: "}</Text>
             <Text dimColor>{tp.text}</Text>
           </Text>
-          {tp.kind === "model" && (
+          {tp.kind === "model" && !tp.isRule && (
             <Button
               key="tip-yes"
               hotkey="4"
@@ -3101,13 +3229,31 @@ export const register: Register = (on, options) => {
               onPress={() => answerTip($, tp, true)}
             />
           )}
-          {tp.kind === "effort" && (
+          {tp.kind === "effort" && !tp.isRule && (
             <Button
               key="tip-yes"
               hotkey="4"
               plain
               label={`Use ${tp.effortTo ?? "medium"} effort`}
               onPress={() => answerTip($, tp, true)}
+            />
+          )}
+          {canAlways && (
+            <Button
+              key="tip-always"
+              hotkey="6"
+              plain
+              label="Always"
+              onPress={() => alwaysTip($, tp)}
+            />
+          )}
+          {tp.isRule && (
+            <Button
+              key="tip-undo"
+              hotkey="4"
+              plain
+              label="Undo for this task"
+              onPress={() => undoRule($, tp)}
             />
           )}
           <Button

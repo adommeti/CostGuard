@@ -5401,3 +5401,120 @@ test("a second budget for a project does not count what was spent before it was 
   expect(await step($, 0, "t2")).toBe("");
   expect(w.asked.length).toBe(0);
 });
+
+// ---------------------------------------------------------------- 0.8.0: standing rules
+
+/** A short chat on Opus 5.6, and a prompt the small model calls a medium piece of writing: routine. */
+async function routinePrompt($: any, w: any, on: any, more: object = {}): Promise<void> {
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3, ...more };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+}
+
+test("a tip taken three times offers Always, and Always makes it a rule", async ($, on) => {
+  const w = world(on);
+  w.store.tips = { model: { yes: 3, no: 0 } };
+  await routinePrompt($, w, on);
+  expect(await tipSoon($, "tip-always")).toBeTruthy();
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  await band.press({ key: "tip-always" });
+  await band.unmount();
+  expect((w.store.config as any).rules).toEqual(["model"]);
+  expect(w.toasts.some((t) => t.includes("/spend rules"))).toBe(true);
+  // It is also a yes to this tip: the task goes to Sonnet.
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("sonnet");
+  expect((w.store.tips as any).model.yes).toBe(4);
+});
+
+test("Always is not offered for a tip taken fewer than three times", async ($, on) => {
+  const w = world(on);
+  w.store.tips = { model: { yes: 2, no: 0 } };
+  await routinePrompt($, w, on);
+  expect(await tipSoon($)).toBeTruthy();
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-always" })).toBeFalsy();
+  await band.unmount();
+});
+
+test("with the rule, a routine task starts on Sonnet without a press, and one press undoes it", async ($, on) => {
+  const w = world(on);
+  await routinePrompt($, w, on, { rules: ["model"] });
+  // No waiting here for the small model: the first request does that itself.
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("sonnet");
+  let band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /on Sonnet by your standing rule/ })).toBeTruthy();
+  await band.press({ key: "tip-undo" });
+  await band.unmount();
+  await step($, 1);
+  expect(w.models.at(-1)).toBe("opus");
+  band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-undo" })).toBeFalsy();
+  await band.unmount();
+  // A rule acting is not a tip taken or declined.
+  expect(w.store.tips).toBe(undefined);
+});
+
+test("the rule is not applied where the chat is too long for the switch to pay", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3, rules: ["model"] };
+  // 400k tokens of chat: reading them afresh on Sonnet costs more than the task would save.
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("opus");
+});
+
+test("the rule leaves a task that is not routine on the chat's model", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code large clear");
+  w.store.config = { alertUsd: 0.3, taskLimit: null, rules: ["model"] };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("opus");
+});
+
+test("with sizing off a rule has nothing to go by, and holds nothing up", async ($, on) => {
+  const w = world(on);
+  w.store.config = { sizing: false, rules: ["model"] };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("opus");
+});
+
+test("a rule for effort starts a small task at medium effort", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code small clear");
+  w.store.config = { alertUsd: 0.01, rules: ["effort"] };
+  w.stepUsd = 0.1;
+  // The chat runs on Sonnet at max effort.
+  const first = { turnId: "t0", index: 0, model: "sonnet", effort: "max", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  const next = { turnId: "t1", index: 0, model: "sonnet", effort: "max", messageCount: 1 };
+  for await (const c of $.turn.step(next as never)) void c;
+  expect(w.efforts.at(-1)).toBe("medium");
+});
+
+test("/spend rules lists the rules, and turns one on or off", async ($, on) => {
+  const w = world(on);
+  let out = (await $.command.run(spend("rules"))).text;
+  expect(out).toMatch(/model .*· off/);
+  expect(out).toMatch(/effort .*· off/);
+  await $.command.run(spend("rules on model"));
+  expect((w.store.config as any).rules).toEqual(["model"]);
+  out = (await $.command.run(spend("rules"))).text;
+  expect(out).toMatch(/model .*· on/);
+  await $.command.run(spend("rules off model"));
+  expect((w.store.config as any).rules).toEqual([]);
+  // Other words after "rules" are a task.
+  expect((await $.command.run(spend("rules on gardening"))).text).toContain("Estimate for this");
+  expect((await $.command.run(spend("rules of engagement for the review"))).text).toContain(
+    "Estimate for this",
+  );
+});

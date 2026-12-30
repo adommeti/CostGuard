@@ -12,6 +12,7 @@ export const DEFAULTS: Config = {
   autoLimit: false,
   askAbove: null,
   dailyBudget: null,
+  rules: [],
   correction: 1,
   correctionLog: [],
   weekly: null,
@@ -50,6 +51,7 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   if (!Array.isArray(c.warnAt)) c.warnAt = DEFAULTS.warnAt;
   if (typeof c.correction !== "number" || !(c.correction > 0)) c.correction = 1;
   if (!Array.isArray(c.correctionLog)) c.correctionLog = [];
+  if (!Array.isArray(c.rules)) c.rules = [];
   if (!c.agentModels || typeof c.agentModels !== "object") c.agentModels = {};
   if (!c.projects || typeof c.projects !== "object") c.projects = {};
   return c;

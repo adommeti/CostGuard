@@ -202,6 +202,15 @@ Merged since 0.7.0 and not yet in a tagged version.
 - Fixed: a request was counted toward a task's limit on requests a moment after
   its room was checked, so subagents asking together could each pass. It is now
   checked and counted in one step.
+- **Standing rules.** A Sonnet or effort tip you have taken three times offers
+  "Always". With the rule on, a prompt the tip would have been offered for
+  starts on Sonnet, or at the lower effort, without a press. The band says so,
+  and "Undo for this task" puts that task back. `/spend rules` lists the rules
+  and turns one on or off. A rule acts only where the tip would have, never
+  raises a model or an effort, and leaves `/spend <task>` alone. While one is
+  on, the first request of each prompt waits a moment for the small model's
+  reading (ADR-014). Covered by hook tests; not checked in an interactive
+  session.
 
 ### 0.7.0
 

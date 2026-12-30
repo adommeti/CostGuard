@@ -351,6 +351,22 @@ A kind of tip you decline three times and never accept stops appearing.
 `/spend tips off cache` stops one kind and leaves the rest.
 `/spend set tips off` turns all tips off.
 
+**Standing rules.** If you take the same tip every time, you can stop being
+asked. After you have pressed "Use Sonnet", or an effort tip, three times, the
+band offers "Always" beside it. With the rule on, a prompt the tip would have
+been offered for starts on Sonnet, or at the lower effort, by itself. The band
+says so, "This task is on Sonnet by your standing rule", and "Undo for this
+task" puts that one task back. `/spend rules` lists the two rules and whether
+each is on, and `/spend rules off model` turns one off; `on` turns one on
+without waiting for the third time.
+
+A rule acts only where the tip would have: on a routine task, in a chat short
+enough that switching model costs less than it saves. It never moves a task to a
+dearer model or more effort, and it leaves `/spend <task>` alone, where you
+choose how to start. While a rule is on, the first request of each prompt waits
+a moment for the small model's reading, since the rule needs it. Rules do
+nothing with `tips` or `sizing` off.
+
 ## Reports
 
 - `/spend` — today, budgets, a 7-day sparkline, the current task.
@@ -446,6 +462,7 @@ be shares of only part of the task.
 | `/spend set <name> <value>`         | Change one setting                                                             |
 | `/spend why`                        | Where the last finished task's money went                                      |
 | `/spend tips`                       | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back        |
+| `/spend rules`                      | What is done without asking; `on <kind>` and `off <kind>` change it            |
 | `/spend report`                     | The report in the pane; `/spend dashboard` does the same                       |
 | `/spend report text`                | The report as text, for a script or a log                                      |
 | `/spend export`                     | The report as an HTML page                                                     |

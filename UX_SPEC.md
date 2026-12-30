@@ -63,6 +63,11 @@ Tip: The chat is at max effort. Above high, more effort seldom changes the resul
 ```
 
 - A tip with an action has an accept button and "No thanks". A note has "OK".
+- A Sonnet or effort tip that has been taken three times has a third button,
+  "Always", which takes the tip and makes its kind a standing rule (ADR-014).
+- Where a rule has acted, the band says so in place of the tip: "This task is on
+  Sonnet by your standing rule", with what it is expected to cost, and the
+  buttons "Undo for this task" and "OK".
 - The label "Tip:" uses the theme's `suggestion` colour.
 
 ### 2.4 Rules

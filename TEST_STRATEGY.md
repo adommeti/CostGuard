@@ -327,6 +327,12 @@ budget removed, with its spend and its notice mark; a second budget set a day
 after the first. Also: a second subagent asking while the last request allowed
 is in flight, now checked and counted in one step.
 
+Added after 0.7.0, for standing rules: "Always" offered after three and not
+after two, and making a rule; a routine task started on Sonnet by the rule with
+no wait in the test, the band's note, and Undo; a chat too long for the switch
+to pay; a task that is not routine; sizing off; an effort rule; the rules
+listed, turned on and off, and other words after "rules" taken for a task.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

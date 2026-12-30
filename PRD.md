@@ -138,6 +138,13 @@ Team reporting is out of scope (section 8).
 - FR-22: A kind of tip declined three times and never accepted stops appearing.
   `/spend tips` lists each kind with what was done with it, turns one kind off,
   and brings one back.
+- FR-50: A Sonnet or effort tip taken three times offers "Always", which makes
+  its kind a standing rule. With a rule on, an ordinary prompt the tip would
+  have been offered for starts on Sonnet, or at the lower effort, without a
+  press; the band says so, and one press undoes it for that task. A task's first
+  request waits for the small model's reading while a rule is on. `/spend rules`
+  lists the rules and turns one on or off. A rule never raises a model or an
+  effort (ADR-014).
 
 ### 4.7 Subagents
 

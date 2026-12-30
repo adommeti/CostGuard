@@ -43,6 +43,11 @@ export type Config = {
    * under and never on top of one that came after.
    */
   correctionLog: { from: string; factor: number }[];
+  /**
+   * The kinds of tip the person has said always to. Cost Guard then acts on one
+   * without asking, for an ordinary prompt, where it would have offered the tip.
+   */
+  rules: ("model" | "effort")[];
   /** The weekly budget and the monthly one; either, both or neither. */
   weekly: number | null;
   monthly: number | null;
@@ -171,6 +176,8 @@ export type Active = {
   sent: number;
   /** How many minutes a question about the task waited before the task was stopped for want of an answer; null where none did. */
   unanswered: number | null;
+  /** The standing rule that set this task's model or effort, until it is undone for the task; null where none did. */
+  ruled: "model" | "effort" | null;
   /** Requests the main chat may still make to say where the task got to, once it has been told to wrap up; 0 otherwise. */
   wrapUp: number;
   /** The task was told to wrap up at its limit. */
@@ -381,6 +388,8 @@ export type Tip = {
   text: string;
   turnId: string | null;
   isInfo: boolean;
+  /** A note that a standing rule acted on the task, which one press undoes for that task. */
+  isRule?: boolean;
 };
 
 /** The last seven days: where the money went and what would save the most. */
