@@ -5605,3 +5605,109 @@ test("a rule that is settled while another question is open still acts on the fi
   expect(lapseAsked(w).length).toBe(1);
   expect(w.models.at(-1)).toBe("sonnet");
 });
+
+// ---------------------------------------------------------------- 0.8.0: a cache that lapses part-way
+
+/** A task whose first request wrote a 600k-token chat to the five-minute cache. */
+async function longChatTask($: any, w: any, more: object = {}): Promise<void> {
+  w.store.config = { taskLimit: null, ...more };
+  w.usage = wrote("5m");
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+}
+
+test("a cache that lapses part-way through a task is asked about before the request that pays", async ($, on) => {
+  const w = world(on, ["Send it"]);
+  await longChatTask($, w);
+  expect(lapseAsked(w).length).toBe(0);
+  // A command ran for six minutes. The chat's cache lasted five.
+  w.now += 6 * MINUTE;
+  expect(await step($, 1)).toBe("");
+  expect(lapseAsked(w).length).toBe(1);
+  expect(lapseAsked(w)[0]).toContain("about $2.88 more");
+  expect(w.modelCalls).toBe(2);
+  // Sent, and warm again: the next request is not asked about.
+  expect(await step($, 2)).toBe("");
+  expect(lapseAsked(w).length).toBe(1);
+});
+
+test("stopping to compact part-way is logged as that, and the stop says what to do", async ($, on) => {
+  const w = world(on, ["Stop, and compact first"]);
+  const d = disk(on);
+  await longChatTask($, w);
+  w.now += 6 * MINUTE;
+  const text = await step($, 1);
+  expect(text).toContain("Cost Guard stopped this task");
+  expect(text).toContain("/compact");
+  expect(w.modelCalls).toBe(1);
+  await finish($);
+  expect(d.ledger).toContain('"stoppedBy":"cache"');
+});
+
+test("a limit question left waiting past the cache's lifetime is followed by the question about the cache", async ($, on) => {
+  const w = world(on, ["Add $5", "Stop, and compact first"]);
+  // The $5 default limit.
+  await longChatTask($, w, { taskLimit: 5 });
+  for (let i = 1; i < 4; i += 1) await step($, i); // $4.80
+  // The question at the limit waits six minutes for its answer.
+  w.whileAsked = async () => {
+    w.now += 6 * MINUTE;
+    w.whileAsked = null;
+  };
+  const text = await step($, 4);
+  // Five dollars were added, and then the request would have cost $2.88 more than that allows for.
+  expect(w.asked.length).toBe(2);
+  expect(w.asked[1]).toContain("prompt cache has lapsed");
+  expect(text).toContain("/compact");
+  expect(w.modelCalls).toBe(4);
+});
+
+test("a task that is wrapping up is not asked about the cache", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  await longChatTask($, w, { taskLimit: 5 });
+  for (let i = 1; i < 4; i += 1) await step($, i);
+  w.whileAsked = async () => {
+    w.now += 6 * MINUTE;
+    w.whileAsked = null;
+  };
+  // Its last requests were asked for, whatever they cost.
+  expect(await step($, 4)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("a task stopped because its question was closed says that is why", async ($, on) => {
+  const w = world(on);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i);
+  // Nobody picks an answer: the question is closed.
+  expect(await step($, 4)).toContain("closed without an answer");
+  expect(w.modelCalls).toBe(4);
+});
+
+test("a task stopped by choosing Stop does not say its question was closed", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) await step($, i);
+  const text = await step($, 4);
+  expect(text).toContain("Cost Guard paused this task");
+  expect(text).not.toContain("closed without an answer");
+  expect(w.asked.length).toBe(1);
+});
+
+test("time spent at the cache question is counted against the minutes a task may run", async ($, on) => {
+  const w = world(on, ["Send it", "Stop the task"]);
+  await longChatTask($, w, { minuteLimit: 30 });
+  // Twenty-nine minutes in, the cache has long lapsed. The question about it waits three more.
+  w.now += 29 * MINUTE;
+  w.whileAsked = async () => {
+    w.now += 3 * MINUTE;
+    w.whileAsked = null;
+  };
+  const text = await step($, 1);
+  expect(w.asked.length).toBe(2);
+  expect(w.asked[0]).toContain("prompt cache has lapsed");
+  // Thirty-two minutes now: past the thirty allowed, and asked about before anything is sent.
+  expect(w.asked[1]).toContain("has run for 32 minutes");
+  expect(text).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(1);
+});

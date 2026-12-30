@@ -5,7 +5,16 @@ export type TaskKind = "research" | "code" | "debug" | "review" | "docs" | "data
 export type Size = "small" | "medium" | "large";
 
 /** Which limit a task was stopped at, or "cancelled" when the person chose not to start it. */
-export type StopCause = "task" | "day" | "period" | "plan" | "steps" | "minutes" | "cancelled";
+export type StopCause =
+  | "task"
+  | "day"
+  | "period"
+  | "plan"
+  | "steps"
+  | "minutes"
+  /** Stopped part-way, before a request that would have written the chat to a lapsed cache again. */
+  | "cache"
+  | "cancelled";
 
 /**
  * The budgets of one project. Each is kept with the day it was set, and counts
@@ -176,6 +185,8 @@ export type Active = {
   sent: number;
   /** How many minutes a question about the task waited before the task was stopped for want of an answer; null where none did. */
   unanswered: number | null;
+  /** A question about the task was closed, or could not be shown, without an answer. That counts as stop, and the stop says so. */
+  isClosed: boolean;
   /** The standing rule that set this task's model or effort, until it is undone for the task; null where none did. */
   ruled: "model" | "effort" | null;
   /** Requests the main chat may still make to say where the task got to, once it has been told to wrap up; 0 otherwise. */
