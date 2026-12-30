@@ -516,7 +516,8 @@ async function rulesCommand($: EngineInterface, verb?: string, kind?: string): P
 }
 
 type Calib = { ratios: number[] };
-type Tally = { lowLimit: number; dismissed: number };
+/** `lowAt` is the default limit the raises in `lowLimit` were counted against; absent in a count kept before profiles. */
+type Tally = { lowLimit: number; dismissed: number; lowAt?: number | null };
 
 /** How far recent tasks ran from their likely estimate: the median of actual over p50. */
 async function biasOf($: EngineInterface): Promise<number> {
@@ -689,7 +690,11 @@ async function resize(
 
 async function tallyOf($: EngineInterface): Promise<Tally> {
   const v = (await $.store.get("tally").catch(() => undefined)) as Tally | undefined;
-  return { lowLimit: v?.lowLimit ?? 0, dismissed: v?.dismissed ?? 0 };
+  return {
+    lowLimit: v?.lowLimit ?? 0,
+    dismissed: v?.dismissed ?? 0,
+    ...(v?.lowAt !== undefined ? { lowAt: v.lowAt } : {}),
+  };
 }
 
 /** A limit keeps being raised or called too low: say so once, then start counting again. */
@@ -698,14 +703,17 @@ async function noteLowLimit($: EngineInterface): Promise<void> {
   // With limits that follow estimates there is no one limit to raise.
   if (c.autoLimit) return;
   const t = await tallyOf($);
-  const n = t.lowLimit + 1;
-  const limit = taskLimitOf(c, await profileNow($, c));
+  // The limit the task was given: its own profile's, whatever has been chosen since.
+  const limit = taskLimitOf(c, (await read($, active))?.profile ?? (await profileNow($, c)));
+  // Raises are counted against one default limit at a time: tasks that outgrew $3 say
+  // nothing of whether $8 is too low.
+  const n = t.lowAt === undefined || t.lowAt === limit ? t.lowLimit + 1 : 1;
   if (n >= 3 && limit !== null) {
     $.ui.toast(
       `Tasks keep reaching the ${fmt(c)(limit)} limit. Raise it with /spend set task ${Math.ceil(limit * 2)}.`,
     );
-    await $.store.set("tally", { ...t, lowLimit: 0 }).catch(() => undefined);
-  } else await $.store.set("tally", { ...t, lowLimit: n }).catch(() => undefined);
+    await $.store.set("tally", { ...t, lowLimit: 0, lowAt: limit }).catch(() => undefined);
+  } else await $.store.set("tally", { ...t, lowLimit: n, lowAt: limit }).catch(() => undefined);
 }
 
 /** The person's one tap about a finished task. */
@@ -2869,7 +2877,8 @@ export const register: Register = (on, options) => {
         };
         await update($, active, () => task);
       } else {
-        const hint = await hintOf($);
+        // The profile as it was settled above: the settings may have changed since they were read.
+        const hint = { ...(await hintOf($)), profile };
         const o = estimate(e.text || "continue", await loadHistory($), null, hint);
         const limit = c.autoLimit ? autoLimitOf(o.p80) : taskLimitOf(c, profile);
         const task = {

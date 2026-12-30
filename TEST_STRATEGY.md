@@ -357,8 +357,11 @@ kept at most; a change waiting for the next task; which mid-sized tasks each
 profile offers Sonnet for, the standing rule following it; effort offered before
 Sonnet on Developer; the week's habits in the profile's order, and counted by
 the profile a task ran under; the row's record of it; the band naming a
-project's own profile and no other. Each of these was checked by breaking the
-rule it guards and seeing the test fail.
+project's own profile and no other; a profile set for the top of a disk or a
+drive reaching the folders below; a limit that keeps being raised named as the
+task's own profile has it, and raises under one profile's limit not counted with
+another's. Each of the first group was checked by breaking the rule it guards
+and seeing the test fail.
 
 ## 4. Known gaps in automated coverage
 

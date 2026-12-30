@@ -6078,3 +6078,50 @@ test("a limit given back to the profile reaches the running task as its own prof
   await step($, 2);
   expect(w.asked.length).toBe(1);
 });
+
+test("a profile set for the top of the disk reaches the folders below it", async ($, on) => {
+  const w = world(on);
+  // The folder's name already ends in the separator a folder below it begins with.
+  w.store.config = { profiles: { "/": "operations" } };
+  expect(await requestsBeforeAsked($, w)).toBe(2);
+});
+
+test("a profile set for a drive reaches the folders below it", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profiles: { "C:\\": "operations" } };
+  w.root = "C:\\work\\billing";
+  expect(await requestsBeforeAsked($, w)).toBe(2);
+});
+
+const lowLimitToasts = (w: any) =>
+  w.toasts.filter((t: string) => t.includes("Tasks keep reaching"));
+
+test("a limit that keeps being raised is named as the task's own profile has it", async ($, on) => {
+  const w = world(on);
+  w.store.config = { profile: "operations" };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  // The profile used everywhere changes while the task runs. The task began with Operations' $3.
+  await $.command.run(spend("profile research"));
+  for (const amount of ["4", "5", "6"]) await $.command.run(spend(`limit ${amount}`));
+  expect(lowLimitToasts(w)).toEqual([
+    "Tasks keep reaching the $3.00 limit. Raise it with /spend set task 6.",
+  ]);
+});
+
+test("limits raised under one profile are not counted with those raised under another", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { profile: "operations" };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (const amount of ["4", "5"]) await $.command.run(spend(`limit ${amount}`));
+  await finish($);
+  await $.command.run(spend("profile research"));
+  await $.turn.start({ turnId: "t2", text: "add another helper" });
+  // The first time a task has outgrown $8: two that outgrew $3 say nothing of it.
+  await $.command.run(spend("limit 9"));
+  expect(lowLimitToasts(w)).toEqual([]);
+  for (const amount of ["10", "11"]) await $.command.run(spend(`limit ${amount}`));
+  expect(lowLimitToasts(w)).toEqual([
+    "Tasks keep reaching the $8.00 limit. Raise it with /spend set task 16.",
+  ]);
+});

@@ -89,9 +89,11 @@ export const PROFILES_KEPT = 50;
  */
 export function profileFolderOf(c: Config, project: string | null): string | null {
   if (!project) return null;
-  const above = Object.keys(c.profiles).filter(
-    (p) => project === p || (project.startsWith(p) && /^[\\/]/.test(project.slice(p.length))),
-  );
+  const above = Object.keys(c.profiles).filter((p) => {
+    // The top of a disk, or a drive, ends in the separator a folder below it begins with.
+    const base = p.replace(/[\\/]+$/, "");
+    return project === p || (project.startsWith(base) && /^[\\/]/.test(project.slice(base.length)));
+  });
   return above.sort((a, b) => b.length - a.length)[0] ?? null;
 }
 
