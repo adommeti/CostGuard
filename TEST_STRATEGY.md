@@ -285,41 +285,41 @@ shares, one where two are passed together, and none with `warn off`; shares
 given out of order, with a percent sign, and wrongly; a budget lowered in
 another session before the next request; spend that lands exactly on a share.
 
-Added after 0.7.0, for the line about yesterday: said once on the next day's
-first session, and not on a second session or a day after nothing was spent; a
-cheap day, and tips off; a day whose tasks are no longer on record; a Monday
-that has last week to tell.
+Added in 0.8.0, for the line about yesterday: said once on the next day's first
+session, and not on a second session or a day after nothing was spent; a cheap
+day, and tips off; a day whose tasks are no longer on record; a Monday that has
+last week to tell.
 
-Added after 0.7.0, for a lapsed cache: the question six minutes after a request
-on the five-minute cache, with its cost worked in a comment, asked once and not
+Added in 0.8.0, for a lapsed cache: the question six minutes after a request on
+the five-minute cache, with its cost worked in a comment, asked once and not
 repeated by the note; stopping to compact; four minutes, inside the lifetime;
 the hour-long cache at six minutes and at sixty-one, at its dearer price; a chat
 too small to cost a dollar; the kind turned off; a lifetime never reported; a
 chat cached half for five minutes and half for an hour; input that was never
 cached.
 
-Added after 0.7.0, for a correction from an invoice: a month counted at $100
-beside an invoice of $108, the question and its warning, and a task counted 8%
-higher after it; declining, no answer, and `off`; an invoice three times what
-was counted; no arguments, a month with nothing counted, a month not over, an
-amount with a comma, an invoice that already matches, and a subscription; a
-correction on top of a discount; a task that begins with the word. Also: a
-correction that does not carry to a subscription; the same month reconciled
-twice; a later month on top of the correction it was counted under; a month
-counted partly before a change and partly after; a month partly dropped from the
-daily totals; `off` with more words after it.
+Added in 0.8.0, for a correction from an invoice: a month counted at $100 beside
+an invoice of $108, the question and its warning, and a task counted 8% higher
+after it; declining, no answer, and `off`; an invoice three times what was
+counted; no arguments, a month with nothing counted, a month not over, an amount
+with a comma, an invoice that already matches, and a subscription; a correction
+on top of a discount; a task that begins with the word. Also: a correction that
+does not carry to a subscription; the same month reconciled twice; a later month
+on top of the correction it was counted under; a month counted partly before a
+change and partly after; a month partly dropped from the daily totals; `off`
+with more words after it.
 
-Added after 0.7.0, for subagent controls: a kind given Haiku and another kind
-left alone, and the setting taken away; a setting that would raise a model, not
+Added in 0.8.0, for subagent controls: a kind given Haiku and another kind left
+alone, and the setting taken away; a setting that would raise a model, not
 applied; the setting's wrong forms; a subagent refused with two running, one
 that has finished not counted, and the limit turned off; two asking in the same
 moment with room for one; a number that is not whole; a fork never refused; one
 still starting, counted once; a model in the settings that is neither of the two
 the setting takes.
 
-Added after 0.7.0, for a project's budget: a pause at it in its project and none
-in another, with the other's spend not counted toward it; the project's budget
-and the one over everything, each asked about and shown by itself; a worktree
+Added in 0.8.0, for a project's budget: a pause at it in its project and none in
+another, with the other's spend not counted toward it; the project's budget and
+the one over everything, each asked about and shown by itself; a worktree
 counted as its repository's project, with its own branch on the task's line; a
 budget taken away by itself, and no folder recorded where none has a budget;
 settings unreadable for one request, with the project's spend kept; a last
@@ -327,25 +327,25 @@ budget removed, with its spend and its notice mark; a second budget set a day
 after the first. Also: a second subagent asking while the last request allowed
 is in flight, now checked and counted in one step.
 
-Added after 0.7.0, for standing rules: "Always" offered after three and not
-after two, and making a rule; a routine task started on Sonnet by the rule with
-no wait in the test, the band's note, and Undo; a chat too long for the switch
-to pay; a task that is not routine; sizing off; an effort rule; the rules
-listed, turned on and off, and other words after "rules" taken for a task. Also:
-a chat moved to Haiku, and one moved to low effort, since the last request; a
-prompt the small model sizes above the ask-first amount, with a rule on; the
-rule's note and Undo after that question; a kind of tip turned off; the note
-gone when the task ends; a rule settled while another question is open.
+Added in 0.8.0, for standing rules: "Always" offered after three and not after
+two, and making a rule; a routine task started on Sonnet by the rule with no
+wait in the test, the band's note, and Undo; a chat too long for the switch to
+pay; a task that is not routine; sizing off; an effort rule; the rules listed,
+turned on and off, and other words after "rules" taken for a task. Also: a chat
+moved to Haiku, and one moved to low effort, since the last request; a prompt
+the small model sizes above the ask-first amount, with a rule on; the rule's
+note and Undo after that question; a kind of tip turned off; the note gone when
+the task ends; a rule settled while another question is open.
 
-Added after 0.7.0, for a cache that lapses part-way: the question before a
-task's second request after six idle minutes, and not again once it is sent;
-stopping to compact, logged as that; a limit question that waits past the
-cache's lifetime, followed by this one; a task that is wrapping up, not asked.
-And for why a task stopped: a question closed without an answer said to be so,
-and a chosen Stop not. Also: the minutes a cache question waits, counted against
-the minutes a task may run. A wait in the count of requests that outlasts the
-cache is handled by the same going-round and has no test: the harness cannot
-place another request between the check and the count.
+Added in 0.8.0, for a cache that lapses part-way: the question before a task's
+second request after six idle minutes, and not again once it is sent; stopping
+to compact, logged as that; a limit question that waits past the cache's
+lifetime, followed by this one; a task that is wrapping up, not asked. And for
+why a task stopped: a question closed without an answer said to be so, and a
+chosen Stop not. Also: the minutes a cache question waits, counted against the
+minutes a task may run. A wait in the count of requests that outlasts the cache
+is handled by the same going-round and has no test: the harness cannot place
+another request between the check and the count.
 
 For profiles: Daily driver held to what there was before profiles; each
 profile's limit reaching a task; a limit set by hand, in a command or in setup,
