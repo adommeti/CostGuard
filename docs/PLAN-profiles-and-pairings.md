@@ -2,7 +2,13 @@
 
 - Status: Agreed. Step 2's guidance file exists from 0.6.0 as
   `hooks/guidance.ts`, holding effort guidance and when a switch is worth
-  suggesting. Nothing else here is started
+  suggesting. Steps 3 and 5 are built (ADR-015): the four profiles, the order in
+  which settings win, and the `/spend profile` commands with a profile for one
+  project. Two things differ from what is written below. A project is the
+  repository's main folder, as it has been since budgets by project, and the
+  profile is kept in the settings, not in a store entry of its own. Starter
+  estimates do not yet differ by profile: the plan gives no figures for them.
+  Step 4, the setup that proposes a profile, and steps 7 to 13 are not started
 - Date: 2026-11-25
 - Covers: releases 0.5.0, 0.6.0 and 0.7.0 as written. Release 0.5.0 and ADR-005
   have since been used for reporting work (`docs/ENHANCEMENT-PLAN.md`), and

@@ -347,6 +347,22 @@ the minutes a task may run. A wait in the count of requests that outlasts the
 cache is handled by the same going-round and has no test: the harness cannot
 place another request between the check and the count.
 
+For profiles: Daily driver held to what there was before profiles; each
+profile's limit reaching a task; a limit set by hand, in a command or in setup,
+winning over the profile's, and a stored $5 not counting as one; the limit given
+back to the profile, and reaching a running task as that task's own profile has
+it; a project's own profile applying there, in a folder below it by the nearest
+above, and not in a folder whose name only begins the same way; fifty projects
+kept at most; a change waiting for the next task; which mid-sized tasks each
+profile offers Sonnet for, the standing rule following it; effort offered before
+Sonnet on Developer; the week's habits in the profile's order, and counted by
+the profile a task ran under; the row's record of it; the band naming a
+project's own profile and no other; a profile set for the top of a disk or a
+drive reaching the folders below; a limit that keeps being raised named as the
+task's own profile has it, and raises under one profile's limit not counted with
+another's. Each of the first group was checked by breaking the rule it guards
+and seeing the test fail.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -400,6 +416,10 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
 12. With `/spend set task 0.50`, a task pauses; "Wrap up" is pressed. The task
     replies with a summary and stops within two requests. Note how the
     instruction reads in the transcript, and which request it reached.
+
+13. With `/spend profile research here` and a task above the band's amount, the
+    band's line ends with "Research profile". After `/spend profile clear here`
+    the next task's line does not.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

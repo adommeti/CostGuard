@@ -3,7 +3,7 @@
 // reaches a person only through an update of the mod, so it says when it was
 // last gone over and which models it was written for.
 
-import type { Size } from "../types";
+import type { ProfileName, Size, TaskKind } from "../types";
 
 /** The day this guidance and the price table were last gone over, and the models they were written for. */
 export const REVIEWED = {
@@ -70,3 +70,61 @@ export const REREAD_NOTE_SHARE = 0.3;
 
 /** Subagents are worth a word in the week's digest once they are this share of what tasks cost. */
 export const SUBAGENT_SHARE = 0.4;
+
+/**
+ * A profile is a set of starting points for one kind of work. It sets the limit
+ * a task gets where the person has set none, which mid-sized tasks are routine
+ * enough to be offered Sonnet, and which advice is put first. A small task is
+ * routine on every profile. It never touches what was spent, a budget, the
+ * history or what estimates have learned.
+ *
+ * `first` names kinds of tip and of weekly habit: "model", "effort", "reread",
+ * "vague". The figures are drafts, to be gone over against real use.
+ */
+export type Profile = {
+  label: string;
+  /** The work it is for, as `/spend profile` lists it. */
+  work: string;
+  /** Dollars as the person counts them, as the limit everyone started with was. */
+  taskLimit: number;
+  routineMedium: readonly TaskKind[];
+  first: readonly string[];
+};
+
+export const PROFILES: Record<ProfileName, Profile> = {
+  // What everyone had before there were profiles. A test holds it to that.
+  daily: {
+    label: "Daily driver",
+    work: "mixed work",
+    taskLimit: 5,
+    routineMedium: ["research", "review", "docs", "data", "other"],
+    first: [],
+  },
+  developer: {
+    label: "Developer",
+    work: "code, debugging and review",
+    taskLimit: 5,
+    routineMedium: ["docs", "review"],
+    first: ["effort", "vague"],
+  },
+  operations: {
+    label: "Operations",
+    work: "scripts, logs, configuration and many short jobs",
+    taskLimit: 3,
+    routineMedium: ["research", "code", "debug", "review", "docs", "data", "other"],
+    first: ["model", "effort"],
+  },
+  research: {
+    label: "Research",
+    work: "research, review, investigation, docs and data",
+    taskLimit: 8,
+    routineMedium: [],
+    first: ["reread"],
+  },
+};
+
+export const PROFILE_NAMES = Object.keys(PROFILES) as ProfileName[];
+
+/** Whether a stored word names one of the profiles. */
+export const isProfile = (name: unknown): name is ProfileName =>
+  typeof name === "string" && Object.hasOwn(PROFILES, name);

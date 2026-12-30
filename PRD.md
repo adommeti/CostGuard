@@ -238,6 +238,32 @@ Team reporting is out of scope (section 8).
   rough share of the cost and the costliest request's, how its input split
   between cache and new, and its largest context.
 
+### 4.14 Profiles (0.8.0)
+
+- FR-51: There are four profiles, fixed: Daily driver, Developer, Operations and
+  Research. A profile sets the limit a task gets where the person has set none,
+  which mid-sized tasks are routine enough to be offered Sonnet, and which
+  advice is put first. A small task is routine on every profile. A profile never
+  touches what was spent, a budget, the history or what estimates have learned
+  (ADR-015).
+- FR-52: Daily driver is the profile where none is chosen, and is what Cost
+  Guard did before there were profiles.
+- FR-53: Settings win in this order: a task limit the person set by hand; the
+  profile of the project the session is in, or of the nearest folder above it
+  that has one; the profile used everywhere else; Daily driver. A $5 limit
+  stored before profiles is not taken as set by hand. `/spend set task profile`
+  gives the limit back to the profile.
+- FR-54: `/spend profile` shows the profile in force, how it was chosen and what
+  it sets. `/spend profile <name>` changes the one used everywhere;
+  `/spend profile <name> here` sets one for the project the session is in, and
+  `/spend profile clear here` takes that away. At most 50 projects keep one of
+  their own.
+- FR-55: A change of profile takes effect on the next task, never part-way
+  through one. Where a project's profile is not the one used everywhere else,
+  the band names it. Each task's row records the profile it ran under, where
+  that was not Daily driver, and the week's habits count a task as routine by
+  it.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent.

@@ -218,6 +218,20 @@ Merged since 0.7.0 and not yet in a tagged version.
   logged as "stopped to compact".
 - When a task stops because its question was closed without an answer, the
   message says so. Before, it read the same as a stop that was chosen.
+- **Profiles.** Four sets of starting points for different work: Daily driver,
+  Developer, Operations and Research. A profile sets the limit a task gets where
+  you have set none ($5, $5, $3, $8), which mid-sized tasks are offered Sonnet,
+  and which advice is put first. `/spend profile` shows the one in force,
+  `/spend profile research` changes it, and `/spend profile research here` sets
+  one for the project you are in. You stay on Daily driver, which is what Cost
+  Guard did before, until you pick another. A limit you set yourself still wins;
+  `/spend set task profile` gives it back to the profile. The figures are first
+  drafts (ADR-015). Not built from the plan: starter estimates that differ by
+  profile, for which the plan gives no figures. Covered by hook tests; the
+  profile's name in the band has not been seen in an interactive session.
+- If you had a task limit of exactly $5 stored, it is now read as not chosen by
+  hand, since every setting was stored before. On Daily driver nothing changes.
+  On another profile, say `/spend set task 5` to keep $5.
 
 ### 0.7.0
 
