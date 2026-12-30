@@ -68,6 +68,10 @@ const CURRENT: Record<string, string> = {
   fable: "fable-5-2",
 };
 
+/** The prices of a family's current model: "haiku" is the Haiku of today. */
+export const familyPriceOf = (tier: string, promptTokens = 0): Price =>
+  priceOf(CURRENT[tier] ?? tier, promptTokens);
+
 /** How many times the input price of one model family another's is: Opus over Sonnet is 2. */
 export function ratioOf(tier: string, base: string): number {
   const a = CURRENT[tier];

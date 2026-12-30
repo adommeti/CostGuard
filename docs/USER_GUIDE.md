@@ -189,7 +189,8 @@ before relying on them.
 
 `/spend setup` asks four questions: how you pay, the default task limit, a daily
 budget, and a longer budget. On a subscription it asks a fifth, about the 5-hour
-limit.
+limit. It ends by asking which [profile](#profiles) fits your work; closing that
+question keeps the one you have.
 
 - **API list prices** (default): figures are dollars at published rates.
 - **Discount**: list prices less a percentage. Also `/spend set discount 15`.
@@ -391,6 +392,23 @@ changes until you pick another.
 
 A change waits for the next task: the one that is running keeps the profile it
 started with.
+
+**Choosing one.** There are three ways.
+
+- `/spend profile <name>`, at any time.
+- `/spend setup` ends by asking which profile. Closing that question keeps the
+  one you have, and saves the answers before it.
+- After `/spend learn` has read your past chats, and if you have not chosen a
+  profile, it asks how you want to choose: pick by hand, stay on Daily driver,
+  or have one proposed. A proposal sends the small model the openings of up to
+  200 of your most recent past prompts, once, and keeps none of them. It is
+  shown with what your past tasks were ("75% of your past tasks were research,
+  25% code"), which Cost Guard counts itself, and you keep it or pick another.
+  If the small model gives no usable answer, the profile is worked out from the
+  kinds of your past tasks, where there are at least 20.
+
+`/spend forget` puts a profile that came from your past chats back to Daily
+driver. One you picked yourself stays.
 
 **The limit.** A limit you set yourself, with `/spend set task` or in setup,
 wins over any profile's. `/spend set task profile` gives the limit back to the

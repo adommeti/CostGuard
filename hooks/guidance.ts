@@ -125,6 +125,35 @@ export const PROFILES: Record<ProfileName, Profile> = {
 
 export const PROFILE_NAMES = Object.keys(PROFILES) as ProfileName[];
 
+/**
+ * Proposing a profile sends the small model the openings of past prompts, once:
+ * at most this many of the most recent, each cut to this many characters, and
+ * fewer where the call would cost more than this many dollars at list prices.
+ */
+export const PROPOSAL_PROMPTS = 200;
+export const PROPOSAL_OPENING = 400;
+export const PROPOSAL_MAX_USD = 0.03;
+
+/**
+ * Where the small model gives no usable answer, a profile is worked out from
+ * the kinds of past tasks: one whose kinds are at least half of them, given at
+ * least this many tasks to go on. Operations has no kinds of its own, so it is
+ * only ever proposed or picked.
+ */
+export const PROFILE_MIN_TASKS = 20;
+export const PROFILE_KINDS: Partial<Record<ProfileName, readonly TaskKind[]>> = {
+  developer: ["code", "debug"],
+  research: ["research", "review", "docs", "data"],
+};
+
+/** The profile the kinds of past tasks point to; null with too few tasks to say. */
+export function profileFromKinds(kinds: readonly TaskKind[]): ProfileName | null {
+  if (kinds.length < PROFILE_MIN_TASKS) return null;
+  for (const [name, own] of Object.entries(PROFILE_KINDS) as [ProfileName, readonly TaskKind[]][])
+    if (kinds.filter((k) => own.includes(k)).length * 2 >= kinds.length) return name;
+  return "daily";
+}
+
 /** Whether a stored word names one of the profiles. */
 export const isProfile = (name: unknown): name is ProfileName =>
   typeof name === "string" && Object.hasOwn(PROFILES, name);

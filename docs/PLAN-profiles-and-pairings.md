@@ -8,7 +8,10 @@
   repository's main folder, as it has been since budgets by project, and the
   profile is kept in the settings, not in a store entry of its own. Starter
   estimates do not yet differ by profile: the plan gives no figures for them.
-  Step 4, the setup that proposes a profile, and steps 7 to 13 are not started
+  Step 4 is built too (ADR-016), with two differences: setup asks which profile
+  and points to `/spend learn` for a proposal, since proposing needs the reading
+  of past chats that `/spend learn` does; and `/spend forget` resets only a
+  profile that came from past chats. Steps 7 to 13 are not started
 - Date: 2026-11-25
 - Covers: releases 0.5.0, 0.6.0 and 0.7.0 as written. Release 0.5.0 and ADR-005
   have since been used for reporting work (`docs/ENHANCEMENT-PLAN.md`), and

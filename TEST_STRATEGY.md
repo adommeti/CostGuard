@@ -360,8 +360,19 @@ the profile a task ran under; the row's record of it; the band naming a
 project's own profile and no other; a profile set for the top of a disk or a
 drive reaching the folders below; a limit that keeps being raised named as the
 task's own profile has it, and raises under one profile's limit not counted with
-another's. Each of the first group was checked by breaking the rule it guards
-and seeing the test fail.
+another's. For choosing one: the proposal kept on one press, with its reason
+counted from the tasks found; nothing sent unless a proposal is asked for; the
+200 most recent prompts sent, each cut to 400 characters, and none stored; a
+reply naming no profile, or two, not used and nothing of it shown; a profile
+worked out from the kinds of tasks, and none with fewer than twenty; another
+picked at the proposal counted as by hand; staying on Daily driver not asked
+about again, and a question closed asked again; a question left open not keeping
+past chats from being read; no proposal offered with no prompts found; setup's
+question, and its being closed; `/spend forget` and the two sorts of profile;
+the notice given once, and not to someone new or someone who has chosen. The
+3-cent ceiling has no test: at built-in prices the largest sample costs under a
+cent. Each of the first group was checked by breaking the rule it guards and
+seeing the test fail.
 
 ## 4. Known gaps in automated coverage
 
@@ -417,7 +428,10 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
     replies with a summary and stops within two requests. Note how the
     instruction reads in the transcript, and which request it reached.
 
-13. With `/spend profile research here` and a task above the band's amount, the
+13. `/spend learn`, with no profile chosen: the question about a profile appears
+    once the reading is done. Note where it appears if the chat has moved on,
+    and what "Propose one from my past prompts" comes back with.
+14. With `/spend profile research here` and a task above the band's amount, the
     band's line ends with "Research profile". After `/spend profile clear here`
     the next task's line does not.
 
