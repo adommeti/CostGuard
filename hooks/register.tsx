@@ -58,6 +58,8 @@ import {
   COMPACT_CTX,
   COMPACT_SHARE,
   EFFORT_SWITCH_SHARE,
+  EFFORTS,
+  isAbove,
   lowerEffortFor,
   REREAD_NOTE_SHARE,
   REREAD_NOTE_USD,
@@ -610,10 +612,11 @@ async function resize(
   // A standing rule acts where the tip would have been offered, on an ordinary prompt
   // that nothing has been chosen for yet, and says so with a way back. It is not held to
   // the band's amount: a tip under it is not worth a line, but a rule costs no attention.
+  // Where the tip would have been offered: so not for a kind that is turned off or muted.
   const rule =
-    alt && c.rules.includes("model")
+    alt && c.rules.includes("model") && !(await isMuted($, "model"))
       ? ("model" as const)
-      : isLowerWorthIt && c.rules.includes("effort")
+      : isLowerWorthIt && c.rules.includes("effort") && !(await isMuted($, "effort"))
         ? ("effort" as const)
         : null;
   if (rule) {
@@ -1073,9 +1076,10 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   await update($, nudge, (): Nudge | null =>
     c.feedback && why ? { why, actual, p50: a.p50, kind: a.kind, day: row.day, learned } : null,
   );
-  // A switch offered for this task is over with it; an info tip stays through one more task.
+  // A switch offered for this task is over with it, and so is a note that a rule acted
+  // on it; any other info tip stays through one more task.
   const old = await read($, tip);
-  if (old && (old.isInfo ? old.turnId !== a.turnId : old.turnId === a.turnId))
+  if (old && (old.isInfo && !old.isRule ? old.turnId !== a.turnId : old.turnId === a.turnId))
     await update($, tip, () => null);
   await compactNote($, c, a.turnId, a.reread, actual, a.ctx, true);
   if (a.isExplicit) {
@@ -1625,7 +1629,10 @@ async function askFirst(
       ? cheaperFor(a, tierOf(model), chat, multOf(c))
       : null;
   // The question makes the Sonnet offer itself: the band must not make it a second time.
-  await update($, tip, (t) => (t && t.turnId === turnId && t.kind === "model" ? null : t));
+  // A note that a rule has acted is not an offer, and stays, with its way back.
+  await update($, tip, (t) =>
+    t && t.turnId === turnId && t.kind === "model" && !t.isRule ? null : t,
+  );
   void tell($, c, `Cost Guard: a task estimated at ${m(a.p50)} is waiting to start.`);
   const ans = await choose(
     $,
@@ -2710,9 +2717,8 @@ export const register: Register = (on, options) => {
         if (c.sizing && e.text)
           sizing.set(
             e.turnId,
-            resize($, e.turnId, e.text, hint)
-              .catch(() => null)
-              .finally(() => sizing.delete(e.turnId)),
+            // Kept until the turn ends: more than one thing waits on it before the first request.
+            resize($, e.turnId, e.text, hint).catch(() => null),
           );
       }
     }
@@ -2728,8 +2734,10 @@ export const register: Register = (on, options) => {
     // A standing rule acts on what the small model says of the task, so with one on, the
     // first request waits for that reading. What the rule set is taken from the reading
     // itself: the task as read here is as it stood when this request began.
+    const began = e.agentId === undefined ? await read($, active) : null;
+    const isFirst = began !== null && began.turnId === e.turnId && began.sent === 0;
     const ruled =
-      e.agentId === undefined && lapse !== "stop" && c.tips && c.rules.length > 0
+      isFirst && lapse !== "stop" && c.tips && c.rules.length > 0
         ? ((await sizing.get(e.turnId))?.ruled ?? null)
         : null;
     // Then: ask before it, if the person wants that.
@@ -2824,7 +2832,46 @@ export const register: Register = (on, options) => {
         ...a,
         ...(ruled.model ? { model: ruled.model } : {}),
         ...(ruled.effortTo ? { effortTo: ruled.effortTo } : {}),
+        ruled: ruled.model ? "model" : "effort",
       };
+    if (a && e.agentId === undefined) {
+      // What was set for the task was worked out from the chat's last request. This is the
+      // request itself: if the chat has since been moved to a model no dearer, or an effort
+      // no higher, than what was set, setting it would raise it. It is left as it is asked.
+      const rankOf = (model: string) => FAMILIES.indexOf(tierOf(model) ?? "");
+      const isNoCheaper =
+        a.model !== null && rankOf(e.model) >= 0 && rankOf(a.model) >= rankOf(e.model);
+      const isNoLower =
+        a.effortTo !== null &&
+        typeof e.effort === "string" &&
+        (EFFORTS as readonly string[]).includes(e.effort) &&
+        !isAbove(e.effort, a.effortTo);
+      if (isNoCheaper || isNoLower) {
+        const turnId = a.turnId;
+        const wasRuled = a.ruled !== null;
+        a = {
+          ...a,
+          ...(isNoCheaper ? { model: null } : {}),
+          ...(isNoLower ? { effortTo: null } : {}),
+          ruled: null,
+        };
+        // A rule that has nothing to do here is taken off the task, with its note. A
+        // choice the person pressed is kept, for when the chat is moved back.
+        if (wasRuled) {
+          await update($, active, (x) =>
+            x && x.turnId === turnId
+              ? {
+                  ...x,
+                  ...(isNoCheaper ? { model: null } : {}),
+                  ...(isNoLower ? { effortTo: null } : {}),
+                  ruled: null,
+                }
+              : x,
+          );
+          await update($, tip, (t) => (t && t.isRule && t.turnId === turnId ? null : t));
+        }
+      }
+    }
     if (e.agentId === undefined) {
       // What the main chat runs on, for matching this task to past ones.
       const effort = typeof e.effort === "string" ? e.effort : null;
@@ -2992,6 +3039,7 @@ export const register: Register = (on, options) => {
   on("turn.complete", async ($, e, next) => {
     const r = await next(e);
     if (e.agentId === undefined) {
+      sizing.delete(e.turnId);
       const a = await read($, active);
       if (a && a.turnId === e.turnId) await finishTask($, a, e.isAborted === true);
     }

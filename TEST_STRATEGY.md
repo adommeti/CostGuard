@@ -331,7 +331,11 @@ Added after 0.7.0, for standing rules: "Always" offered after three and not
 after two, and making a rule; a routine task started on Sonnet by the rule with
 no wait in the test, the band's note, and Undo; a chat too long for the switch
 to pay; a task that is not routine; sizing off; an effort rule; the rules
-listed, turned on and off, and other words after "rules" taken for a task.
+listed, turned on and off, and other words after "rules" taken for a task. Also:
+a chat moved to Haiku, and one moved to low effort, since the last request; a
+prompt the small model sizes above the ask-first amount, with a rule on; the
+rule's note and Undo after that question; a kind of tip turned off; the note
+gone when the task ends; a rule settled while another question is open.
 
 ## 4. Known gaps in automated coverage
 

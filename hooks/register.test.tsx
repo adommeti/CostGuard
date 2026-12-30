@@ -5518,3 +5518,90 @@ test("/spend rules lists the rules, and turns one on or off", async ($, on) => {
     "Estimate for this",
   );
 });
+
+test("a rule never raises a model: a chat moved to Haiku is left on Haiku", async ($, on) => {
+  const w = world(on);
+  await routinePrompt($, w, on, { rules: ["model"] });
+  // The chat's last request was on Opus. The person has since moved it to Haiku.
+  const first = { turnId: "t1", index: 0, model: "haiku", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+  expect(w.models.at(-1)).toBe("haiku");
+});
+
+test("a rule never raises effort: a chat moved to low effort is left there", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code small clear");
+  w.store.config = { alertUsd: 0.01, rules: ["effort"] };
+  w.stepUsd = 0.1;
+  const before = { turnId: "t0", index: 0, model: "sonnet", effort: "max", messageCount: 1 };
+  for await (const c of $.turn.step(before as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  // Moved to low effort since: medium would be more, not less.
+  const next = { turnId: "t1", index: 0, model: "sonnet", effort: "low", messageCount: 1 };
+  for await (const c of $.turn.step(next as never)) void c;
+  expect(w.efforts.at(-1)).toBe("low");
+});
+
+test("with a rule on, a prompt the small model sizes above the ask-first amount is still asked about", async ($, on) => {
+  const w = world(on, ["Start with no limit"]);
+  sizedAs(on, "code large clear");
+  // By its words alone this is a $1.20 task. The small model says it is large.
+  w.store.config = { askAbove: 2, rules: ["model"] };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await step($, 0);
+  expect(w.asked.length).toBe(1);
+  expect(w.asked[0]).toContain("large code task");
+});
+
+test("a rule's note and its Undo outlast the question before the task starts", async ($, on) => {
+  const w = world(on, ["Start with no limit"]);
+  await routinePrompt($, w, on, { rules: ["model"], askAbove: 0.1 });
+  await step($, 0);
+  expect(w.asked.length).toBe(1);
+  // Asked about at Sonnet's price, with no second offer of Sonnet.
+  expect(w.options[0]!.some((o) => o.includes("Sonnet"))).toBe(false);
+  expect(w.models.at(-1)).toBe("sonnet");
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-undo" })).toBeTruthy();
+  await band.unmount();
+});
+
+test("a rule does not act for a kind of tip that is turned off", async ($, on) => {
+  const w = world(on);
+  // As /spend tips off model leaves it.
+  w.store.tips = { model: { yes: 3, no: 0, isOff: true } };
+  await routinePrompt($, w, on, { rules: ["model"] });
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("opus");
+});
+
+test("a rule's note goes when its task ends", async ($, on) => {
+  const w = world(on);
+  await routinePrompt($, w, on, { rules: ["model"] });
+  await step($, 0);
+  await finish($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /standing rule/ })).toBeFalsy();
+  expect(await band.find({ type: "Button", key: "tip-undo" })).toBeFalsy();
+  await band.unmount();
+});
+
+test("a rule that is settled while another question is open still acts on the first request", async ($, on) => {
+  const w = world(on, ["Send it"]);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { taskLimit: null, alertUsd: 0.1, rules: ["model"] };
+  // A 60k-token chat whose cache has lapsed: asked about first, and the reading arrives meanwhile.
+  w.usage = wrote("5m", 60_000);
+  await $.turn.start({ turnId: "t0", text: "carry on with the refactor" });
+  await step($, 0, "t0");
+  await finish($, "t0");
+  w.now += 6 * MINUTE;
+  w.usage = null;
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  w.whileAsked = async () => {
+    for (let i = 0; i < 20; i += 1) await settle();
+  };
+  await step($, 0);
+  expect(lapseAsked(w).length).toBe(1);
+  expect(w.models.at(-1)).toBe("sonnet");
+});

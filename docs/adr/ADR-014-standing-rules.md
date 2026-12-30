@@ -34,7 +34,13 @@ three times has answered the question.
   less even after reading the chat again; or a task at more effort than it
   needs, where changing it is a small part of the task.
 - It does not act on a `/spend` task, where the person chooses how to start, nor
-  on a task a model or effort has already been chosen for.
+  on a task a model or effort has already been chosen for, nor for a kind of tip
+  that is turned off or has muted itself.
+- The test is made from the chat's last request, and the chat may have been
+  moved since. So it is made again on the request itself: a rule, like anything
+  else Cost Guard sets for a task, is not applied to a request that asks for a
+  model no dearer, or an effort no higher, than what was set. The rule is then
+  taken off that task.
 - It is not held to the band's amount, as a tip is: a tip under it is not worth
   a line, and a rule asks for no attention.
 - ADR-004's last bullet is untouched: Cost Guard never raises a model or an

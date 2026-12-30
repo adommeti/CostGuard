@@ -140,10 +140,12 @@ below what the cap alone would give; it is applied only where it is cheaper than
 what the subagent would have run on. It rewrites effort only on an accepted
 effort tip. A standing rule (ADR-014) is such a tip taken ahead of time: the
 person made the rule, by pressing "Always" or with `/spend rules`, and it acts
-only where that tip would have been offered. Each is either a setting the person
-can turn off or a button the person pressed. A hand-off changes the main chat's
-requests only; a subagent keeps the model and effort it asked for. It never
-raises a model or an effort level.
+only where that tip would have been offered. Whatever is set for a task, by a
+rule or a button, is checked against each request as it goes out, and is not
+applied where it would raise the model or the effort the request asks for. Each
+is either a setting the person can turn off or a button the person pressed. A
+hand-off changes the main chat's requests only; a subagent keeps the model and
+effort it asked for. It never raises a model or an effort level.
 
 ## 9. Fail open
 
