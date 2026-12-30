@@ -49,6 +49,8 @@ function world(on: any, answers: string[] = []) {
     notes: [] as string[],
     rateLimits: [] as unknown[],
     root: "/Users/me/work/billing",
+    /** The repository the session's folder belongs to, where it is in one: its main folder. */
+    repo: null as null | string,
     /** The time, which a test can move. */
     now: 1_764_000_000_000,
     /** The pane cannot be opened. */
@@ -104,6 +106,9 @@ function world(on: any, answers: string[] = []) {
     return { value: { isShown: true } as never };
   });
   on("session.root", () => ({ value: w.root }));
+  on("session.repo", () => ({
+    value: w.repo ? { root: w.repo, remote: null, internal: false, name: null } : null,
+  }));
   on("ui.toast", (_: unknown, e: any) => {
     w.toasts.push(String(e.text ?? ""));
     return { value: undefined };
@@ -4744,4 +4749,859 @@ test("a notice is given when spend lands exactly on a chosen share", async ($, o
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
   await step($, 0);
   expect(w.toasts.filter((t) => t.includes("daily budget")).length).toBe(1);
+});
+
+// ---------------------------------------------------------------- 0.8.0: yesterday, said the next morning
+
+/** Tuesday 25 November, with Monday's tasks on record and nothing to say of last week. */
+function tuesdayAfter(w: any, on: any, mondayUsd: number, rows: string[]): void {
+  w.now += DAY;
+  w.store.welcomed = true;
+  w.store.spend = { days: { "2025-11-24": mondayUsd }, sess: {} };
+  folder(on, rows.length ? { [MONTH]: `${rows.join("\n")}\n` } : {});
+}
+const yesterdays = (w: any) => w.toasts.filter((t: string) => t.includes("yesterday"));
+
+test("on a day's first session, what yesterday cost is said once", async ($, on) => {
+  const w = world(on);
+  tuesdayAfter(w, on, 3.6, [
+    logged({ day: "2025-11-24", actual: 2.4 }),
+    logged({ day: "2025-11-24", actual: 1.2 }),
+  ]);
+  await start($);
+  expect(yesterdays(w)).toEqual(["Cost Guard: yesterday cost $3.60 over 2 tasks."]);
+  await start($); // a second session the same day
+  expect(yesterdays(w).length).toBe(1);
+  // The next day has a yesterday with nothing spent.
+  w.now += DAY;
+  await start($);
+  expect(yesterdays(w).length).toBe(1);
+});
+
+test("a cheap yesterday is not announced, nor any with tips off", async ($, on) => {
+  const w = world(on);
+  // Under the $1 at which the band would have shown.
+  tuesdayAfter(w, on, 0.6, [logged({ day: "2025-11-24", actual: 0.6 })]);
+  await start($);
+  expect(yesterdays(w).length).toBe(0);
+  w.store.spend = { days: { "2025-11-24": 3.6 }, sess: {} };
+  w.store.config = { tips: false };
+  await start($);
+  expect(yesterdays(w).length).toBe(0);
+});
+
+test("yesterday's cost is said without a count where its tasks are no longer on record", async ($, on) => {
+  const w = world(on);
+  tuesdayAfter(w, on, 3.6, []);
+  await start($);
+  expect(yesterdays(w)).toEqual(["Cost Guard: yesterday cost $3.60."]);
+});
+
+test("on a Monday that has last week to tell, yesterday is not told as well", async ($, on) => {
+  const w = world(on);
+  w.store.welcomed = true;
+  w.store.spend = { days: { "2025-11-23": 9 }, sess: {} };
+  folder(on, { [OLD_LEDGER]: `${logged({ day: "2025-11-23", actual: 9 })}\n` });
+  await start($);
+  expect(w.toasts.filter((t) => t.includes("last week")).length).toBe(1);
+  expect(yesterdays(w).length).toBe(0);
+  // Nor on a second session that Monday, when last week has been told already.
+  await start($);
+  expect(yesterdays(w).length).toBe(0);
+});
+
+test("yesterday's cost is said without a count when the tasks on record do not add up to it", async ($, on) => {
+  const w = world(on);
+  // $6.00 was spent on Monday, and the one task that finished that day cost $2.40 of it:
+  // the rest belongs to a task that ran past midnight.
+  tuesdayAfter(w, on, 6, [logged({ day: "2025-11-24", actual: 2.4 })]);
+  await start($);
+  expect(yesterdays(w)).toEqual(["Cost Guard: yesterday cost $6.00."]);
+});
+
+// ---------------------------------------------------------------- 0.8.0: a lapsed cache, asked about first
+
+/** A request that wrote a 600k-token chat to the cache, for five minutes or for an hour. */
+const wrote = (lifetime: "5m" | "1h", tokens = 600_000) => ({
+  input_tokens: 0,
+  output_tokens: 100,
+  cache_read_input_tokens: 0,
+  cache_creation_input_tokens: tokens,
+  ephemeral_5m_input_tokens: lifetime === "5m" ? tokens : 0,
+  ephemeral_1h_input_tokens: lifetime === "1h" ? tokens : 0,
+  model: "claude-opus-5-6",
+});
+
+/** A long chat whose last request was some minutes ago, and a new prompt in it. */
+async function backAfter($: any, w: any, minutes: number, usage: object = wrote("5m")) {
+  w.store.config = { taskLimit: null, ...(w.store.config as object) };
+  w.usage = usage;
+  await $.turn.start({ turnId: "t0", text: "carry on with the refactor" });
+  await step($, 0, "t0");
+  await finish($, "t0");
+  w.now += minutes * MINUTE;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+}
+const lapseAsked = (w: any) => w.asked.filter((q: string) => q.includes("prompt cache"));
+
+test("coming back to a long chat after its cache has lapsed, the cost is asked about before it is paid", async ($, on) => {
+  const w = world(on, ["Send it"]);
+  await backAfter($, w, 6);
+  // Deep in the chat, and writing all of it again: the request the note after the fact is for.
+  await lapsedStep($);
+  expect(lapseAsked(w).length).toBe(1);
+  expect(lapseAsked(w)[0]).toContain("6 minutes ago");
+  expect(lapseAsked(w)[0]).toContain("lasts 5");
+  // 600k tokens written at Opus 5.6's $5.00 a million where reading them would be $0.20: 0.6 x 4.80.
+  expect(lapseAsked(w)[0]).toContain("about $2.88 more");
+  expect(w.options.at(-1)).toEqual(["Send it", "Stop, and compact first"]);
+  expect(w.modelCalls).toBe(2);
+  // Asked once: the task's next request is not asked about, and no note repeats it after.
+  expect(await step($, 1)).toBe("");
+  expect(lapseAsked(w).length).toBe(1);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /cache had lapsed/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test("choosing to compact first sends nothing", async ($, on) => {
+  const w = world(on, ["Stop, and compact first"]);
+  await backAfter($, w, 6);
+  expect(await step($, 0)).toContain("Cost Guard did not start this task");
+  expect(w.modelCalls).toBe(1);
+  expect(w.toasts.some((t) => t.includes("/compact"))).toBe(true);
+});
+
+test("inside the cache's lifetime nothing is asked", async ($, on) => {
+  const w = world(on);
+  await backAfter($, w, 4);
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("on the hour-long cache the question waits an hour, and prices the dearer write", async ($, on) => {
+  const w = world(on, ["Send it"]);
+  await backAfter($, w, 6, wrote("1h"));
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+  await finish($);
+  w.now += 61 * MINUTE;
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  expect(await step($, 0, "t2")).toBe("");
+  expect(lapseAsked(w).length).toBe(1);
+  expect(lapseAsked(w)[0]).toContain("lasts 60");
+  // An hour-long write is twice the input price, $8.00 a million: 0.6 x 7.80.
+  expect(lapseAsked(w)[0]).toContain("about $4.68 more");
+});
+
+test("a lapse that would cost under a dollar is not asked about", async ($, on) => {
+  const w = world(on);
+  // 100k tokens: 0.1 x 4.80 is $0.48.
+  await backAfter($, w, 6, wrote("5m", 100_000));
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("the question is not asked with that kind of tip turned off", async ($, on) => {
+  const w = world(on);
+  await $.command.run(spend("tips off cache"));
+  await backAfter($, w, 6);
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("the question is not asked where the cache's lifetime was never reported", async ($, on) => {
+  const w = world(on);
+  // A request that names no lifetime for what it wrote: nothing is known of when it lapses.
+  const { ephemeral_5m_input_tokens: _a, ephemeral_1h_input_tokens: _b, ...unnamed } = wrote("5m");
+  await backAfter($, w, 6, unnamed);
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("where part of the chat is cached for five minutes and part for an hour, each lapses in its own time", async ($, on) => {
+  const w = world(on, ["Send it"]);
+  // Half of what was written lasts five minutes and half an hour.
+  const mixed = {
+    ...wrote("5m"),
+    ephemeral_5m_input_tokens: 300_000,
+    ephemeral_1h_input_tokens: 300_000,
+  };
+  await backAfter($, w, 6, mixed);
+  expect(await step($, 0)).toBe("");
+  // Only the five-minute half has lapsed: 0.3 x 4.80.
+  expect(lapseAsked(w).length).toBe(1);
+  expect(lapseAsked(w)[0]).toContain("about $1.44 more");
+  expect(lapseAsked(w)[0]).toContain("lasts 5");
+});
+
+test("input that was never cached is not counted as lost with the cache", async ($, on) => {
+  const w = world(on);
+  // 200k tokens sent plain and 100k written to the cache: only the 100k can lapse, 0.1 x 4.80.
+  await backAfter($, w, 6, { ...wrote("5m", 100_000), input_tokens: 200_000 });
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+// ---------------------------------------------------------------- 0.8.0: a correction from an invoice
+
+/** October 2025 on record: $60 on the 5th and $40 on the 20th. */
+const october = (w: any) => {
+  w.store.spend = { days: { "2025-10-05": 60, "2025-10-20": 40 }, sess: { s1: 0 } };
+};
+
+test("/spend reconcile sets what was counted beside an invoice, and offers the correction", async ($, on) => {
+  const w = world(on, ["Count 8% more from now on"]);
+  const d = disk(on);
+  october(w);
+  w.store.config = { taskLimit: null };
+  const out = (await $.command.run(spend("reconcile 2025-10 108"))).text;
+  expect(w.asked[0]).toContain("counted $100.00 for 2025-10");
+  expect(w.asked[0]).toContain("invoice of $108.00 is 8% more");
+  // Spend on another computer would make the correction wrong, and is said before it is taken.
+  expect(w.asked[0]).toContain("another computer");
+  expect(w.options[0]).toEqual(["Count 8% more from now on", "Leave it as it is"]);
+  expect((w.store.config as any).correction).toBe(1.08);
+  expect(out).toContain("corrected by +8% to match an invoice");
+  // A $1.20 request now counts as $1.296.
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).toContain('"actual":1.296');
+});
+
+test("a correction is not made when it is declined, and /spend reconcile off removes one", async ($, on) => {
+  const w = world(on, ["Leave it as it is"]);
+  october(w);
+  expect((await $.command.run(spend("reconcile 2025-10 108"))).text).toContain(
+    "Nothing was changed",
+  );
+  // Nobody answers the second time.
+  expect((await $.command.run(spend("reconcile 2025-10 108"))).text).toContain(
+    "Nothing was changed",
+  );
+  expect(w.store.config).toBe(undefined);
+  w.store.config = { correction: 0.9 };
+  const out = (await $.command.run(spend("reconcile off"))).text;
+  expect(out).toContain("correction is removed");
+  expect((w.store.config as any).correction).toBe(1);
+  expect(out).not.toContain("corrected by");
+});
+
+test("an invoice far from what was counted is not taken for a correction", async ($, on) => {
+  const w = world(on, ["Count 200% more from now on"]);
+  october(w);
+  const out = (await $.command.run(spend("reconcile 2025-10 300"))).text;
+  expect(out).toContain("3.0 times what was counted");
+  expect(w.asked.length).toBe(0);
+  expect(w.store.config).toBe(undefined);
+});
+
+test("/spend reconcile says why when there is nothing to set an invoice beside", async ($, on) => {
+  const w = world(on, ["Count 8% more from now on"]);
+  october(w);
+  expect((await $.command.run(spend("reconcile"))).text).toContain(
+    "/spend reconcile 2026-11 412.50",
+  );
+  // Nothing was counted in September, this month is not over, and an amount is read whole.
+  expect((await $.command.run(spend("reconcile 2025-09 50"))).text).toContain("counted nothing");
+  expect((await $.command.run(spend("reconcile 2025-11 50"))).text).toContain("not over");
+  expect((await $.command.run(spend("reconcile 2025-10 1,080"))).text).toContain("plain number");
+  // An invoice that already matches leaves nothing to correct.
+  expect((await $.command.run(spend("reconcile 2025-10 100.40"))).text).toContain("already");
+  w.store.config = { basis: "subscription" };
+  expect((await $.command.run(spend("reconcile 2025-10 108"))).text).toContain("subscription");
+  expect(w.asked.length).toBe(0);
+});
+
+test("a correction is taken with a discount, not in place of it", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  // Half price, then a tenth more: $1.20 at list is $0.60, and $0.66 corrected.
+  w.store.config = { taskLimit: null, basis: "discount", discountPct: 50, correction: 1.1 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).toContain('"actual":0.66');
+});
+
+test("a task that begins with the word reconcile is still a task", async ($, on) => {
+  world(on);
+  expect((await $.command.run(spend("reconcile the two ledgers by hand"))).text).toContain(
+    "Estimate for this",
+  );
+});
+
+test("a correction does not carry over to a subscription", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  w.store.config = { taskLimit: null, basis: "subscription", correction: 1.5 };
+  expect((await $.command.run(spend("set alert 1"))).text).not.toContain("corrected");
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await finish($);
+  expect(d.ledger).toContain('"actual":1.2');
+});
+
+test("reconciling the same month again does not add to the correction", async ($, on) => {
+  const w = world(on, ["Count 8% more from now on"]);
+  october(w);
+  await $.command.run(spend("reconcile 2025-10 108"));
+  expect((w.store.config as any).correction).toBe(1.08);
+  // October was counted before any correction, so the same invoice gives the same answer.
+  const out = (await $.command.run(spend("reconcile 2025-10 108"))).text;
+  expect(out).toContain("already the correction");
+  expect((w.store.config as any).correction).toBe(1.08);
+  expect(w.asked.length).toBe(1);
+});
+
+test("a later month is reconciled on top of the correction it was counted under", async ($, on) => {
+  const w = world(on, ["Count 8% more from now on", "Count 5% more from now on"]);
+  october(w);
+  await $.command.run(spend("reconcile 2025-10 108")); // on 24 November: 1.08 from here
+  // December is counted at 1.08, and its invoice is still 5% over what was counted.
+  w.now += 60 * DAY; // 23 January
+  w.store.spend = { days: { "2025-12-10": 200 }, sess: { s1: 0 } };
+  await $.command.run(spend("reconcile 2025-12 210"));
+  // 1.08 x 1.05.
+  expect((w.store.config as any).correction).toBe(1.134);
+});
+
+test("a month counted partly before a correction and partly after is not reconciled", async ($, on) => {
+  const w = world(on, ["Count 8% more from now on", "Count 5% more from now on"]);
+  october(w);
+  await $.command.run(spend("reconcile 2025-10 108")); // takes effect on 24 November
+  w.now += 30 * DAY; // 24 December
+  w.store.spend = { days: { "2025-11-10": 100, "2025-11-28": 100 }, sess: { s1: 0 } };
+  const out = (await $.command.run(spend("reconcile 2025-11 210"))).text;
+  expect(out).toContain("changed during 2025-11");
+  expect((w.store.config as any).correction).toBe(1.08);
+  expect(w.asked.length).toBe(1);
+});
+
+test("a month whose first days are no longer kept is not reconciled", async ($, on) => {
+  const w = world(on, ["Count 25% more from now on"]);
+  // Daily totals are kept for 120 days: from 28 July, on 24 November. July is only part there.
+  w.store.spend = { days: { "2025-07-30": 80 }, sess: { s1: 0 } };
+  const out = (await $.command.run(spend("reconcile 2025-07 100"))).text;
+  expect(out).toContain("no longer holds all of 2025-07");
+  expect(w.asked.length).toBe(0);
+});
+
+test('"/spend reconcile off" with more after it is a task, and removes nothing', async ($, on) => {
+  const w = world(on);
+  w.store.config = { correction: 1.08 };
+  expect((await $.command.run(spend("reconcile off balances"))).text).toContain(
+    "Estimate for this",
+  );
+  expect((w.store.config as any).correction).toBe(1.08);
+});
+
+// ---------------------------------------------------------------- 0.8.0: subagent controls
+
+/** Stands in for the engine starting a subagent: what it was started on, and how many were. */
+function spawns(on: any, running: object[] = []) {
+  const s = {
+    models: [] as (string | undefined)[],
+    running: running as object[],
+    /** While set, a subagent does not finish starting until this settles. */
+    hold: null as null | Promise<void>,
+  };
+  on("agent.spawn", async (_: unknown, e: any) => {
+    s.models.push(e.model);
+    const id = `a${s.models.length}`;
+    // As the engine does: the new one is on the list from the moment it starts to start.
+    s.running = [...s.running, { ...agent("pending", id), type: e.subagentType }];
+    if (s.hold) await s.hold;
+    s.running = s.running.map((x: any) => (x.id === id ? { ...x, status: "running" } : x));
+    return { model: e.model ?? "x", agentId: id };
+  });
+  on("agent.list", () => ({ value: s.running }));
+  return s;
+}
+const agent = (status: string, id = "r1") => ({
+  id,
+  description: "look",
+  type: "general-purpose",
+  status,
+  kind: "local_agent",
+});
+/** Starts a subagent of a kind, asking for a model or none, under a chat on Sonnet unless said. */
+const spawn = ($: any, subagentType: string, model?: string, parentModel = "claude-sonnet-5-6") =>
+  $.agent.spawn({
+    prompt: "look around",
+    description: "look",
+    subagentType,
+    model,
+    parentModel,
+  } as never);
+
+test("a kind of subagent can be given a cheaper model, and others are left alone", async ($, on) => {
+  const w = world(on);
+  const s = spawns(on);
+  const out = (await $.command.run(spend("set agent Explore haiku"))).text;
+  expect(out).toContain("Explore subagents on haiku");
+  expect((w.store.config as any).agentModels).toEqual({ Explore: "haiku" });
+  await spawn($, "Explore");
+  await spawn($, "general-purpose");
+  expect(s.models).toEqual(["haiku", undefined]);
+  // And taken away again.
+  await $.command.run(spend("set agent Explore off"));
+  await spawn($, "Explore");
+  expect(s.models.at(-1)).toBe(undefined);
+});
+
+test("a model set for a kind of subagent never raises one", async ($, on) => {
+  world(on);
+  const s = spawns(on);
+  await $.command.run(spend("set agent general-purpose sonnet"));
+  // It asked for Haiku, which is cheaper than what the setting names.
+  await spawn($, "general-purpose", "haiku");
+  // Under a chat on Haiku, asking for nothing is asking for Haiku.
+  await spawn($, "general-purpose", undefined, "claude-haiku-5-5");
+  // Under a chat on Opus it would have run on Opus: Sonnet by the cap, and by the setting.
+  await spawn($, "general-purpose", undefined, "claude-opus-5-6");
+  expect(s.models).toEqual(["haiku", undefined, "sonnet"]);
+});
+
+test("/spend set agent takes a kind and haiku, sonnet or off", async ($, on) => {
+  const w = world(on);
+  for (const typed of ["agent", "agent Explore", "agent Explore opus", "agent Explore haiku fast"])
+    expect((await $.command.run(spend(`set ${typed}`))).text).toContain("haiku or sonnet");
+  expect(w.store.config).toBe(undefined);
+});
+
+test("no more subagents are started at once than the number allowed", async ($, on) => {
+  const w = world(on);
+  const s = spawns(on, [agent("running", "r1"), agent("completed", "r2")]);
+  expect((await $.command.run(spend("set agents 2"))).text).toContain("2 subagents at once");
+  // One is running, and one that has finished does not count: a second may start.
+  const second = await spawn($, "general-purpose");
+  expect(second.deny).toBe(undefined);
+  // Two running now: the third is refused, and told why.
+  const third = await spawn($, "general-purpose");
+  expect(third.deny).toContain("2 subagents are already running");
+  expect(s.models.length).toBe(1);
+  await $.command.run(spend("set agents off"));
+  expect((await spawn($, "general-purpose")).deny).toBe(undefined);
+  expect((w.store.config as any).agentsAtOnce).toBe(null);
+  expect(s.models.length).toBe(2);
+});
+
+test("subagents started in the same moment are counted against the number allowed together", async ($, on) => {
+  world(on);
+  const s = spawns(on, [agent("running")]);
+  await $.command.run(spend("set agents 2"));
+  let release = () => {};
+  s.hold = new Promise<void>((done) => (release = done));
+  // Two ask at once, with one running and room for one more.
+  const first = spawn($, "general-purpose");
+  await settle();
+  const second = spawn($, "general-purpose");
+  await settle();
+  release();
+  const got = await Promise.all([first, second]);
+  expect(got.filter((r: any) => r.deny !== undefined).length).toBe(1);
+  expect(s.models.length).toBe(1);
+});
+
+test("the number of subagents at once is a whole number, and a fork is never refused", async ($, on) => {
+  const w = world(on);
+  spawns(on, [agent("running"), agent("running", "r2")]);
+  expect((await $.command.run(spend("set agents 2.5"))).text).toContain("whole number");
+  expect(w.store.config).toBe(undefined);
+  await $.command.run(spend("set agents 1"));
+  // A fork carries on the chat's own work; it is not one more helper.
+  expect((await spawn($, "fork")).deny).toBe(undefined);
+});
+
+test("a subagent that is still starting is counted once, not twice", async ($, on) => {
+  world(on);
+  const s = spawns(on, [agent("running")]);
+  await $.command.run(spend("set agents 3"));
+  let release = () => {};
+  s.hold = new Promise<void>((done) => (release = done));
+  // One running and room for two more: both of these may start.
+  const first = spawn($, "general-purpose");
+  await settle();
+  const second = spawn($, "general-purpose");
+  await settle();
+  release();
+  s.hold = null;
+  const got = await Promise.all([first, second]);
+  expect(got.filter((r: any) => r.deny !== undefined).length).toBe(0);
+  // And that is the three: a fourth is refused.
+  expect((await spawn($, "general-purpose")).deny).toContain("3 subagents are already running");
+});
+
+test("a model in the settings that is neither haiku nor sonnet is not used", async ($, on) => {
+  const w = world(on);
+  const s = spawns(on);
+  // Written into the settings by hand: nothing Cost Guard itself would save.
+  w.store.config = { agentModels: { Explore: "claude-opus-5-6", Plan: "gpt" } };
+  await spawn($, "Explore", undefined, "claude-opus-5-6");
+  await spawn($, "Plan");
+  // The cap on Opus still holds for the first, and the second is left alone.
+  expect(s.models).toEqual(["sonnet", undefined]);
+});
+
+// ---------------------------------------------------------------- 0.8.0: a budget for a project
+
+test("a budget set for a project pauses in that project and in no other", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  const out = (await $.command.run(spend("set weekly 3 here"))).text;
+  expect(out).toContain("in billing: $3.00 a week");
+  // Kept with the day it was set, from which its spend is counted.
+  expect((w.store.config as any).projects).toEqual({
+    "/Users/me/work/billing": { weekly: 3, monthly: null, weeklyFrom: "2025-11-24" },
+  });
+  w.store.config = { ...(w.store.config as object), taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe(""); // $3.60 in billing
+  expect(await step($, 3)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain(
+    "spend this week in billing is about $3.60, at the $3.00 weekly budget for billing",
+  );
+  await finish($);
+  // A session in another project spends past that amount without a word.
+  w.root = "/Users/me/work/site";
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) expect(await step($, i, "t2")).toBe("");
+  expect(w.asked.length).toBe(1);
+  await finish($, "t2");
+  // And what was spent there is not counted against billing: back in it, the total is as it was left.
+  w.root = "/Users/me/work/billing";
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({ type: "Text", text: /This week in billing \$3\.60 of \$3\.00/ }),
+  ).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a project's budget and the overall one are each held to, and shown, by themselves", async ($, on) => {
+  const w = world(on, ["Carry on today"]);
+  w.store.config = {
+    taskLimit: null,
+    weekly: 100,
+    projects: { "/Users/me/work/billing": { weekly: 3, monthly: null } },
+  };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) await step($, i);
+  // Carrying on past the project's budget for today leaves the overall one in force.
+  expect(await step($, 3)).toBe("");
+  expect(w.asked.length).toBe(1);
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /This week \$4\.80 of \$100\.00/ })).toBeTruthy();
+  expect(
+    await ui.find({ type: "Text", text: /This week in billing \$4\.80 of \$3\.00/ }),
+  ).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a worktree or a subfolder of a repository counts as the repository's project", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  // The session is in a worktree. Its repository's main folder is the project.
+  w.root = "/Users/me/work/billing-wt";
+  w.repo = "/Users/me/work/billing";
+  const f = folder(on, {
+    "/Users/me/work/billing-wt/.git": "gitdir: /Users/me/work/billing/.git/worktrees/wt\n",
+    "/Users/me/work/billing/.git/worktrees/wt/HEAD": "ref: refs/heads/fix/totals\n",
+  });
+  await $.command.run(spend("set weekly 3 here"));
+  expect(Object.keys((w.store.config as any).projects)).toEqual(["/Users/me/work/billing"]);
+  w.store.config = { ...(w.store.config as object), taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  for (let i = 0; i < 3; i += 1) await step($, i);
+  expect(await step($, 3)).toContain("Cost Guard paused");
+  await finish($);
+  // Logged under the repository, with the branch the worktree itself is on.
+  expect(f[MONTH]).toContain('"project":"/Users/me/work/billing"');
+  expect(f[MONTH]).toContain('"branch":"fix/totals"');
+});
+
+test("a project's budget is taken away by itself, and no folder is recorded where none has a budget", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await finish($);
+  // Nothing has a budget, so spend is counted by day alone.
+  expect((w.store.spend as any).projects).toBe(undefined);
+  await $.command.run(spend("set weekly 100"));
+  await $.command.run(spend("set monthly 40 here"));
+  await $.command.run(spend("set weekly 9 here"));
+  await $.command.run(spend("set weekly off here"));
+  const c = w.store.config as any;
+  expect(c.weekly).toBe(100);
+  expect(c.projects["/Users/me/work/billing"]).toEqual({
+    weekly: null,
+    monthly: 40,
+    monthlyFrom: "2025-11-24",
+  });
+  // With its last budget gone, the project is no longer in the settings.
+  const out = (await $.command.run(spend("set monthly off here"))).text;
+  expect((w.store.config as any).projects).toEqual({});
+  expect(out).not.toContain("in billing");
+});
+
+/** The home pane's line for the project's budget this week. */
+async function billingWeek($: any): Promise<string> {
+  await $.command.run(spend(""));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  const line = (await ui.find({ type: "Text", text: /This week in billing/ }))?.text ?? "";
+  await ui.unmount();
+  return line;
+}
+const BILLING = "/Users/me/work/billing";
+
+test("settings that cannot be read for a moment do not lose what a project has spent", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, projects: { [BILLING]: { weekly: 100, monthly: null } } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $2.40 in billing
+  w.failGet = "config";
+  await step($, 2); // counted into the day, with no project to count it under
+  w.failGet = null;
+  await step($, 3);
+  // The $2.40 from before is still there, with the $1.20 since.
+  expect(await billingWeek($)).toContain("This week in billing $3.60 of $100.00");
+});
+
+test("taking away a project's last budget takes away what was kept for it", async ($, on) => {
+  const w = world(on, ["Carry on today"]);
+  w.store.config = { taskLimit: null, projects: { [BILLING]: { weekly: 3, monthly: null } } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) await step($, i); // $3.60, past 80% on the way
+  await finish($);
+  expect(Object.keys((w.store.noticed as any).periods)).toEqual([`week@${BILLING}`]);
+  await $.command.run(spend("set weekly off here"));
+  // Neither its spend nor the mark of its notice is kept, and with them its folder's path.
+  expect((w.store.spend as any).projects).toBe(undefined);
+  expect((w.store.noticed as any).periods).toEqual({});
+  // Set again, it starts from nothing.
+  await $.command.run(spend("set weekly 3 here"));
+  expect(await billingWeek($)).toContain("This week in billing $0.00 of $3.00");
+});
+
+test("a second budget for a project does not count what was spent before it was set", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  await $.command.run(spend("set monthly 100 here"));
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) await step($, i); // $3.60 on Monday
+  await finish($);
+  w.now += DAY;
+  // A weekly budget from Tuesday: Monday's $3.60 is the month's, not this one's.
+  await $.command.run(spend("set weekly 3 here"));
+  expect(await billingWeek($)).toContain("This week in billing $0.00 of $3.00");
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  expect(await step($, 0, "t2")).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+// ---------------------------------------------------------------- 0.8.0: standing rules
+
+/** A short chat on Opus 5.6, and a prompt the small model calls a medium piece of writing: routine. */
+async function routinePrompt($: any, w: any, on: any, more: object = {}): Promise<void> {
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3, ...more };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+}
+
+test("a tip taken three times offers Always, and Always makes it a rule", async ($, on) => {
+  const w = world(on);
+  w.store.tips = { model: { yes: 3, no: 0 } };
+  await routinePrompt($, w, on);
+  expect(await tipSoon($, "tip-always")).toBeTruthy();
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  await band.press({ key: "tip-always" });
+  await band.unmount();
+  expect((w.store.config as any).rules).toEqual(["model"]);
+  expect(w.toasts.some((t) => t.includes("/spend rules"))).toBe(true);
+  // It is also a yes to this tip: the task goes to Sonnet.
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("sonnet");
+  expect((w.store.tips as any).model.yes).toBe(4);
+});
+
+test("Always is not offered for a tip taken fewer than three times", async ($, on) => {
+  const w = world(on);
+  w.store.tips = { model: { yes: 2, no: 0 } };
+  await routinePrompt($, w, on);
+  expect(await tipSoon($)).toBeTruthy();
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-always" })).toBeFalsy();
+  await band.unmount();
+});
+
+test("with the rule, a routine task starts on Sonnet without a press, and one press undoes it", async ($, on) => {
+  const w = world(on);
+  await routinePrompt($, w, on, { rules: ["model"] });
+  // No waiting here for the small model: the first request does that itself.
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("sonnet");
+  let band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /on Sonnet by your standing rule/ })).toBeTruthy();
+  await band.press({ key: "tip-undo" });
+  await band.unmount();
+  await step($, 1);
+  expect(w.models.at(-1)).toBe("opus");
+  band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-undo" })).toBeFalsy();
+  await band.unmount();
+  // A rule acting is not a tip taken or declined.
+  expect(w.store.tips).toBe(undefined);
+});
+
+test("the rule is not applied where the chat is too long for the switch to pay", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3, rules: ["model"] };
+  // 400k tokens of chat: reading them afresh on Sonnet costs more than the task would save.
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 400_000);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("opus");
+});
+
+test("the rule leaves a task that is not routine on the chat's model", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code large clear");
+  w.store.config = { alertUsd: 0.3, taskLimit: null, rules: ["model"] };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("opus");
+});
+
+test("with sizing off a rule has nothing to go by, and holds nothing up", async ($, on) => {
+  const w = world(on);
+  w.store.config = { sizing: false, rules: ["model"] };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 20_000);
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("opus");
+});
+
+test("a rule for effort starts a small task at medium effort", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code small clear");
+  w.store.config = { alertUsd: 0.01, rules: ["effort"] };
+  w.stepUsd = 0.1;
+  // The chat runs on Sonnet at max effort.
+  const first = { turnId: "t0", index: 0, model: "sonnet", effort: "max", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  const next = { turnId: "t1", index: 0, model: "sonnet", effort: "max", messageCount: 1 };
+  for await (const c of $.turn.step(next as never)) void c;
+  expect(w.efforts.at(-1)).toBe("medium");
+});
+
+test("/spend rules lists the rules, and turns one on or off", async ($, on) => {
+  const w = world(on);
+  let out = (await $.command.run(spend("rules"))).text;
+  expect(out).toMatch(/model .*· off/);
+  expect(out).toMatch(/effort .*· off/);
+  await $.command.run(spend("rules on model"));
+  expect((w.store.config as any).rules).toEqual(["model"]);
+  out = (await $.command.run(spend("rules"))).text;
+  expect(out).toMatch(/model .*· on/);
+  await $.command.run(spend("rules off model"));
+  expect((w.store.config as any).rules).toEqual([]);
+  // Other words after "rules" are a task.
+  expect((await $.command.run(spend("rules on gardening"))).text).toContain("Estimate for this");
+  expect((await $.command.run(spend("rules of engagement for the review"))).text).toContain(
+    "Estimate for this",
+  );
+});
+
+test("a rule never raises a model: a chat moved to Haiku is left on Haiku", async ($, on) => {
+  const w = world(on);
+  await routinePrompt($, w, on, { rules: ["model"] });
+  // The chat's last request was on Opus. The person has since moved it to Haiku.
+  const first = { turnId: "t1", index: 0, model: "haiku", messageCount: 1 };
+  for await (const c of $.turn.step(first as never)) void c;
+  expect(w.models.at(-1)).toBe("haiku");
+});
+
+test("a rule never raises effort: a chat moved to low effort is left there", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code small clear");
+  w.store.config = { alertUsd: 0.01, rules: ["effort"] };
+  w.stepUsd = 0.1;
+  const before = { turnId: "t0", index: 0, model: "sonnet", effort: "max", messageCount: 1 };
+  for await (const c of $.turn.step(before as never)) void c;
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  // Moved to low effort since: medium would be more, not less.
+  const next = { turnId: "t1", index: 0, model: "sonnet", effort: "low", messageCount: 1 };
+  for await (const c of $.turn.step(next as never)) void c;
+  expect(w.efforts.at(-1)).toBe("low");
+});
+
+test("with a rule on, a prompt the small model sizes above the ask-first amount is still asked about", async ($, on) => {
+  const w = world(on, ["Start with no limit"]);
+  sizedAs(on, "code large clear");
+  // By its words alone this is a $1.20 task. The small model says it is large.
+  w.store.config = { askAbove: 2, rules: ["model"] };
+  await $.turn.start({ turnId: "t1", text: "rework the billing module end to end" });
+  await step($, 0);
+  expect(w.asked.length).toBe(1);
+  expect(w.asked[0]).toContain("large code task");
+});
+
+test("a rule's note and its Undo outlast the question before the task starts", async ($, on) => {
+  const w = world(on, ["Start with no limit"]);
+  await routinePrompt($, w, on, { rules: ["model"], askAbove: 0.1 });
+  await step($, 0);
+  expect(w.asked.length).toBe(1);
+  // Asked about at Sonnet's price, with no second offer of Sonnet.
+  expect(w.options[0]!.some((o) => o.includes("Sonnet"))).toBe(false);
+  expect(w.models.at(-1)).toBe("sonnet");
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-undo" })).toBeTruthy();
+  await band.unmount();
+});
+
+test("a rule does not act for a kind of tip that is turned off", async ($, on) => {
+  const w = world(on);
+  // As /spend tips off model leaves it.
+  w.store.tips = { model: { yes: 3, no: 0, isOff: true } };
+  await routinePrompt($, w, on, { rules: ["model"] });
+  await step($, 0);
+  expect(w.models.at(-1)).toBe("opus");
+});
+
+test("a rule's note goes when its task ends", async ($, on) => {
+  const w = world(on);
+  await routinePrompt($, w, on, { rules: ["model"] });
+  await step($, 0);
+  await finish($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /standing rule/ })).toBeFalsy();
+  expect(await band.find({ type: "Button", key: "tip-undo" })).toBeFalsy();
+  await band.unmount();
+});
+
+test("a rule that is settled while another question is open still acts on the first request", async ($, on) => {
+  const w = world(on, ["Send it"]);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { taskLimit: null, alertUsd: 0.1, rules: ["model"] };
+  // A 60k-token chat whose cache has lapsed: asked about first, and the reading arrives meanwhile.
+  w.usage = wrote("5m", 60_000);
+  await $.turn.start({ turnId: "t0", text: "carry on with the refactor" });
+  await step($, 0, "t0");
+  await finish($, "t0");
+  w.now += 6 * MINUTE;
+  w.usage = null;
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  w.whileAsked = async () => {
+    for (let i = 0; i < 20; i += 1) await settle();
+  };
+  await step($, 0);
+  expect(lapseAsked(w).length).toBe(1);
+  expect(w.models.at(-1)).toBe("sonnet");
 });

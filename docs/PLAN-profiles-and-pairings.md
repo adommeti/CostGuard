@@ -9,10 +9,13 @@
   ADR-006 for a fix to estimates, and release 0.6.0 for limits that follow
   estimates, and release 0.7.0 for the work listed in its release notes, so read
   this plan's releases as 0.8.0 to 0.10.0. ADR-007 has since been used for plan
-  limits and ADR-008 for asking before a task starts, so read its ADRs as 013
-  to 015. ADR-009 has since been used for estimates that count the chat they are
+  limits and ADR-008 for asking before a task starts, so read its ADRs as 015
+  to 017. ADR-009 has since been used for estimates that count the chat they are
   made in, ADR-010 for how the task record is kept whole, and ADR-011 for how
-  long a question waits, and ADR-012 for "Wrap up" at a limit.
+  long a question waits, and ADR-012 for "Wrap up" at a limit, ADR-013 for a
+  lapsed cache asked about first, and ADR-014 for standing rules. Step 8 of this
+  plan offers cheaper pairings from a person's own results; a rule made of one
+  would be made as ADR-014 says.
 
 ## Goal
 

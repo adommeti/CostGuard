@@ -16,6 +16,7 @@ import type {
   Offer,
   Panel,
   Pending,
+  ProjectBudgets,
   Report,
   Size,
   StopCause,
@@ -30,7 +31,10 @@ import {
   flushSpend,
   fmt,
   listNow,
+  budgetKey,
   budgetsOf,
+  forgetProject,
+  correctionOn,
   loadConfig,
   loadSpend,
   markOf,
@@ -44,6 +48,7 @@ import {
   safeLine,
   saveConfig,
   spark,
+  SPEND_DAYS_KEPT,
   toneOf,
   totalsOf,
   whenOf,
@@ -53,6 +58,8 @@ import {
   COMPACT_CTX,
   COMPACT_SHARE,
   EFFORT_SWITCH_SHARE,
+  EFFORTS,
+  isAbove,
   lowerEffortFor,
   REREAD_NOTE_SHARE,
   REREAD_NOTE_USD,
@@ -100,15 +107,15 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-7" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-17" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-18" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
-const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-2" });
-const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-2" });
+const tip = atom({ plugin: "cost-guard", key: "tip" } as const, null, { shape: "tip-3" });
+const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape: "last-4" });
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
-const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-4" });
-const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-2" });
+const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-5" });
+const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-3" });
 
 const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -126,17 +133,20 @@ const HELP = [
   "                            ask (dollars or off),",
   "                            steps, minutes (a count for one task, or off),",
   "                            unattended (minutes a question waits, or off),",
+  "                            agent <kind> (haiku, sonnet or off), agents (how many at once, or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify, prompts (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
   "  /spend why                where the last task's money went",
   "  /spend tips               each kind of tip, and: off <kind>, reset <kind>",
+  "  /spend rules              what is done without asking, and: on <kind>, off <kind>",
   "  /spend report             14-day dashboard in the pane",
   "  /spend report text        the report as text, as where no pane can be drawn",
   "  /spend export             save the dashboard as an HTML page and open it",
   "  /spend export json | csv  save tasks and daily totals as files for other tools",
   "  /spend learn | forget     use, or stop using, your past chats for estimates",
   "  /spend prune <days>       remove tasks older than that from the ledger, after asking",
+  "  /spend reconcile <month> <amount>  set a month beside its invoice, and correct by the difference",
   "  /spend stop               stop watching the current task",
   "All figures are estimates; your bill is the authority.",
   `Prices are from ${TABLE_DATE}. Tips were last gone over on ${REVIEWED.date}, for ${reviewedFor()}.`,
@@ -174,13 +184,14 @@ const isShown = ($: EngineInterface, p: Panel): Promise<boolean> =>
 
 /** Counts the session's new spend into today and refreshes the running totals. */
 async function refreshTotals($: EngineInterface, c: Config): Promise<Totals> {
-  const s = await flushSpend($, c);
+  const project = await projectOf($);
+  const s = await flushSpend($, c, project);
   // On a subscription the plan's windows are what stops work: keep the fullest one to hand.
   const plan =
     c.basis === "subscription"
       ? ((await planOf($)).sort((a, b) => b.percent - a.percent)[0] ?? null)
       : null;
-  const t = totalsOf(s, c, await $.clock.now(), plan);
+  const t = totalsOf(s, c, await $.clock.now(), plan, project);
   await update($, totals, () => t);
   return t;
 }
@@ -444,6 +455,56 @@ async function answerTip($: EngineInterface, t: Tip, isAccepted: boolean): Promi
     );
 }
 
+/** "Always": takes this tip, and makes its kind a standing rule. */
+async function alwaysTip($: EngineInterface, t: Tip): Promise<void> {
+  await answerTip($, t, true);
+  if (t.kind !== "model" && t.kind !== "effort") return;
+  const c = { ...(await loadConfig($)) };
+  if (c.rules.includes(t.kind)) return;
+  c.rules = [...c.rules, t.kind];
+  if (!(await saveConfig($, c))) return;
+  $.ui.toast(
+    `Cost Guard will do this without asking from now on: ${RULES[t.kind]}. /spend rules lists your rules and turns one off.`,
+  );
+}
+
+/** Takes back, for this task alone, what a standing rule set. The rule stands. */
+async function undoRule($: EngineInterface, t: Tip): Promise<void> {
+  await update($, tip, () => null);
+  await update($, active, (x) =>
+    x && x.turnId === t.turnId && x.ruled !== null
+      ? { ...x, ...(x.ruled === "model" ? { model: null } : { effortTo: null }), ruled: null }
+      : x,
+  );
+}
+
+/** A tip has to be taken this many times before "Always" is offered beside it. */
+const ALWAYS_AFTER = 3;
+
+/** What each standing rule does, as it is listed and announced. */
+const RULES: Record<"model" | "effort", string> = {
+  model: "routine tasks start on Sonnet, where the switch pays",
+  effort: "tasks start at less effort where more buys little",
+};
+
+/** /spend rules: the standing rules and whether each is on, or one turned on or off. */
+async function rulesCommand($: EngineInterface, verb?: string, kind?: string): Promise<string> {
+  const c = { ...(await loadConfig($)) };
+  if (verb && (kind === "model" || kind === "effort")) {
+    const named: "model" | "effort" = kind;
+    c.rules = [...c.rules.filter((k) => k !== named), ...(verb === "on" ? [named] : [])];
+    if (!(await saveConfig($, c))) return UNSAVED;
+  }
+  return [
+    "Standing rules: what Cost Guard does without asking, on an ordinary prompt.",
+    ...(["model", "effort"] as const).map(
+      (k) => `  ${k.padEnd(7)} ${RULES[k].padEnd(54)} · ${c.rules.includes(k) ? "on" : "off"}`,
+    ),
+    ...(c.tips ? [] : ["Rules act only while tips are on: /spend set tips on."]),
+    "/spend rules on <kind> or off <kind>. A rule never raises a model or an effort, and one press in the band undoes it for a task.",
+  ].join("\n");
+}
+
 type Calib = { ratios: number[] };
 type Tally = { lowLimit: number; dismissed: number };
 
@@ -496,7 +557,13 @@ async function reoffer($: EngineInterface, o: Offer): Promise<Offer> {
 }
 
 /** What the small model said of a request. */
-type Reading = { kind: TaskKind; size: Size; isVague: boolean };
+type Reading = {
+  kind: TaskKind;
+  size: Size;
+  isVague: boolean;
+  /** What a standing rule set for the task on the strength of this reading. */
+  ruled?: { model?: string; effortTo?: "medium" | "high" };
+};
 
 /**
  * After the turn has started: size the task with the small model, sharpen its
@@ -533,13 +600,49 @@ async function resize(
   );
 
   const c = await loadConfig($);
-  if (!c.tips || o.p50 < c.alertUsd) return sized;
+  if (!c.tips) return sized;
   const m = fmt(c);
   const alt = cheaperFor(o, hint.tier, hint.ctx, multOf(c));
   const lower = lowerEffortFor(o.size, hint.effort);
   // A change of effort can cost the prompt cache, and the chat is then written to it again.
   // It is suggested only where that would be a small part of the task.
   const rewrite = hint.tier ? switchCostOf(hint.ctx ?? 0, hint.tier, hint.tier) * multOf(c) : 0;
+  const isLowerWorthIt = lower !== null && rewrite <= o.p50 * EFFORT_SWITCH_SHARE;
+
+  // A standing rule acts where the tip would have been offered, on an ordinary prompt
+  // that nothing has been chosen for yet, and says so with a way back. It is not held to
+  // the band's amount: a tip under it is not worth a line, but a rule costs no attention.
+  // Where the tip would have been offered: so not for a kind that is turned off or muted.
+  const rule =
+    alt && c.rules.includes("model") && !(await isMuted($, "model"))
+      ? ("model" as const)
+      : isLowerWorthIt && c.rules.includes("effort") && !(await isMuted($, "effort"))
+        ? ("effort" as const)
+        : null;
+  if (rule) {
+    const set: NonNullable<Reading["ruled"]> =
+      rule === "model" ? { model: "sonnet" } : lower ? { effortTo: lower } : {};
+    let isSet = false;
+    await update($, active, (x) => {
+      isSet =
+        x !== null &&
+        x.turnId === turnId &&
+        !x.isExplicit &&
+        !x.isStopped &&
+        x.model === null &&
+        x.effortTo === null;
+      return isSet && x ? { ...x, ...set, ruled: rule } : x;
+    });
+    if (!isSet) return sized;
+    const text =
+      rule === "model" && alt
+        ? `This task is on Sonnet by your standing rule. ${sonnetLine(m, alt, o.p50)}`
+        : `This task is at ${lower} effort by your standing rule.`;
+    await update($, tip, (): Tip => ({ kind: rule, text, turnId, isInfo: true, isRule: true }));
+    return { ...sized, ruled: set };
+  }
+
+  if (o.p50 < c.alertUsd) return sized;
   let t: Tip | null = null;
   if (alt && !(await isMuted($, "model"))) {
     t = {
@@ -548,7 +651,7 @@ async function resize(
       turnId,
       isInfo: false,
     };
-  } else if (lower && rewrite <= o.p50 * EFFORT_SWITCH_SHARE && !(await isMuted($, "effort"))) {
+  } else if (lower && isLowerWorthIt && !(await isMuted($, "effort"))) {
     t = {
       kind: "effort",
       effortTo: lower,
@@ -674,6 +777,7 @@ function taskOf(
     unanswered: null,
     wrapUp: 0,
     isWrapped: false,
+    ruled: null,
     cacheRead: 0,
     cacheWrite: 0,
     fresh: 0,
@@ -689,13 +793,23 @@ function taskOf(
   };
 }
 
-/** The project folder the session was started in, or null when the engine cannot say. */
-async function projectOf($: EngineInterface): Promise<string | null> {
+/** The folder the session was started in, or null when the engine cannot say. */
+async function rootOf($: EngineInterface): Promise<string | null> {
   const root = await $.session
     .root()
     .catch(() => $.session.cwd())
     .catch(() => "");
   return root || null;
+}
+
+/**
+ * The project the session belongs to: the main folder of the repository it is
+ * in, so that a worktree or a subfolder counts as the repository's project, and
+ * the session's own folder where it is in no repository.
+ */
+async function projectOf($: EngineInterface): Promise<string | null> {
+  const repo = await $.session.repo().catch(() => null);
+  return repo?.root || (await rootOf($));
 }
 
 /**
@@ -729,8 +843,10 @@ async function branchOf($: EngineInterface, root: string | null): Promise<string
 async function placeOf($: EngineInterface): Promise<Pick<Active, "project" | "branch">> {
   const project = await projectOf($);
   // A branch can name a client or a ticket, as a prompt can. Where the setting cannot
-  // be read, the branch is not.
-  return { project, branch: (await keepsPrompts($)) ? await branchOf($, project) : null };
+  // be read, the branch is not. It is read from the session's own folder: a worktree
+  // has a branch of its own, whatever its repository's main folder is on.
+  const branch = (await keepsPrompts($)) ? await branchOf($, await rootOf($)) : null;
+  return { project, branch };
 }
 
 /**
@@ -960,9 +1076,10 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   await update($, nudge, (): Nudge | null =>
     c.feedback && why ? { why, actual, p50: a.p50, kind: a.kind, day: row.day, learned } : null,
   );
-  // A switch offered for this task is over with it; an info tip stays through one more task.
+  // A switch offered for this task is over with it, and so is a note that a rule acted
+  // on it; any other info tip stays through one more task.
   const old = await read($, tip);
-  if (old && (old.isInfo ? old.turnId !== a.turnId : old.turnId === a.turnId))
+  if (old && (old.isInfo && !old.isRule ? old.turnId !== a.turnId : old.turnId === a.turnId))
     await update($, tip, () => null);
   await compactNote($, c, a.turnId, a.reread, actual, a.ctx, true);
   if (a.isExplicit) {
@@ -989,7 +1106,14 @@ type Verdict =
   | { kind: "stopped" }
   | { kind: "task"; spent: number; limit: number }
   | { kind: "day"; today: number; budget: number }
-  | { kind: "period"; which: "week" | "month"; total: number; budget: number }
+  | {
+      kind: "period";
+      which: "week" | "month";
+      /** The folder of the project the budget is for; null for the budget over everything. */
+      project: string | null;
+      total: number;
+      budget: number;
+    }
   | {
       kind: "plan";
       used: number;
@@ -1062,10 +1186,11 @@ async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promis
     // Each longer budget is its own limit: carrying on past the week's leaves the month's.
     // The amount is the setting as it stands now, which another session may have changed
     // since the totals were last worked out; the spend is from those totals.
-    for (const b of budgetsOf(c)) {
-      const spent = t.periods.find((p) => p.kind === b.kind)?.spent;
-      if (spent !== undefined && !g.carriedOn.includes(b.kind) && spent >= b.usd)
-        return { kind: "period", which: b.kind, total: spent, budget: b.usd };
+    // A project's budget stands beside the one over everything, and is asked about by itself.
+    for (const b of budgetsOf(c, await projectOf($))) {
+      const spent = t.periods.find((p) => budgetKey(p) === budgetKey(b))?.spent;
+      if (spent !== undefined && !g.carriedOn.includes(budgetKey(b)) && spent >= b.usd)
+        return { kind: "period", which: b.kind, project: b.project, total: spent, budget: b.usd };
     }
   }
   return { kind: "ok" };
@@ -1358,7 +1483,7 @@ async function resolveGate(
     const ans = await choose(
       $,
       c,
-      `Cost Guard: spend this ${v.which} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget. Carry on today? (Change the budget with /spend set ${name} <amount>.)`,
+      `Cost Guard: spend this ${v.which}${v.project ? ` in ${projectName(v.project)}` : ""} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget${v.project ? ` for ${projectName(v.project)}` : ""}. Carry on today? (Change the budget with /spend set ${name} <amount>${v.project ? " here" : ""}.)`,
       [
         { id: "carry", label: "Carry on today" },
         { id: "stop", label: "Stop" },
@@ -1368,10 +1493,72 @@ async function resolveGate(
     if (ans?.id !== "carry")
       return stop(`Cost Guard paused: the ${name} budget of ${m(v.budget)} is reached.`);
     const g = await gateOf($);
-    await update($, gate, () => ({ ...g, carriedOn: [...g.carriedOn, v.which] }));
+    await update($, gate, () => ({
+      ...g,
+      carriedOn: [...g.carriedOn, budgetKey({ kind: v.which, project: v.project })],
+    }));
     return "go";
   }
   return "go";
+}
+
+/** A chat shorter than this costs too little to write again to be worth a question. */
+const LAPSE_CTX = 60_000;
+
+/**
+ * Before a task's first request: if the chat's prompt cache has lapsed since
+ * the last request, this one pays to write the whole chat to it again. Where
+ * that comes to the band's amount or more, the person is asked first, while
+ * there is still something to be done about it. 'asked' means they chose to
+ * send; 'stop' that they chose not to.
+ */
+async function lapseFirst(
+  $: EngineInterface,
+  c: Config,
+  turnId: string,
+): Promise<"go" | "asked" | "stop"> {
+  const a = await read($, active);
+  // Only a task's first request can be the one that finds the cache gone.
+  if (!c.tips || !a || a.turnId !== turnId || a.isStopped || a.sent > 0) return "go";
+  const l = await read($, last);
+  if (!l || l.at === null || l.fiveShare === null || !l.priced || l.ctx < LAPSE_CTX) return "go";
+  const idle = (await $.clock.now()) - l.at;
+  if (!isKnown(l.priced)) return "go";
+  // A session can cache part of a chat for five minutes and part for an hour. Each part
+  // lapses in its own time, and is taken to be the share the last writes had of each.
+  const five = idle > 5 * 60_000 ? l.cached * l.fiveShare : 0;
+  const hour = idle > 60 * 60_000 ? l.cached * (1 - l.fiveShare) : 0;
+  // Written again where it would have been read: at a quarter over the input price for
+  // the five-minute cache, and at twice it for the hour-long one.
+  const rate = priceOf(l.priced, l.ctx);
+  const extra =
+    ((five * (rate.input * 1.25 - rate.cacheRead) + hour * (rate.input * 2 - rate.cacheRead)) *
+      multOf(c)) /
+    1_000_000;
+  if (extra < c.alertUsd || (await isMuted($, "cache"))) return "go";
+  const lasts = hour > 0 ? 60 : 5;
+  const m = fmt(c);
+  void tell($, c, "Cost Guard: a message is waiting, as the chat's prompt cache has lapsed.");
+  const ans = await choose(
+    $,
+    c,
+    `Cost Guard: this chat's prompt cache has lapsed. The last request was ${Math.floor(idle / 60_000)} minutes ago, and the cache lasts ${lasts}. Sending this writes about ${Math.round((five + hour) / 1000)}k tokens of chat to it again, about ${m(extra)} more than it would have cost in time. Send it, or stop and run /compact first?`,
+    [
+      { id: "send", label: "Send it" },
+      { id: "stop", label: "Stop, and compact first" },
+    ],
+    "Cache",
+  );
+  if (ans?.id === "send") return "asked";
+  let isUnanswered = false;
+  await update($, active, (x) => {
+    if (!x || x.turnId !== turnId) return x;
+    isUnanswered = x.unanswered != null;
+    return { ...x, isStopped: true, stoppedBy: "cancelled" as const };
+  });
+  if (!isUnanswered)
+    $.ui.toast("Cost Guard did not send that message. Run /compact, then send it again.");
+  return "stop";
 }
 
 // The small model's reading of each turn in progress, for a first request that has to wait on it.
@@ -1388,6 +1575,7 @@ async function askFirst(
   turnId: string,
   model: string,
   effort: string | null,
+  handed: string | null = null,
 ): Promise<"go" | "stop"> {
   const before = await read($, active);
   if (!before || before.turnId !== turnId) return "go";
@@ -1436,9 +1624,15 @@ async function askFirst(
   const m = fmt(c);
   const limit = suggestLimit(a.p80);
   const alt =
-    c.tips && !(await isMuted($, "model")) ? cheaperFor(a, tierOf(model), chat, multOf(c)) : null;
+    // A standing rule has already put the task on Sonnet: there is nothing cheaper to offer.
+    c.tips && !handed && !(await isMuted($, "model"))
+      ? cheaperFor(a, tierOf(model), chat, multOf(c))
+      : null;
   // The question makes the Sonnet offer itself: the band must not make it a second time.
-  await update($, tip, (t) => (t && t.turnId === turnId && t.kind === "model" ? null : t));
+  // A note that a rule has acted is not an offer, and stays, with its way back.
+  await update($, tip, (t) =>
+    t && t.turnId === turnId && t.kind === "model" && !t.isRule ? null : t,
+  );
   void tell($, c, `Cost Guard: a task estimated at ${m(a.p50)} is waiting to start.`);
   const ans = await choose(
     $,
@@ -1502,8 +1696,8 @@ const UNUSUAL_DAY = 2;
 type Noticed = {
   /** How a longer budget's one notice was marked before shares could be chosen: "week:2025-11-24". */
   period?: string;
-  /** For each longer budget, the period a notice was last given in and the highest share it was given at. */
-  periods?: Partial<Record<"week" | "month", { start: string; pct: number }>>;
+  /** For each longer budget, by its key, the period a notice was last given in and the highest share it was given at. */
+  periods?: Record<string, { start: string; pct: number }>;
   plans?: Record<string, string>;
   /** The day the daily budget's notice was last given, and the highest share it was given at: 80 where none is recorded. */
   day?: string;
@@ -1600,16 +1794,17 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
     if (pct === 0) continue;
     const start = periodDays(p.kind, now).days[0] ?? "";
     // Before shares could be chosen, the one notice was marked as "week:<its first day>".
+    const key = budgetKey(p);
     const given = (n: Noticed): number => {
-      const was = n.periods?.[p.kind];
+      const was = n.periods?.[key];
       if (was?.start === start) return was.pct;
-      return n.period === `${p.kind}:${start}` ? 80 : 0;
+      return p.project === null && n.period === `${p.kind}:${start}` ? 80 : 0;
     };
     if (
       await claimNotice(
         $,
         (n) => given(n) < pct,
-        (n) => ({ ...n, periods: { ...n.periods, [p.kind]: { start, pct } } }),
+        (n) => ({ ...n, periods: { ...n.periods, [key]: { start, pct } } }),
       )
     )
       say(`Cost Guard: ${paceLine(p, c)}.`);
@@ -1708,24 +1903,59 @@ async function exportDashboard($: EngineInterface): Promise<string> {
   return path;
 }
 
-/** Once a week, on its first session: what last week cost, and the habit that would have saved the most. */
-async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
+/**
+ * Once a day, on its first session: what yesterday cost and over how many
+ * tasks. It is said the morning after and not as the day's last session ends,
+ * where a toast may never be seen. Nothing is said of a day that stayed under
+ * the amount at which the band shows, nor with tips off.
+ */
+async function sayYesterday($: EngineInterface, c: Config): Promise<void> {
   if (!c.tips) return;
+  const now = await $.clock.now();
+  const yesterday = dayBefore(now, 1);
+  const total = (await loadSpend($)).days[yesterday] ?? 0;
+  if (total < c.alertUsd) return;
+  // Marked on a condition, so two sessions opened together say it once between them. If
+  // the mark cannot be read or made, nothing is said: better silent than said every session.
+  const held = await $.store.get("daySaid", { isVersioned: true }).catch(() => null);
+  if (!held || held.value === dayOf(now)) return;
+  const kept = await $.store
+    .set("daySaid", dayOf(now), { ifVersion: held.version })
+    .catch(() => null);
+  if (!kept?.isSet) return;
+  const tasks = (await readLedger<LedgerRow>($, yesterday).catch(() => [])).filter(
+    (r) => r.day === yesterday && r.actual > 0,
+  );
+  // The day's total is kept apart from the ledger: it counts spend as it happens, where
+  // a task is logged whole on the day it ends, and it outlives a prune. The number of
+  // tasks is given only where their costs come to the day's total, near enough.
+  const logged = tasks.reduce((sum, r) => sum + r.actual, 0);
+  const isWhole = tasks.length > 0 && Math.abs(logged - total) <= Math.max(0.01, total * 0.05);
+  const over = isWhole ? ` over ${tasks.length} task${tasks.length === 1 ? "" : "s"}` : "";
+  $.ui.toast(`Cost Guard: yesterday cost ${fmt(c)(total)}${over}.`);
+}
+
+/**
+ * Once a week, on its first session: what last week cost, and the habit that
+ * would have saved the most. True when it was said.
+ */
+async function sayLastWeek($: EngineInterface, c: Config): Promise<boolean> {
+  if (!c.tips) return false;
   const week = periodDays("week", await $.clock.now());
   const monday = week.days[0];
   // If the store cannot be read, say nothing: better silent than said every session.
-  if ((await $.store.get("digestSaid").catch(() => monday)) === monday) return;
+  if ((await $.store.get("digestSaid").catch(() => monday)) === monday) return false;
   // The same if it cannot be marked as said.
   const isMarked = await $.store.set("digestSaid", monday).then(
     () => true,
     () => false,
   );
-  if (!isMarked) return;
+  if (!isMarked) return false;
   // Last week's tasks are in this month's ledger or the one before.
   const rows = await readLedger<LedgerRow>($, dayBefore(week.startMs, 8));
   // The seven days that ended on Sunday.
   const d = digestOf(rows, week.startMs - 86_400_000, fmt(c));
-  if (d.tasks === 0) return;
+  if (d.tasks === 0) return false;
   const m = fmt(c);
   // The habit is named here, not left to the report: the report covers the last seven days, not last week.
   const best = d.habits[0];
@@ -1735,6 +1965,7 @@ async function sayLastWeek($: EngineInterface, c: Config): Promise<void> {
   $.ui.toast(
     `Cost Guard: last week cost ${m(d.total)} over ${d.tasks} task${d.tasks === 1 ? "" : "s"}. ${more}`,
   );
+  return true;
 }
 
 /** The most days /spend prune takes: far more than any ledger holds, and still a date when counted back. */
@@ -1775,6 +2006,77 @@ async function pruneCommand($: EngineInterface, typed: string | undefined): Prom
       ? ` ${files(done.failed)} changed, and every task in ${done.failed === 1 ? "it" : "them"} is still there.`
       : ` ${done.kept} ${done.kept === 1 ? "is" : "are"} kept.`;
   return `Removed ${tasks(done.removed)} older than ${days} days.${failed} A dashboard or export saved earlier still holds what it held until it is saved again.`;
+}
+
+const RECONCILE_HELP =
+  'Give a month that is over and what its invoice came to, for example /spend reconcile 2026-11 412.50. Cost Guard then offers to count everything higher or lower by the difference. "/spend reconcile off" removes a correction.';
+
+/**
+ * /spend reconcile <month> <amount>: sets what was counted for a month beside
+ * what its invoice came to, and offers to count everything from now on higher
+ * or lower by the difference. It is a correction to estimates that the person
+ * chooses, from one figure they give. Nothing is fetched and nothing is billed.
+ */
+async function reconcileCommand(
+  $: EngineInterface,
+  month: string | undefined,
+  amount: string | undefined,
+): Promise<string> {
+  const c = { ...(await loadConfig($)) };
+  const m = fmt(c);
+  const now = await $.clock.now();
+  const today = dayOf(now);
+  // A change is kept with the day it took effect, for the next reconciling to go by.
+  const change = async (factor: number): Promise<boolean> => {
+    c.correction = factor;
+    c.correctionLog = [...c.correctionLog, { from: today, factor }].slice(-24);
+    if (!(await saveConfig($, c))) return false;
+    await refreshTotals($, c).catch(() => undefined);
+    return true;
+  };
+  if (month?.toLowerCase() === "off")
+    return (await change(1)) ? `The correction is removed. ${settingsLine(c)}` : UNSAVED;
+  if (!month || !/^\d{4}-(0[1-9]|1[0-2])$/.test(month)) return RECONCILE_HELP;
+  if (c.basis === "subscription")
+    return "On a subscription the bill is not by the token, so there is no invoice to set these figures beside. They are what the same work would cost at API prices.";
+  const invoice = wholeNumber(amount ?? "");
+  if (invoice === null || invoice <= 0)
+    return `Give what the invoice came to as a plain number, for example /spend reconcile ${month} 412.50.`;
+  if (month >= today.slice(0, 7))
+    return `${month} is not over yet, so its invoice cannot be set beside the whole of it.`;
+  // Daily totals are kept for so many days. A month that began before that is there only in part.
+  if (`${month}-01` < dayOf(now - SPEND_DAYS_KEPT * 86_400_000))
+    return `Cost Guard no longer holds all of ${month}: it keeps daily totals for ${SPEND_DAYS_KEPT} days. Use a later month.`;
+  const days = Object.entries((await loadSpend($)).days).filter(
+    ([day, usd]) => day.startsWith(`${month}-`) && usd > 0,
+  );
+  const counted = days.reduce((sum, [, usd]) => sum + usd, 0);
+  if (counted <= 0) return `Cost Guard counted nothing for ${month} on this computer.`;
+  // The month was counted under whatever correction stood then. The new one is worked
+  // out on top of that, not on top of one made since, or doing this twice would count twice.
+  const under = [...new Set(days.map(([day]) => correctionOn(c, day)))];
+  if (under.length > 1)
+    return `The correction changed during ${month}, so that month was counted two ways and cannot be set beside one invoice. Use a month after the change.`;
+  const ratio = invoice / counted;
+  if (Math.abs(ratio - 1) < 0.01)
+    return `The invoice of ${m(invoice)} already matches the ${m(counted)} counted for ${month}, to within 1%. Nothing was changed.`;
+  // Further off than a correction can explain: more likely another computer's spend, or another month.
+  if (ratio > 2 || ratio < 0.5)
+    return `The invoice of ${m(invoice)} is ${ratio > 2 ? `${ratio.toFixed(1)} times` : "less than half of"} what was counted for ${month} on this computer (${m(counted)}). That is too far apart to be a correction: some of that month was probably spent elsewhere. Nothing was changed.`;
+  const next = Math.round((under[0] ?? 1) * ratio * 10_000) / 10_000;
+  const step = next / c.correction;
+  if (Math.abs(step - 1) < 0.01)
+    return `That is already the correction in force: ${month} was counted before it was made. Nothing was changed.`;
+  const share = (r: number) => `${Math.round(Math.abs(r - 1) * 100)}% ${r > 1 ? "more" : "less"}`;
+  const yes = `Count ${share(step)} from now on`;
+  const ans = await $.ui
+    .ask(
+      `Cost Guard counted ${m(counted)} for ${month} on this computer, and the invoice of ${m(invoice)} is ${share(ratio)}. Count every cost ${share(step)} than now from here on, so the figures come closer to what you pay? Days already counted are not restated. If any of that month was spent on another computer, or under a different discount, this would be wrong.`,
+      { options: [yes, "Leave it as it is"], header: "Reconcile" },
+    )
+    .catch(() => null);
+  if (ans !== yes) return "Nothing was changed.";
+  return (await change(next)) ? `Saved. ${settingsLine(c)}` : UNSAVED;
 }
 
 /** Where the last finished task's money went, in a few lines. */
@@ -1824,6 +2126,15 @@ function settingsLine(c: Config): string {
   const off = (n: number | null) => (n === null ? "off" : m(n));
   const set = budgetsOf(c).map((b) => `${m(b.usd)} a ${b.kind}`);
   const longer = set.length > 1 ? `s ${set.join(" and ")}` : ` ${set[0] ?? "off"}`;
+  const projects = Object.entries(c.projects)
+    .map(
+      ([path, b]) =>
+        ` · in ${projectName(path)}: ${[
+          ...(b.weekly !== null ? [`${m(b.weekly)} a week`] : []),
+          ...(b.monthly !== null ? [`${m(b.monthly)} a month`] : []),
+        ].join(" and ")}`,
+    )
+    .join("");
   // Said only where it is not the one notice at 80% that everyone starts with.
   const shares =
     c.warnAt.length === 0
@@ -1842,8 +2153,13 @@ function settingsLine(c: Config): string {
     (c.unattendedMin !== null
       ? ` · an unanswered question stops a task after ${c.unattendedMin} minutes`
       : "") +
+    Object.entries(c.agentModels)
+      .map(([kind, model]) => ` · ${kind} subagents on ${model}`)
+      .join("") +
+    (c.agentsAtOnce !== null ? ` · at most ${c.agentsAtOnce} subagents at once` : "") +
+    (c.rules.length > 0 ? ` · standing rules: ${c.rules.join(", ")}` : "") +
     (c.prompts ? "" : " · no prompt text is kept");
-  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget${longer}${shares} · band from ${m(c.alertUsd)}.`;
+  return `Counting at ${basisLabel(c)}${share}. Task limit ${c.autoLimit ? "auto" : off(c.taskLimit)}${first}${run} · daily ${off(c.dailyBudget)} · longer budget${longer}${projects}${shares} · band from ${m(c.alertUsd)}.`;
 }
 
 /**
@@ -2032,6 +2348,8 @@ async function runSetup($: EngineInterface): Promise<string> {
 
 async function setOne($: EngineInterface, name: string, value: string): Promise<string> {
   const c = { ...(await loadConfig($)) };
+  // A project's budget that this takes away, to clear what was kept for it once it is saved.
+  let gone = null as null | { project: string; kind: "week" | "month"; isLast: boolean };
   const amount = amountOf(value);
   const need = `Give an amount as a plain number, or "off", for example /spend set ${name} 25. A comma or a letter in it is not read.`;
   switch (name) {
@@ -2051,6 +2369,32 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     case "weekly":
     case "monthly": {
+      // "/spend set weekly 50 here": a budget for the project this session is in.
+      const here = /^(.*\S)\s+here$/i.exec(value.trim());
+      if (here) {
+        const sum = amountOf(here[1]!);
+        if (sum === undefined) return `${need} Add "here" for this project alone.`;
+        const project = await projectOf($);
+        if (!project) return "Cost Guard cannot tell which project this session is in.";
+        const mine: ProjectBudgets = { weekly: null, monthly: null, ...c.projects[project] };
+        if (sum === null && mine[name] === null)
+          return `No ${name} budget is set for ${projectName(project)}.`;
+        // A budget counts the project's spend from the day it is set, so one added later
+        // does not take in what was spent under another. Changing its amount keeps the day.
+        const from = `${name}From` as const;
+        const { [from]: since, ...rest } = mine;
+        const next: ProjectBudgets = {
+          ...rest,
+          [name]: sum,
+          ...(sum === null ? {} : { [from]: since ?? dayOf(await $.clock.now()) }),
+        };
+        const { [project]: _was, ...others } = c.projects;
+        // A project with no budget left is not kept in the settings, nor its folder's path.
+        const isLast = next.weekly === null && next.monthly === null;
+        c.projects = isLast ? others : { ...others, [project]: next };
+        if (sum === null) gone = { project, kind: name === "weekly" ? "week" : "month", isLast };
+        break;
+      }
       if (amount === undefined) return need;
       const other = name === "weekly" ? "monthly" : "weekly";
       // Nothing to turn off: say so, and say what the other one is, in case it was the one meant.
@@ -2087,17 +2431,31 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
         return 'Give a percentage or "off", for example /spend set window 20.';
       c.windowShare = amount === null ? null : shareOf(amount);
       break;
+    case "agent": {
+      // "/spend set agent Explore haiku": a kind of subagent, and haiku, sonnet or off.
+      const [kind, to, more] = value.trim().split(/\s+/);
+      const model = (to ?? "").toLowerCase();
+      if (!kind || more !== undefined || !/^(haiku|sonnet|off)$/.test(model))
+        return 'Give a kind of subagent and haiku or sonnet, for example /spend set agent Explore haiku. "off" in place of the model takes the setting away. It only ever moves a subagent to a cheaper model.';
+      const others = Object.fromEntries(
+        Object.entries(c.agentModels).filter(([k]) => k.toLowerCase() !== kind.toLowerCase()),
+      );
+      c.agentModels = model === "off" ? others : { ...others, [kind]: model as "haiku" | "sonnet" };
+      break;
+    }
     case "steps":
     case "minutes":
+    case "agents":
     case "unattended": {
       // A count: the whole of what was typed is a whole number above zero, or it is "off".
       // "1,000" and "1e2" are not read for the 1 they begin with.
       const typed = value.trim();
       const count = /^\d+$/.test(typed) ? Number(typed) : /^(off|none)$/i.test(typed) ? null : 0;
       if (count === 0 || (count !== null && !Number.isSafeInteger(count)))
-        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "minutes" ? 30 : 60}.`;
+        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "minutes" ? 30 : name === "agents" ? 4 : 60}.`;
       if (name === "steps") c.stepLimit = count;
       else if (name === "minutes") c.minuteLimit = count;
+      else if (name === "agents") c.agentsAtOnce = count;
       else c.unattendedMin = count;
       break;
     }
@@ -2127,10 +2485,21 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, steps, minutes, unattended, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, unattended, agent, agents, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
+  if (gone) {
+    // The mark of its notice goes, so the budget set again is told about afresh, and with
+    // its last budget the project's spend goes too. Neither keeps the folder's path behind.
+    const key = budgetKey(gone);
+    const held = await $.store.get("noticed").catch(() => undefined);
+    if (held && typeof held === "object" && (held as Noticed).periods?.[key]) {
+      const { [key]: _mark, ...kept } = (held as Noticed).periods ?? {};
+      await $.store.set("noticed", { ...held, periods: kept }).catch(() => undefined);
+    }
+    if (gone.isLast) await forgetProject($, gone.project);
+  }
   // A task that is running takes the new count, from its own start. The other count,
   // and anything allowed on it at a pause, is left as it stands.
   if (name === "steps")
@@ -2150,6 +2519,13 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       : "";
   return `Saved. ${settingsLine(c)}${idle}${kept}`;
 }
+
+/** Model families, cheapest first. A setting moves a subagent down this list and never up. */
+const FAMILIES = ["haiku", "sonnet", "opus", "fable"];
+/** A subagent in one of these states is still running, or about to. */
+const ALIVE = ["pending", "running", "waiting"];
+/** Where a number at once is set, subagents are let in one at a time: this is the one before. */
+let admitting: Promise<void> = Promise.resolve();
 
 // ---------------------------------------------------------------- module
 
@@ -2180,12 +2556,16 @@ export const register: Register = (on, options) => {
         `Cost Guard is on: counting at ${basisLabel(c)}, ${limit}. Type /spend setup to change it.`,
       );
     }
-    await sayLastWeek($, c).catch(() => undefined);
+    // A Monday with last week to tell says that, and leaves Sunday out of it.
+    const isWeekSaid = await sayLastWeek($, c).catch(() => false);
+    // Marked as said for the day, or a second session that Monday would say it after all.
+    if (isWeekSaid) await $.store.set("daySaid", dayOf(await $.clock.now())).catch(() => undefined);
+    else await sayYesterday($, c).catch(() => undefined);
     return next(e);
   });
 
   on("session.end", async ($, e, next) => {
-    await flushSpend($, await loadConfig($)).catch(() => undefined);
+    await flushSpend($, await loadConfig($), await projectOf($)).catch(() => undefined);
     return next(e);
   });
 
@@ -2253,9 +2633,16 @@ export const register: Register = (on, options) => {
     const lim = /^limit(?:\s+(\$?\d+(?:\.\d+)?\$?|off|none))?$/i.exec(args);
     if (lim) return say(await limitNow($, lim[1]));
     if (word === "why") return say(await whyLast($));
+    // "/spend reconcile 2026-11 412.50", or "off", or nothing. Other words after it are a task.
+    const rec = /^reconcile(?:\s+(\S+)(?:\s+(\S+))?)?$/i.exec(args);
+    if (rec && (!rec[1] || (/^off$/i.test(rec[1]) && !rec[2]) || /^\d{4}-\d\d$/.test(rec[1])))
+      return say(await reconcileCommand($, rec[1], rec[2]));
     // "/spend prune 90". More words after "prune" are a task.
     const prune = /^prune(?:\s+(\S+))?$/i.exec(args);
     if (prune) return say(await pruneCommand($, prune[1]));
+    // "/spend rules", or one turned on or off. Other words after "rules" are a task.
+    const rules = /^rules(?:\s+(on|off)\s+(model|effort))?$/i.exec(args);
+    if (rules) return say(await rulesCommand($, rules[1]?.toLowerCase(), rules[2]?.toLowerCase()));
     // "/spend tips", or one kind turned off or brought back. Other words after "tips" are a task.
     const tips = /^tips(?:\s+(reset|off)(?:\s+(\S+))?)?$/i.exec(args);
     if (tips) return say(await tipsCommand($, tips[1]?.toLowerCase(), tips[2]));
@@ -2330,9 +2717,8 @@ export const register: Register = (on, options) => {
         if (c.sizing && e.text)
           sizing.set(
             e.turnId,
-            resize($, e.turnId, e.text, hint)
-              .catch(() => null)
-              .finally(() => sizing.delete(e.turnId)),
+            // Kept until the turn ends: more than one thing waits on it before the first request.
+            resize($, e.turnId, e.text, hint).catch(() => null),
           );
       }
     }
@@ -2342,12 +2728,31 @@ export const register: Register = (on, options) => {
   // Before every model request, main chat and subagents: is a limit in the way?
   on("turn.step", async function* ($, e, next) {
     const c = await loadConfig($);
-    // A main-chat request may be a task's first: ask before it, if the person wants that.
+    // A main-chat request may be a task's first. Where the chat's cache has lapsed, that is
+    // asked about before anything else: it is paid whatever the task turns out to be.
+    const lapse = e.agentId === undefined ? await lapseFirst($, c, e.turnId) : "go";
+    // A standing rule acts on what the small model says of the task, so with one on, the
+    // first request waits for that reading. What the rule set is taken from the reading
+    // itself: the task as read here is as it stood when this request began.
+    const began = e.agentId === undefined ? await read($, active) : null;
+    const isFirst = began !== null && began.turnId === e.turnId && began.sent === 0;
+    const ruled =
+      isFirst && lapse !== "stop" && c.tips && c.rules.length > 0
+        ? ((await sizing.get(e.turnId))?.ruled ?? null)
+        : null;
+    // Then: ask before it, if the person wants that.
     let isHalted =
-      e.agentId === undefined &&
-      c.askAbove !== null &&
-      (await askFirst($, c, e.turnId, e.model, typeof e.effort === "string" ? e.effort : null)) ===
-        "stop";
+      lapse === "stop" ||
+      (e.agentId === undefined &&
+        c.askAbove !== null &&
+        (await askFirst(
+          $,
+          c,
+          e.turnId,
+          ruled?.model ?? e.model,
+          ruled?.effortTo ?? (typeof e.effort === "string" ? e.effort : null),
+          ruled?.model ?? null,
+        )) === "stop");
     for (let asks = 0; !isHalted; asks += 1) {
       const v = await verdictOf($, c, e.agentId === undefined);
       if (v.kind === "ok") break;
@@ -2359,6 +2764,43 @@ export const register: Register = (on, options) => {
         await update($, active, (x) => (x ? { ...x, isStopped: true, stoppedBy } : x));
         $.ui.toast("Cost Guard paused: after four answers a limit was still in the way.");
         isHalted = true;
+      }
+    }
+    // This request is about to go out. It is counted now, before it is answered, and in
+    // the same step it is seen that the task still has a request to give it: looked at
+    // and then counted in two steps, subagents asking together would each find room. An
+    // update is given the task as it stands at that moment, which a read is not.
+    const isMain = e.agentId === undefined;
+    for (let tries = 0; !isHalted; tries += 1) {
+      let full = null as null | { used: number; more: number };
+      let isOver = false;
+      await update($, active, (x) => {
+        full = null;
+        isOver = false;
+        if (!x) return x;
+        const isWrapping = x.wrapUp > 0 && isMain;
+        // Stopped while this request was being looked at, by an answer to another's question.
+        if (x.isStopped && !isWrapping) {
+          isOver = true;
+          return x;
+        }
+        if (!isWrapping && x.stepAllow !== null && x.sent >= x.stepAllow) {
+          full = { used: x.sent, more: c.stepLimit ?? x.stepAllow };
+          return x;
+        }
+        return { ...x, sent: x.sent + 1, wrapUp: isMain ? Math.max(0, x.wrapUp - 1) : x.wrapUp };
+      });
+      if (isOver) isHalted = true;
+      else if (full === null) break;
+      // Another request took the last one allowed. Asked as at any limit, and looked at again.
+      else if (tries >= 4) {
+        await update($, active, (x) =>
+          x ? { ...x, isStopped: true, stoppedBy: "steps" as const } : x,
+        );
+        isHalted = true;
+      } else {
+        const v = { kind: "steps" as const, ...(full as { used: number; more: number }) };
+        isHalted = (await askOnce(() => resolveGate($, c, v, e.model))) === "stop";
       }
     }
     if (isHalted) {
@@ -2384,18 +2826,62 @@ export const register: Register = (on, options) => {
       };
     }
 
-    // This request is going out: count it now, before it is answered.
-    const isMain = e.agentId === undefined;
-    await update($, active, (x) =>
-      x ? { ...x, sent: x.sent + 1, wrapUp: isMain ? Math.max(0, x.wrapUp - 1) : x.wrapUp } : x,
-    );
     let a = await read($, active);
+    if (a && ruled)
+      a = {
+        ...a,
+        ...(ruled.model ? { model: ruled.model } : {}),
+        ...(ruled.effortTo ? { effortTo: ruled.effortTo } : {}),
+        ruled: ruled.model ? "model" : "effort",
+      };
+    if (a && e.agentId === undefined) {
+      // What was set for the task was worked out from the chat's last request. This is the
+      // request itself: if the chat has since been moved to a model no dearer, or an effort
+      // no higher, than what was set, setting it would raise it. It is left as it is asked.
+      const rankOf = (model: string) => FAMILIES.indexOf(tierOf(model) ?? "");
+      const isNoCheaper =
+        a.model !== null && rankOf(e.model) >= 0 && rankOf(a.model) >= rankOf(e.model);
+      const isNoLower =
+        a.effortTo !== null &&
+        typeof e.effort === "string" &&
+        (EFFORTS as readonly string[]).includes(e.effort) &&
+        !isAbove(e.effort, a.effortTo);
+      if (isNoCheaper || isNoLower) {
+        const turnId = a.turnId;
+        const wasRuled = a.ruled !== null;
+        a = {
+          ...a,
+          ...(isNoCheaper ? { model: null } : {}),
+          ...(isNoLower ? { effortTo: null } : {}),
+          ruled: null,
+        };
+        // A rule that has nothing to do here is taken off the task, with its note. A
+        // choice the person pressed is kept, for when the chat is moved back.
+        if (wasRuled) {
+          await update($, active, (x) =>
+            x && x.turnId === turnId
+              ? {
+                  ...x,
+                  ...(isNoCheaper ? { model: null } : {}),
+                  ...(isNoLower ? { effortTo: null } : {}),
+                  ruled: null,
+                }
+              : x,
+          );
+          await update($, tip, (t) => (t && t.isRule && t.turnId === turnId ? null : t));
+        }
+      }
+    }
     if (e.agentId === undefined) {
       // What the main chat runs on, for matching this task to past ones.
       const effort = typeof e.effort === "string" ? e.effort : null;
       const l = await read($, last);
       if (!l || l.model !== e.model || l.effort !== effort)
-        await update($, last, () => ({ model: e.model, effort, ctx: l?.ctx ?? 0 }));
+        await update($, last, () => ({
+          ...(l ?? { ctx: 0, cached: 0, at: null, fiveShare: null, priced: null }),
+          model: e.model,
+          effort,
+        }));
       if (a && a.tier === null) {
         // What the task's first request goes out on, which a hand-off made before it decides.
         const tier = tierOf(a.model ?? e.model) ?? null;
@@ -2425,7 +2911,22 @@ export const register: Register = (on, options) => {
         result.usage.input_tokens +
         result.usage.cache_read_input_tokens +
         result.usage.cache_creation_input_tokens;
-      await update($, last, (l) => (l ? { ...l, ctx: chat } : l));
+      // When it came back, and how long what it wrote to the cache will last: a request
+      // that names no lifetime leaves what was last known.
+      const [five, hour] = [
+        result.usage.ephemeral_5m_input_tokens,
+        result.usage.ephemeral_1h_input_tokens,
+      ];
+      const fiveShare =
+        five === undefined || hour === undefined || five + hour === 0 ? null : five / (five + hour);
+      const at = await $.clock.now();
+      const priced = result.usage.model;
+      // What a lapse would lose is what was in the cache: input sent plain is not part of it.
+      const cached =
+        result.usage.cache_read_input_tokens + result.usage.cache_creation_input_tokens;
+      await update($, last, (l) =>
+        l ? { ...l, ctx: chat, cached, at, priced, fiveShare: fiveShare ?? l.fiveShare } : l,
+      );
       // A switch that has not been taken yet is priced again for the chat as it now is.
       if (a && !a.model && !a.effortTo) await recheckTip($, c, a, e.model, chat);
     }
@@ -2508,6 +3009,8 @@ export const register: Register = (on, options) => {
         u &&
         rate &&
         c.tips &&
+        // Asked about before it was sent: the note would only say it again.
+        lapse !== "asked" &&
         !task.model &&
         e.messageCount > 6 &&
         ctx >= 60_000 &&
@@ -2536,19 +3039,64 @@ export const register: Register = (on, options) => {
   on("turn.complete", async ($, e, next) => {
     const r = await next(e);
     if (e.agentId === undefined) {
+      sizing.delete(e.turnId);
       const a = await read($, active);
       if (a && a.turnId === e.turnId) await finishTask($, a, e.isAborted === true);
     }
     return r;
   });
 
-  // Keep subagents off Opus and Fable.
+  // Subagents: which model each kind runs on, and how many may run at once.
   on("agent.spawn", async ($, e, next) => {
-    if (!capSubagents || e.subagentType === "fork") return next(e);
+    // A fork carries on the chat's own work on the chat's own model.
+    if (e.subagentType === "fork") return next(e);
+    const c = await loadConfig($);
     const asked = (e.model ?? "").toLowerCase();
     // Asking for no model, or to inherit, is asking for the parent's.
     const runsOn = !asked || asked === "inherit" ? e.parentModel.toLowerCase() : asked;
-    return next(/opus|fable|mythos/.test(runsOn) ? { ...e, model: "sonnet" } : e);
+    // Keep subagents off Opus and Fable, where that is on.
+    const capped = capSubagents && /opus|fable|mythos/.test(runsOn) ? "sonnet" : null;
+    // Then the model set for this kind, where it is cheaper than what that leaves. Only
+    // the two models the setting takes are acted on, whatever the stored settings hold.
+    const kind = Object.keys(c.agentModels).find(
+      (k) => k.toLowerCase() === e.subagentType.toLowerCase(),
+    );
+    const stored: unknown = kind ? c.agentModels[kind] : undefined;
+    const set = stored === "haiku" || stored === "sonnet" ? stored : undefined;
+    const now = FAMILIES.indexOf(capped ?? tierOf(runsOn) ?? "");
+    const to = set && now > FAMILIES.indexOf(set) ? set : capped;
+    const go = () => next(to ? { ...e, model: to } : e);
+
+    // The number at once is for helpers the model starts as it goes. A workflow's agents,
+    // a teammate and an agent being resumed are someone's deliberate arrangement.
+    const most = c.agentsAtOnce;
+    if (most === null || e.workflow || e.resume || e.isTeammate) return go();
+    // Let in one at a time: each is counted, and started, before the next is looked at,
+    // so several asking in the same moment cannot each see the same room.
+    const turn = admitting.then(async () => {
+      const running = (await $.agent.list().catch(() => [])).filter(
+        (x) => x.kind === "local_agent" && ALIVE.includes(x.status),
+      ).length;
+      if (running >= most)
+        return {
+          deny: `Cost Guard: ${most} subagents are already running, the most allowed at once. Start this one when another has finished. The number is set with /spend set agents.`,
+        };
+      return go();
+    });
+    // The next is let in once this one has started or been refused, or after ten seconds
+    // if it does neither: one stuck subagent must not hold every other back.
+    admitting = new Promise<void>((done) => {
+      turn.then(
+        () => done(),
+        () => done(),
+      );
+      try {
+        $.clock.after(10_000, () => done());
+      } catch {
+        // No timer: wait for it to settle.
+      }
+    });
+    return turn;
   }).catch(($, e, next) => next(e));
 
   // ---------------------------------------------------------------- the band
@@ -2700,6 +3248,19 @@ export const register: Register = (on, options) => {
 
     // A cost-saving tip: a switch to accept or decline, or a note to acknowledge.
     const tp = await read($, tip);
+    // A tip taken three times can be made a rule. Offered until it is one.
+    const taken =
+      tp && !tp.isInfo && (tp.kind === "model" || tp.kind === "effort")
+        ? ((
+            (await $.store.get("tips").catch(() => undefined)) as
+              Record<string, { yes?: number }> | undefined
+          )?.[tp.kind]?.yes ?? 0)
+        : 0;
+    const canAlways =
+      taken >= ALWAYS_AFTER &&
+      tp !== null &&
+      (tp.kind === "model" || tp.kind === "effort") &&
+      !c.rules.includes(tp.kind);
     if (tp && c.tips) {
       rows.push(
         <Box gap={1}>
@@ -2707,7 +3268,7 @@ export const register: Register = (on, options) => {
             <Text color="suggestion">{c.emoji ? "💡 " : "Tip: "}</Text>
             <Text dimColor>{tp.text}</Text>
           </Text>
-          {tp.kind === "model" && (
+          {tp.kind === "model" && !tp.isRule && (
             <Button
               key="tip-yes"
               hotkey="4"
@@ -2716,13 +3277,31 @@ export const register: Register = (on, options) => {
               onPress={() => answerTip($, tp, true)}
             />
           )}
-          {tp.kind === "effort" && (
+          {tp.kind === "effort" && !tp.isRule && (
             <Button
               key="tip-yes"
               hotkey="4"
               plain
               label={`Use ${tp.effortTo ?? "medium"} effort`}
               onPress={() => answerTip($, tp, true)}
+            />
+          )}
+          {canAlways && (
+            <Button
+              key="tip-always"
+              hotkey="6"
+              plain
+              label="Always"
+              onPress={() => alwaysTip($, tp)}
+            />
+          )}
+          {tp.isRule && (
+            <Button
+              key="tip-undo"
+              hotkey="4"
+              plain
+              label="Undo for this task"
+              onPress={() => undoRule($, tp)}
             />
           )}
           <Button

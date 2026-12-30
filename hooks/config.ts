@@ -1,6 +1,6 @@
 import type { EngineInterface } from "claude-code";
 
-import type { Config, PeriodTotal, PlanLimit, Spend, Totals } from "../types";
+import type { Config, PeriodTotal, PlanLimit, ProjectBudgets, Spend, Totals } from "../types";
 import { dayBefore, dayOf } from "./history";
 
 // ---------------------------------------------------------------- settings
@@ -12,10 +12,16 @@ export const DEFAULTS: Config = {
   autoLimit: false,
   askAbove: null,
   dailyBudget: null,
+  rules: [],
+  correction: 1,
+  correctionLog: [],
   weekly: null,
   monthly: null,
   warnAt: [80],
   windowShare: null,
+  projects: {},
+  agentModels: {},
+  agentsAtOnce: null,
   stepLimit: null,
   minuteLimit: null,
   unattendedMin: 60,
@@ -43,14 +49,52 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
     else c.weekly = usd;
   }
   if (!Array.isArray(c.warnAt)) c.warnAt = DEFAULTS.warnAt;
+  if (typeof c.correction !== "number" || !(c.correction > 0)) c.correction = 1;
+  if (!Array.isArray(c.correctionLog)) c.correctionLog = [];
+  if (!Array.isArray(c.rules)) c.rules = [];
+  if (!c.agentModels || typeof c.agentModels !== "object") c.agentModels = {};
+  if (!c.projects || typeof c.projects !== "object") c.projects = {};
   return c;
 }
 
-/** The longer budgets that are set: the week's before the month's. */
-export const budgetsOf = (c: Config): { kind: "week" | "month"; usd: number }[] => [
-  ...(c.weekly !== null ? [{ kind: "week" as const, usd: c.weekly }] : []),
-  ...(c.monthly !== null ? [{ kind: "month" as const, usd: c.monthly }] : []),
-];
+/**
+ * One longer budget: over everything, or for one project by its folder. A
+ * project's counts that project's spend from the day it was set, `from`.
+ */
+export type Budget = {
+  kind: "week" | "month";
+  usd: number;
+  project: string | null;
+  from: string | null;
+};
+
+/**
+ * The longer budgets that apply: those over everything, the week's before the
+ * month's, then those of the project the session is in, if it has any.
+ */
+export function budgetsOf(c: Config, project: string | null = null): Budget[] {
+  const of = (b: ProjectBudgets, p: string | null): Budget[] => [
+    ...(b.weekly !== null
+      ? [{ kind: "week" as const, usd: b.weekly, project: p, from: b.weeklyFrom ?? null }]
+      : []),
+    ...(b.monthly !== null
+      ? [{ kind: "month" as const, usd: b.monthly, project: p, from: b.monthlyFrom ?? null }]
+      : []),
+  ];
+  const mine = project ? c.projects[project] : undefined;
+  return [...of(c, null), ...(mine && project ? of(mine, project) : [])];
+}
+
+/** What a budget is known by where answers and notices about it are kept: "week", or "week@<folder>". */
+export const budgetKey = (b: { kind: string; project: string | null }): string =>
+  b.project ? `${b.kind}@${b.project}` : b.kind;
+
+/** The folder's own name: "billing" for "/Users/me/work/billing". */
+const nameOf = (path: string): string =>
+  path
+    .split(/[\\/]+/)
+    .filter(Boolean)
+    .at(-1) ?? path;
 
 /** Saves the settings. False when they could not be saved: a failed write never throws into a hook. */
 export function saveConfig($: EngineInterface, c: Config): Promise<boolean> {
@@ -60,9 +104,25 @@ export function saveConfig($: EngineInterface, c: Config): Promise<boolean> {
   );
 }
 
-/** What a list-price dollar is worth to this user. */
+/** What a list-price dollar is worth to this user: less any discount, then corrected to match an invoice where one was given. */
 export const multOf = (c: Config) =>
-  c.basis === "discount" ? Math.max(0, 1 - c.discountPct / 100) : 1;
+  c.basis === "subscription"
+    ? // A subscription is not billed by the token, so there is no invoice to correct toward.
+      1
+    : (c.basis === "discount" ? Math.max(0, 1 - c.discountPct / 100) : 1) * c.correction;
+
+/**
+ * The correction a day's spend was counted under. With no change on record, the
+ * one in force now is taken to have always been.
+ */
+export const correctionOn = (c: Config, day: string): number =>
+  c.correctionLog.length === 0
+    ? c.correction
+    : (c.correctionLog.filter((x) => x.from <= day).at(-1)?.factor ?? 1);
+
+/** "+8%" or "-10%": how far a correction moves every cost. */
+export const correctionLabel = (c: Config): string =>
+  `${c.correction >= 1 ? "+" : "-"}${Math.round(Math.abs(c.correction - 1) * 100)}%`;
 
 /** The session's cost so far at list prices, as Claude Code counts it. An estimate. */
 export async function listNow($: EngineInterface): Promise<number> {
@@ -80,11 +140,14 @@ export const fmt = (c: Config) => (n: number) =>
   `${c.basis === "subscription" ? "≈" : ""}$${n.toFixed(2)}`;
 
 export const basisLabel = (c: Config) =>
-  c.basis === "list"
+  (c.basis === "list"
     ? "API list prices"
     : c.basis === "discount"
       ? `list prices less ${c.discountPct}%`
-      : "subscription (API-equivalent dollars)";
+      : "subscription (API-equivalent dollars)") +
+  (c.correction === 1 || c.basis === "subscription"
+    ? ""
+    : `, corrected by ${correctionLabel(c)} to match an invoice`);
 
 const PLAN_NAMES: Record<string, string> = {
   five_hour: "5-hour",
@@ -167,6 +230,9 @@ export async function planLine($: EngineInterface): Promise<string> {
 
 // ---------------------------------------------------------------- spend by day
 
+/** How many days of daily totals are kept. */
+export const SPEND_DAYS_KEPT = 120;
+
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 
 export async function loadSpend($: EngineInterface): Promise<Spend> {
@@ -182,13 +248,17 @@ let chain: Promise<unknown> = Promise.resolve();
  * Sessions are remembered at list prices and only the new spend is converted,
  * so a change of cost basis counts nothing twice.
  */
-export function flushSpend($: EngineInterface, c: Config): Promise<Spend> {
-  const run = chain.then(() => doFlush($, c));
+export function flushSpend(
+  $: EngineInterface,
+  c: Config,
+  project: string | null = null,
+): Promise<Spend> {
+  const run = chain.then(() => doFlush($, c, project));
   chain = run.catch(() => undefined);
   return run;
 }
 
-async function doFlush($: EngineInterface, c: Config): Promise<Spend> {
+async function doFlush($: EngineInterface, c: Config, project: string | null): Promise<Spend> {
   const s = await loadSpend($);
   const id = (await $.session.id().catch(() => "")) || "unknown";
   const mult = multOf(c);
@@ -203,16 +273,45 @@ async function doFlush($: EngineInterface, c: Config): Promise<Spend> {
   if (delta === 0 && old[id] !== undefined && isList) return s;
   const now = await $.clock.now();
   const today = dayOf(now);
-  const cutoff = dayOf(now - 120 * 86_400_000);
+  const cutoff = dayOf(now - SPEND_DAYS_KEPT * 86_400_000);
   const days: Record<string, number> = {};
   for (const [d, n] of Object.entries(s.days)) if (d >= cutoff) days[d] = n;
   days[today] = round4((days[today] ?? 0) + delta);
   const sess: Record<string, number> = {};
   for (const [k, n] of Object.entries(old).slice(-40)) if (k !== id) sess[k] = round4(n);
   sess[id] = round4(list);
-  const out: Spend = { days, sess, unit: "list" };
+  // Spend is also kept by project, for the projects that have a budget and for no other:
+  // a folder's path is not recorded for nothing. A session is in one project throughout.
+  // What is already kept is not dropped here for want of a budget in the settings: they
+  // may only have failed to load. It is dropped when the budget is taken away.
+  const projects: Record<string, Record<string, number>> = {};
+  for (const [path, byDay] of Object.entries(s.projects ?? {}))
+    projects[path] = Object.fromEntries(Object.entries(byDay).filter(([d]) => d >= cutoff));
+  if (project && c.projects[project]) {
+    const mine = projects[project] ?? {};
+    projects[project] = { ...mine, [today]: round4((mine[today] ?? 0) + delta) };
+  }
+  const out: Spend = {
+    days,
+    sess,
+    unit: "list",
+    ...(Object.keys(projects).length > 0 ? { projects } : {}),
+  };
   await $.store.set("spend", out).catch(() => undefined);
   return out;
+}
+
+/** Drops what was kept of a project's spend, when its last budget is taken away. */
+export function forgetProject($: EngineInterface, project: string): Promise<void> {
+  const run = chain.then(async () => {
+    const s = await loadSpend($);
+    if (!s.projects?.[project]) return;
+    const { [project]: _gone, ...rest } = s.projects;
+    const { projects: _all, ...base } = s;
+    await $.store.set("spend", Object.keys(rest).length > 0 ? { ...base, projects: rest } : base);
+  });
+  chain = run.catch(() => undefined);
+  return run.catch(() => undefined);
 }
 
 // ---------------------------------------------------------------- periods
@@ -247,15 +346,19 @@ export function totalsOf(
   c: Config,
   nowMs: number,
   plan: PlanLimit | null = null,
+  project: string | null = null,
 ): Totals {
   const day = dayOf(nowMs);
   const today = s.days[day] ?? 0;
   const usualDay = usualDayOf(s, nowMs);
-  const periods = budgetsOf(c).map(({ kind, usd }): PeriodTotal => {
+  const periods = budgetsOf(c, project).map((b): PeriodTotal => {
+    const { kind, usd } = b;
     const p = periodDays(kind, nowMs);
-    const spent = p.days.reduce((sum, d) => sum + (s.days[d] ?? 0), 0);
+    // A project's budget is set against that project's own days, from the day it was set.
+    const byDay = b.project ? (s.projects?.[b.project] ?? {}) : s.days;
+    const spent = p.days.reduce((sum, d) => sum + (b.from && d < b.from ? 0 : (byDay[d] ?? 0)), 0);
     // Taken as the day began, so the figure holds still while today's spend moves against it.
-    const left = usd - (spent - today);
+    const left = usd - (spent - (byDay[day] ?? 0));
     const perDay = spent / Math.max(1, p.days.length);
     const projected = perDay * p.length;
     let hitDay: string | null = null;
@@ -265,6 +368,7 @@ export function totalsOf(
     }
     return {
       kind,
+      project: b.project,
       budget: usd,
       spent,
       projected,
@@ -274,9 +378,12 @@ export function totalsOf(
   });
   // Today must fit every budget, so it is the least of what they leave. One with none
   // left leaves nothing.
+  // A project's budget is left out of it: the line it feeds is set beside the day's spend
+  // on everything.
+  const overall = periods.filter((p) => p.project === null);
   const safeToday =
-    periods.length > 0 && periods.every((p) => p.safeToday !== null)
-      ? Math.min(...periods.map((p) => p.safeToday ?? 0))
+    overall.length > 0 && overall.every((p) => p.safeToday !== null)
+      ? Math.min(...overall.map((p) => p.safeToday ?? 0))
       : null;
   return { day, today, periods, plan, safeToday, usualDay };
 }
@@ -309,7 +416,8 @@ export function safeLine(t: Totals, c: Config): string {
 /** "This week $31.40 of $100 · on pace for $62" */
 export function paceLine(p: PeriodTotal, c: Config): string {
   const m = fmt(c);
-  const head = `${p.kind === "week" ? "This week" : "This month"} ${m(p.spent)} of ${m(p.budget)}`;
+  const where = p.project ? ` in ${nameOf(p.project)}` : "";
+  const head = `${p.kind === "week" ? "This week" : "This month"}${where} ${m(p.spent)} of ${m(p.budget)}`;
   if (p.spent >= p.budget) return `${head} · budget reached`;
   if (p.hitDay) return `${head} · at this pace the budget runs out on ${p.hitDay.slice(5)}`;
   return `${head} · on pace for ${m(p.projected)}`;

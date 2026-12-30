@@ -141,6 +141,17 @@ task pauses at whichever is reached, and "Carry on today" lets it past that one
 and not the other. The pane shows pace for each: projected spend, and the day
 the budget runs out at the current rate.
 
+**A budget for one project.** Add `here` to give the project you are in a budget
+of its own: `/spend set weekly 50 here`, or `/spend set monthly 200 here`. It is
+checked beside the budget over everything: a task in that project pauses at
+whichever is reached, and work in other projects is not counted toward it. The
+pane shows it as "This week in billing". A project is the repository, so a
+worktree or a subfolder of it counts toward the same budget. `off here` removes
+it. Each budget counts the project's spend from the day it was set, so spend
+from before then, or under another budget for the same project, is not counted
+toward it. When a project's last budget is removed, what Cost Guard kept for it
+goes too.
+
 Daily and longer budgets give one notice at 80%. To be told earlier, or more
 than once, choose the shares: `/spend set warn 50,80` gives a notice at half and
 again at 80%. A budget that passes two shares in one go gives one notice.
@@ -193,6 +204,33 @@ notice say when: "5-hour 80% (resets 14:30, full about 13:40 at this pace)". It
 is a rough figure. It takes the pace since the window began and assumes it
 holds, and it says nothing in the first tenth of a window, when there is too
 little to go on.
+
+### Matching an invoice
+
+Cost Guard's figures are estimates and seldom match the bill exactly. If they
+are off by much the same share each month, you can correct for it. Give a month
+that is over and what its invoice came to:
+
+```
+/spend reconcile 2026-11 412.50
+```
+
+Cost Guard says what it counted for that month and how far the invoice is from
+it, and asks whether to count every cost higher or lower by that share from now
+on. Days already counted stay as they were. `/spend reconcile off` removes the
+correction, and the settings line shows one while it is set.
+
+It is only as good as the comparison. If some of that month was spent on another
+computer, or under a different discount, the correction is wrong; an invoice
+more than double or less than half of what was counted is refused for that
+reason. It does not apply on a subscription, where the bill is not by the token.
+
+You can reconcile again with a later month, and the new correction is worked out
+on top of the one that month was counted under. Doing the same month twice
+changes nothing. A month during which the correction changed cannot be used, nor
+one from more than about four months ago, since daily totals are kept for 120
+days. Estimates drawn from tasks learned before a correction stay in the old
+dollars until newer tasks replace them.
 
 ### Subscription, or API and Enterprise
 
@@ -297,14 +335,14 @@ comes from Claude Code. The report names any model that was priced as a guess.
 
 ## Tips
 
-| Tip                    | When                                                                                                      | Action                                    |
-| ---------------------- | --------------------------------------------------------------------------------------------------------- | ----------------------------------------- |
-| Use Sonnet             | A routine task would run on Opus or Fable, and Sonnet would still be cheaper after reading the chat again | One press switches this task              |
-| Use medium effort      | A small task above medium effort                                                                          | One press switches this task              |
-| Use high effort        | A mid-sized task above high effort                                                                        | One press switches this task              |
-| Re-reading a long chat | 40% or more of a task's cost went on re-reading a chat of 150K tokens or more                             | Run `/compact`, or start a fresh chat     |
-| Cache had lapsed       | A request re-wrote most of a long chat to the cache                                                       | Avoid long pauses mid-task on a long chat |
-| Tighter prompt         | A `/spend` request is vague                                                                               | Use, edit or keep yours                   |
+| Tip                    | When                                                                                                      | Action                                                                                                                                         |
+| ---------------------- | --------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- |
+| Use Sonnet             | A routine task would run on Opus or Fable, and Sonnet would still be cheaper after reading the chat again | One press switches this task                                                                                                                   |
+| Use medium effort      | A small task above medium effort                                                                          | One press switches this task                                                                                                                   |
+| Use high effort        | A mid-sized task above high effort                                                                        | One press switches this task                                                                                                                   |
+| Re-reading a long chat | 40% or more of a task's cost went on re-reading a chat of 150K tokens or more                             | Run `/compact`, or start a fresh chat                                                                                                          |
+| Cache had lapsed       | You come back to a long chat after its cache has lapsed, and the next message would cost $1 or more extra | Asked before it is sent: send it, or stop and run `/compact` first. Where the cache's lifetime is not known, a note after the fact, once a day |
+| Tighter prompt         | A `/spend` request is vague                                                                               | Use, edit or keep yours                                                                                                                        |
 
 A kind of tip you decline three times and never accept stops appearing.
 `/spend tips` lists the kinds (`model`, `effort`, `rewrite`, and the two notes
@@ -312,6 +350,22 @@ A kind of tip you decline three times and never accept stops appearing.
 `/spend tips reset model` brings one back and clears its counts;
 `/spend tips off cache` stops one kind and leaves the rest.
 `/spend set tips off` turns all tips off.
+
+**Standing rules.** If you take the same tip every time, you can stop being
+asked. After you have pressed "Use Sonnet", or an effort tip, three times, the
+band offers "Always" beside it. With the rule on, a prompt the tip would have
+been offered for starts on Sonnet, or at the lower effort, by itself. The band
+says so, "This task is on Sonnet by your standing rule", and "Undo for this
+task" puts that one task back. `/spend rules` lists the two rules and whether
+each is on, and `/spend rules off model` turns one off; `on` turns one on
+without waiting for the third time.
+
+A rule acts only where the tip would have: on a routine task, in a chat short
+enough that switching model costs less than it saves. It never moves a task to a
+dearer model or more effort, and it leaves `/spend <task>` alone, where you
+choose how to start. While a rule is on, the first request of each prompt waits
+a moment for the small model's reading, since the rule needs it. Rules do
+nothing with `tips` or `sizing` off.
 
 ## Reports
 
@@ -335,6 +389,10 @@ each week, one note says what last week cost and, if a habit stood out, names it
 and what it would save. The note covers Monday to Sunday; `/spend report` covers
 the last seven days, so the two can differ. `/spend set tips off` turns the note
 off with the other tips.
+
+**Yesterday.** On the first session of a day, one line says what yesterday cost
+and over how many tasks. It is left out after a day that stayed under the band's
+$1, on a Monday when last week is told instead, and with `tips` off.
 
 **Keeping the ledger in order.** Tasks are logged to one file a month in
 `~/.claude/cost-guard/`, named `ledger-2026-12.jsonl` and so on. To drop old
@@ -394,24 +452,26 @@ be shares of only part of the task.
 
 ## Commands
 
-| Command                      | What it does                                                            |
-| ---------------------------- | ----------------------------------------------------------------------- |
-| `/spend`                     | Open the pane                                                           |
-| `/spend <task>`              | Estimate the task, then choose how to start it                          |
-| `/spend $5 <task>`           | Same, with a $5 limit                                                   |
-| `/spend limit <amount>`      | Change the limit of the task that is running; `off` removes it          |
-| `/spend setup`               | How you pay, default task limit, daily and longer budgets               |
-| `/spend set <name> <value>`  | Change one setting                                                      |
-| `/spend why`                 | Where the last finished task's money went                               |
-| `/spend tips`                | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back |
-| `/spend report`              | The report in the pane; `/spend dashboard` does the same                |
-| `/spend report text`         | The report as text, for a script or a log                               |
-| `/spend export`              | The report as an HTML page                                              |
-| `/spend export json` / `csv` | Tasks and daily totals as files for other tools                         |
-| `/spend learn` / `forget`    | Use, or stop using, your past chats for estimates                       |
-| `/spend prune <days>`        | Remove tasks older than that from the ledger, after asking              |
-| `/spend stop`                | Stop watching the current task                                          |
-| `/spend help`                | List the commands, and say how old the prices and tips are              |
+| Command                             | What it does                                                                   |
+| ----------------------------------- | ------------------------------------------------------------------------------ |
+| `/spend`                            | Open the pane                                                                  |
+| `/spend <task>`                     | Estimate the task, then choose how to start it                                 |
+| `/spend $5 <task>`                  | Same, with a $5 limit                                                          |
+| `/spend limit <amount>`             | Change the limit of the task that is running; `off` removes it                 |
+| `/spend setup`                      | How you pay, default task limit, daily and longer budgets                      |
+| `/spend set <name> <value>`         | Change one setting                                                             |
+| `/spend why`                        | Where the last finished task's money went                                      |
+| `/spend tips`                       | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back        |
+| `/spend rules`                      | What is done without asking; `on <kind>` and `off <kind>` change it            |
+| `/spend report`                     | The report in the pane; `/spend dashboard` does the same                       |
+| `/spend report text`                | The report as text, for a script or a log                                      |
+| `/spend export`                     | The report as an HTML page                                                     |
+| `/spend export json` / `csv`        | Tasks and daily totals as files for other tools                                |
+| `/spend learn` / `forget`           | Use, or stop using, your past chats for estimates                              |
+| `/spend prune <days>`               | Remove tasks older than that from the ledger, after asking                     |
+| `/spend reconcile <month> <amount>` | Set a month beside its invoice and correct by the difference; `off` removes it |
+| `/spend stop`                       | Stop watching the current task                                                 |
+| `/spend help`                       | List the commands, and say how old the prices and tips are                     |
 
 ## Settings
 
@@ -422,6 +482,8 @@ be shares of only part of the task.
 | `steps`              | a whole number or `off`                  | off     | The most model requests one task may make before it pauses and asks                                                                                             |
 | `minutes`            | a whole number or `off`                  | off     | The most minutes one task may run before it pauses and asks                                                                                                     |
 | `unattended`         | a whole number or `off`                  | 60      | Minutes a pause question waits for an answer before the task is stopped; `off` waits without limit                                                              |
+| `agent <kind>`       | `haiku`, `sonnet` or `off`               | off     | A cheaper model for one kind of subagent, such as `Explore`. Never moves one to a dearer model                                                                  |
+| `agents`             | a whole number or `off`                  | off     | The most subagents that may run at once                                                                                                                         |
 | `daily`              | dollars or `off`                         | off     | Daily budget                                                                                                                                                    |
 | `weekly` / `monthly` | dollars or `off`                         | off     | Longer budgets; both can be set                                                                                                                                 |
 | `warn`               | whole percents such as `50,80`, or `off` | 80      | The shares of a daily or longer budget at which a notice is given                                                                                               |
@@ -438,6 +500,15 @@ be shares of only part of the task.
 
 "Keep subagents on Sonnet or Haiku" is a plugin setting, changed under
 `/plugin`.
+
+**Subagents.** Each subagent starts with nothing in the cache, so a task that
+fans out into many of them can cost more than the chat that started them. Two
+settings help. `/spend set agent Explore haiku` runs every subagent of that kind
+on Haiku; use the kind's name as Claude Code shows it. It only ever moves a
+subagent to a cheaper model than it would have run on, so it cannot undo a
+choice of Haiku. `/spend set agents 4` allows four subagents at once: a fifth is
+refused with a message saying so, and the model can start it when one has
+finished. `off` in place of the model or the number removes either.
 
 ## What changes what a task costs
 

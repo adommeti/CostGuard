@@ -111,8 +111,10 @@ are not told apart. Both are shown only for models the price table knows.
 
 ### Projects are folders
 
-A project is the folder the session was started in. Two worktrees of one
-repository count as two projects. Tasks logged before 0.5.0 have no project.
+A project is the repository a session is in, or the folder it was started in
+outside one. Tasks logged before worktrees and subfolders were counted with
+their repository keep the folder they were logged under, and tasks logged before
+0.5.0 have no project.
 
 ### Plan limits are read after a request
 
@@ -137,6 +139,15 @@ With `task auto`, a task's limit is twice its 80% figure. Where estimates run
 low, as starter figures can, tasks pause more often than one flat limit would
 make them. Look at the scorecard before turning it on.
 
+### A correction does not restate what was learned
+
+A correction set by `/spend reconcile`, like a change of discount, applies to
+what is counted from then on. Days already counted stay as they were, and so do
+the tasks estimates have learned from: for a while after a correction, an
+estimate drawn from past tasks is in the old dollars while actual costs are in
+the new. It comes right as new tasks replace old, and estimates prefer the last
+ninety days.
+
 ### Personal and per machine
 
 Totals do not include spend on another computer. There is no team view.
@@ -148,6 +159,58 @@ Listed in `TEST_STRATEGY.md` section 4.
 ---
 
 ## What changed in this release
+
+### Unreleased
+
+Merged since 0.7.0 and not yet in a tagged version.
+
+- On a day's first session, one line says what yesterday cost and over how many
+  tasks: "Cost Guard: yesterday cost $3.60 over 2 tasks." It is said the morning
+  after, not as the day's last session ends, where a notice may never be seen.
+  Nothing is said of a day under the band threshold, on a Monday that has last
+  week to tell, or with `tips` off. Covered by hook tests; whether a notice at
+  session start is seen has not been checked in an interactive session.
+- **New question.** Coming back to a long chat after its prompt cache has
+  lapsed, your next message pays to write the whole chat to the cache again.
+  Where that is $1 or more, Cost Guard now asks before it is sent: "Send it", or
+  "Stop, and compact first". It knows whether your session's cache lasts five
+  minutes or an hour from what the last request reported, and asks nothing where
+  that was never reported. `/spend tips off cache` turns it off. Before, a note
+  said so once a day, after the cost was paid (ADR-013). Covered by hook tests;
+  not checked in an interactive session.
+- `/spend reconcile 2026-11 412.50` sets what Cost Guard counted for a month
+  beside what its invoice came to, and offers to count every cost higher or
+  lower by the difference from then on. It asks first, and says that spend on
+  another computer would make the correction wrong. Doing it again for the same
+  month changes nothing, and a later month is worked out on top of the
+  correction it was counted under. `/spend reconcile off` removes it. This is a
+  correction to estimates and not billing; `PRD.md` section 8 now says so. Not
+  on a subscription.
+- `/spend set agent Explore haiku` runs one kind of subagent on a cheaper model.
+  It never moves a subagent to a dearer one. `/spend set agents 4` allows that
+  many subagents at once and refuses the next, with a message saying why. Both
+  are off until set, and the existing cap on Opus and Fable is unchanged.
+  Covered by hook tests; what the model does when a subagent is refused has not
+  been seen in a session.
+- `/spend set weekly 50 here` and `/spend set monthly 200 here` set a budget for
+  the project the session is in. It is checked beside the budget over
+  everything, pauses work in that project only, and shows in the pane as "This
+  week in billing". Each budget counts the project's spend from the day it was
+  set, and removing a project's last budget removes what was kept for it.
+- A project is now the repository: a worktree or a subfolder is logged under the
+  repository's main folder, where before each folder was its own project.
+- Fixed: a request was counted toward a task's limit on requests a moment after
+  its room was checked, so subagents asking together could each pass. It is now
+  checked and counted in one step.
+- **Standing rules.** A Sonnet or effort tip you have taken three times offers
+  "Always". With the rule on, a prompt the tip would have been offered for
+  starts on Sonnet, or at the lower effort, without a press. The band says so,
+  and "Undo for this task" puts that task back. `/spend rules` lists the rules
+  and turns one on or off. A rule acts only where the tip would have, never
+  raises a model or an effort, and leaves `/spend <task>` alone. While one is
+  on, the first request of each prompt waits a moment for the small model's
+  reading (ADR-014). Covered by hook tests; not checked in an interactive
+  session.
 
 ### 0.7.0
 

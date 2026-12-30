@@ -7,6 +7,18 @@ export type Size = "small" | "medium" | "large";
 /** Which limit a task was stopped at, or "cancelled" when the person chose not to start it. */
 export type StopCause = "task" | "day" | "period" | "plan" | "steps" | "minutes" | "cancelled";
 
+/**
+ * The budgets of one project. Each is kept with the day it was set, and counts
+ * the project's spend from that day: a budget added later does not take in what
+ * was spent under another.
+ */
+export type ProjectBudgets = {
+  weekly: number | null;
+  monthly: number | null;
+  weeklyFrom?: string;
+  monthlyFrom?: string;
+};
+
 /** The user's settings, kept across sessions. */
 export type Config = {
   /** How cost is counted: list prices, list prices less a discount, or a subscription plan. */
@@ -19,9 +31,32 @@ export type Config = {
   /** A prompt estimated at or above this is asked about before its first request; null for never. */
   askAbove: number | null;
   dailyBudget: number | null;
+  /**
+   * What every cost is multiplied by to bring it closer to an invoice, after
+   * any discount: 1.08 counts everything 8% higher. 1 for no correction. Set by
+   * /spend reconcile. It is the person's own adjustment, not a bill.
+   */
+  correction: number;
+  /**
+   * Each change of the correction and the day it took effect, oldest first, so
+   * that a month can be reconciled on top of the correction it was counted
+   * under and never on top of one that came after.
+   */
+  correctionLog: { from: string; factor: number }[];
+  /**
+   * The kinds of tip the person has said always to. Cost Guard then acts on one
+   * without asking, for an ordinary prompt, where it would have offered the tip.
+   */
+  rules: ("model" | "effort")[];
   /** The weekly budget and the monthly one; either, both or neither. */
   weekly: number | null;
   monthly: number | null;
+  /**
+   * Budgets for one project alone, by the path of its folder: a repository's
+   * main folder for anything inside the repository. A project is here only
+   * while it has a budget.
+   */
+  projects: Record<string, ProjectBudgets>;
   /** The shares of a daily or longer budget, in percent and rising, at which a notice is given. None for no notices. */
   warnAt: number[];
   /**
@@ -30,6 +65,14 @@ export type Config = {
    * Enterprise use has no such limit, so it is ignored off a subscription.
    */
   windowShare: number | null;
+  /**
+   * A cheaper model for a kind of subagent, by the kind's name as it was typed:
+   * `{ Explore: "haiku" }`. It only ever moves a subagent to a cheaper model
+   * than it would have run on.
+   */
+  agentModels: Record<string, "haiku" | "sonnet">;
+  /** The most subagents that may run at once; null for no limit of Cost Guard's own. */
+  agentsAtOnce: number | null;
   /** The most model requests one task may make before it pauses and asks, subagents' included; null for no limit. */
   stepLimit: number | null;
   /** The most minutes one task may run before it pauses and asks; null for no limit. */
@@ -133,6 +176,8 @@ export type Active = {
   sent: number;
   /** How many minutes a question about the task waited before the task was stopped for want of an answer; null where none did. */
   unanswered: number | null;
+  /** The standing rule that set this task's model or effort, until it is undone for the task; null where none did. */
+  ruled: "model" | "effort" | null;
   /** Requests the main chat may still make to say where the task got to, once it has been told to wrap up; 0 otherwise. */
   wrapUp: number;
   /** The task was told to wrap up at its limit. */
@@ -229,6 +274,8 @@ export type Spend = {
   days: Record<string, number>;
   sess: Record<string, number>;
   unit?: "list";
+  /** Spend by day for each project that has a budget, by its folder's path. None is kept for a project with no budget. */
+  projects?: Record<string, Record<string, number>>;
 };
 
 /** One of a subscription plan's rate-limit windows. */
@@ -237,6 +284,8 @@ export type PlanLimit = { kind: string; percent: number; resetsAt: string | null
 /** Where one longer budget stands. */
 export type PeriodTotal = {
   kind: "week" | "month";
+  /** The folder of the project the budget is for; null for the budget over everything. */
+  project: string | null;
   budget: number;
   /** Spend in the current week or month. */
   spent: number;
@@ -289,14 +338,33 @@ export type Gate = {
   day: string;
   dayExtra: number;
   isDayIgnored: boolean;
-  /** The longer budgets the person chose to carry on past today. */
-  carriedOn: ("week" | "month")[];
+  /** The longer budgets the person chose to carry on past today, each by its key: "week", or "week@<folder>" for a project's. */
+  carriedOn: string[];
   warned: string[];
 };
 
-/** The model and effort of the main chat's last request. */
-/** `ctx` is how long the chat was at that request, in tokens: what a change of model would have to read again. */
-export type Last = { model: string; effort: string | null; ctx: number };
+/**
+ * The main chat's last request: its model and effort, and `ctx`, how long the
+ * chat was at it, in tokens: what a change of model, or a lapsed cache, would
+ * have to read again.
+ */
+export type Last = {
+  model: string;
+  effort: string | null;
+  ctx: number;
+  /** When that request came back; null before one has. */
+  at: number | null;
+  /** How many of the chat's tokens were in the prompt cache at that request: read from it or written to it. */
+  cached: number;
+  /**
+   * The share of what the session writes to the cache that lasts five minutes,
+   * the rest lasting an hour: as its writes last said, from 0 to 1. Null where
+   * none has named a lifetime.
+   */
+  fiveShare: number | null;
+  /** The model as the provider named it in that request's usage, which is what prices are kept by; null before one has come back. */
+  priced: string | null;
+};
 
 /** A one-tap question about a finished task, shown in the band. */
 export type Nudge = {
@@ -320,6 +388,8 @@ export type Tip = {
   text: string;
   turnId: string | null;
   isInfo: boolean;
+  /** A note that a standing rule acted on the task, which one press undoes for that task. */
+  isRule?: boolean;
 };
 
 /** The last seven days: where the money went and what would save the most. */

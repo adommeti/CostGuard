@@ -89,6 +89,12 @@ Team reporting is out of scope (section 8).
 - FR-10: Default basis is API list prices.
 - FR-11: `/spend setup` switches to a percentage discount or a subscription
   plan. On a plan, plan-limit use is shown and dollars are marked ≈.
+- FR-47: `/spend reconcile <month> <amount>` sets what was counted for a month
+  that is over beside what its invoice came to, and offers to count every cost
+  higher or lower by the difference from then on. It asks first, warns that
+  spend on another computer makes it wrong, refuses a difference of more than
+  double or less than half, and is removed with `/spend reconcile off`. Not on a
+  subscription.
 
 ### 4.5 Learning
 
@@ -122,16 +128,33 @@ Team reporting is out of scope (section 8).
 - FR-20: A vague `/spend` request gets a rewritten prompt to use, edit or
   ignore.
 - FR-21: A weekly digest shows spend by kind, the costliest tasks, and up to
-  three habits with rough savings.
+  three habits with rough savings. On a day's first session one line says what
+  yesterday cost and over how many tasks, where that day passed the band
+  threshold; it is off with `tips` off.
+- FR-46: Before a task's first request, where the chat's prompt cache has lapsed
+  and writing the chat to it again would cost the band threshold or more, the
+  person is asked: send it, or stop and compact first. It is asked only where
+  the session's requests have said how long its cache lasts (ADR-013).
 - FR-22: A kind of tip declined three times and never accepted stops appearing.
   `/spend tips` lists each kind with what was done with it, turns one kind off,
   and brings one back.
+- FR-50: A Sonnet or effort tip taken three times offers "Always", which makes
+  its kind a standing rule. With a rule on, an ordinary prompt the tip would
+  have been offered for starts on Sonnet, or at the lower effort, without a
+  press; the band says so, and one press undoes it for that task. A task's first
+  request waits for the small model's reading while a rule is on. `/spend rules`
+  lists the rules and turns one on or off. A rule never raises a model or an
+  effort (ADR-014).
 
 ### 4.7 Subagents
 
 - FR-23: Subagents that would run on Opus, Fable or Mythos run on Sonnet,
   whether they ask for one by name, ask for none, or ask to inherit the chat's.
   A plugin setting turns this off.
+- FR-48: `/spend set agent <kind> haiku` gives one kind of subagent a cheaper
+  model. It only ever moves a subagent to a cheaper model than it would have run
+  on. `/spend set agents <number>` refuses a subagent while that many are
+  already running. Both are off until set.
 
 ### 4.8 Reporting
 
@@ -144,8 +167,15 @@ Team reporting is out of scope (section 8).
 
 ### 4.9 Reporting and reach (0.5.0)
 
-- FR-26: Each task is logged with the project folder the session was started in.
+- FR-26: Each task is logged with its project: the main folder of the repository
+  the session is in, so that a worktree or a subfolder counts as the
+  repository's project, or the session's own folder outside a repository.
   Reports show the last seven days by project.
+- FR-49: `/spend set weekly <amount> here` and
+  `/spend set monthly <amount> here` set a budget for the project the session is
+  in. It is checked beside the budget over everything, pauses in that project
+  only, and is shown with it in the pane. Spend is kept by project only for
+  projects that have a budget.
 - FR-45: Tasks are logged to one ledger file a month. `/spend prune <days>`
   removes tasks older than that from the ledger, after asking, and removes
   nothing else. Ledgers written by earlier releases are still read (ADR-010).
@@ -248,6 +278,9 @@ These are aims. None has been measured yet.
 ## 8. Out of scope
 
 - Team or organization roll-ups, shared budgets, and central reporting.
-- Billing, chargeback, or invoice reconciliation.
+- Billing or chargeback. The correction of FR-47 is the one thing Cost Guard
+  does with an invoice: a factor the person sets from a figure they give, to
+  bring estimates closer to what they pay. It keeps no invoices and bills
+  nobody.
 - Support for tools other than Claude Code.
 - Enforcing a cap that cannot be overshot (see `ARCHITECTURE.md`, section 7).

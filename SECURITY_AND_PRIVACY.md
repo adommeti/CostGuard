@@ -17,7 +17,13 @@ its own.
 
 - Cost Guard reads only `~/.claude/projects` (with consent) and its own folder,
   `~/.claude/cost-guard`, which may hold a `prices.json` the person wrote.
-- It asks the engine for the session's project folder, to log it with each task.
+- It asks the engine for the session's project folder, and for the repository
+  that folder belongs to, to log the project with each task. It reads nothing in
+  the repository for this.
+- A project that is given a budget of its own has its folder's path kept in the
+  settings, and its spend by day in the plugin store, for as long as it has one.
+  `prompts off` does not change that: the path is what the budget is attached
+  to. A project with no budget has neither.
 - From 0.7.0 it reads one file in that folder, `.git/HEAD`, as each task starts,
   for the name of the branch checked out. In a worktree it first reads the
   `.git` file that says where the git folder is. It reads nothing else of the
@@ -127,12 +133,19 @@ request.
 
 ## 8. Changing the model or effort
 
-Cost Guard rewrites the model of a request in three cases only: the subagent
-cap, "Finish on Sonnet" at a pause, and an accepted Sonnet tip. It rewrites
-effort only on an accepted effort tip. Each is either a setting the person can
-turn off or a button the person pressed. A hand-off changes the main chat's
-requests only; a subagent keeps the model and effort it asked for. It never
-raises a model or an effort level.
+Cost Guard rewrites the model of a request in four cases only: the subagent cap,
+a model the person set for a kind of subagent, "Finish on Sonnet" at a pause,
+and an accepted Sonnet tip. A model set for a kind of subagent can be Haiku,
+below what the cap alone would give; it is applied only where it is cheaper than
+what the subagent would have run on. It rewrites effort only on an accepted
+effort tip. A standing rule (ADR-014) is such a tip taken ahead of time: the
+person made the rule, by pressing "Always" or with `/spend rules`, and it acts
+only where that tip would have been offered. Whatever is set for a task, by a
+rule or a button, is checked against each request as it goes out, and is not
+applied where it would raise the model or the effort the request asks for. Each
+is either a setting the person can turn off or a button the person pressed. A
+hand-off changes the main chat's requests only; a subagent keeps the model and
+effort it asked for. It never raises a model or an effort level.
 
 ## 9. Fail open
 
