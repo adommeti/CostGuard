@@ -96,7 +96,8 @@ For a hard cap, use your provider's spend limits.
 it.
 
 **Fix:** answer "Ignore the budget today" or "Carry on today" at the question,
-or raise the budget with `/spend set daily <amount>`.
+or raise the budget with `/spend set daily <amount>`. The answer holds in every
+session until midnight.
 
 ### I want no limits
 

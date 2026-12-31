@@ -416,6 +416,22 @@ value in no reply, toast, question, notice, sent prompt, store entry or ledger
 line. Each rule was broken in turn and a test seen to fail. Whether the engine
 lets a mod read that variable in a real session has not been seen.
 
+For answers that hold in every session: "Ignore the budget today" kept in the
+store; a budget ignored, added to or carried on past in another session not
+asked about here, with the other longer budget still asking; an answer from
+yesterday holding nothing; an answer kept beside one another session writes
+between this one's read and its write; the same amount added in two sessions at
+once added once, and an amount added after another session's added to it; an
+answer that cannot be written, or other sessions' that cannot be read, holding
+in this session, with the budget still asking; stored answers in an unknown form
+taken as none; both questions saying the answer holds in every session; each
+once-a-day note not given where another session gave it, and recorded where this
+one did; an answer given after midnight to a question asked before it recorded
+nowhere, with the new day's budget asking for itself; and an answer not
+replacing a later day's already in the store. Another session is stood in for by
+a write to the store: two real sessions have not been run side by side. Each
+rule was broken in turn and a test seen to fail.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -480,6 +496,10 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
     set, the reply ends with the note about the key, and the next session that
     starts says nothing. With the variable unset and set again, the next session
     says it once.
+17. With two sessions open and `/spend set daily 0.30`, answer "Ignore the
+    budget today" in the first. A task in the second that would pass the budget
+    is not asked. The question in the first says the answer holds in every
+    session.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

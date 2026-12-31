@@ -51,6 +51,8 @@ Team reporting is out of scope (section 8).
   task pauses at each. Limits that are off until set are in FR-37 and FR-41. A
   budget pauses a task before the request that would bring spend to it or past
   it, as a task's limit does, taking that request to cost what the last one did.
+  An answer at a budget (an amount added, the budget ignored, or carried on
+  past) holds in every session until midnight.
 - FR-5: Each weekly or monthly budget shows pace: the projected spend and the
   day the budget runs out. It also shows what is safe to spend today: what was
   left of the budget as the day began, over the days left, today among them.
@@ -130,9 +132,9 @@ Team reporting is out of scope (section 8).
   Sonnet and effort offers need an estimate at the band threshold or above.
 - FR-19: A note appears when 40% or more of a task's cost was re-reading a chat
   of 150K tokens or more, or when the prompt cache had lapsed. Each at most once
-  a day in each session. The first is raised while the task is still running.
-  The band's task row also says what re-reading the chat costs at each step,
-  when that is a large part of a step.
+  a day, in whichever session comes to it first. The first is raised while the
+  task is still running. The band's task row also says what re-reading the chat
+  costs at each step, when that is a large part of a step.
 - FR-20: A vague `/spend` request gets a rewritten prompt to use, edit or
   ignore.
 - FR-21: A weekly digest shows spend by kind and up to three habits with rough
