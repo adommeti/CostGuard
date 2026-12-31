@@ -296,6 +296,25 @@ Team reporting is out of scope (section 8).
   once, at the start of a session. Someone new, or someone who has chosen a
   profile already, is not.
 
+### 4.15 A session left running (after 0.9.0)
+
+- FR-60: What a session spends with nobody there has a limit: $25 unless changed
+  (`/spend set away <amount>` or `off`; `/spend away <amount>` or `off` for one
+  session). It counts turns that started themselves and requests made outside
+  any turn, since a person was last seen. A turn a person started is never
+  counted (ADR-017).
+- FR-61: A person is seen in a prompt typed or sent from Remote Control, a
+  `/spend` command, an answer to one of Cost Guard's questions, and the button
+  that starts a `/spend` task. A loop or a schedule firing, a background task
+  reporting in, another session and another plugin are not a person.
+- FR-62: At the limit the session is held and nothing is asked: the request that
+  would pass it is answered with why and is not sent, and each later turn that
+  starts itself is stopped before its first request, at no cost. The next sign
+  of a person lets it go, counts from nothing again, and says once what
+  happened.
+- FR-63: A task whose turn started itself is logged as that, and one stopped by
+  the hold as stopped while away.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent: the

@@ -9,6 +9,7 @@ type Money = (n: number) => string;
 export function resultOf(t: Report["tasks"][number]): string {
   if (t.isStopped && t.stoppedBy === "cancelled") return "not started";
   if (t.isStopped && t.stoppedBy === "cache") return "stopped to compact";
+  if (t.isStopped && t.stoppedBy === "away") return "held while away";
   if (t.isStopped) {
     const at =
       t.stoppedBy === "day"

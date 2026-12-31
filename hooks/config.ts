@@ -38,6 +38,7 @@ export const DEFAULTS: Config = {
   stepLimit: null,
   minuteLimit: null,
   unattendedMin: 60,
+  awayLimit: 25,
   alertUsd: 1,
   emoji: false,
   sizing: true,
@@ -84,6 +85,8 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   // which no command writes, would be met before a cent was spent and pause everything.
   const budgetOf = (n: unknown): number | null => (typeof n === "number" && n > 0 ? n : null);
   c.dailyBudget = budgetOf(c.dailyBudget);
+  // No limit is a choice, and is kept. Anything else that is not an amount is not one.
+  if (c.awayLimit !== null && budgetOf(c.awayLimit) === null) c.awayLimit = DEFAULTS.awayLimit;
   c.weekly = budgetOf(c.weekly);
   c.monthly = budgetOf(c.monthly);
   // A project left with neither budget has none: it is not a project whose spend is kept.

@@ -36,9 +36,10 @@ this task" in the band; the profile's name in the band; and the questions about
 a profile, at the end of setup and after `/spend learn`. From 0.9.0 two more:
 the question at a budget that is about to be passed, and the notice about an API
 key beside a subscription, which also rests on the engine letting a mod see
-whether that variable is set. Since 0.9.0 one more: that a budget answered in
-one session is not asked about in another. These are the manual checks in
-`TEST_STRATEGY.md` section 5.
+whether that variable is set. Since 0.9.0 more: that a budget answered in one
+session is not asked about in another; and the away limit against a real loop,
+schedule or background agent, including that typing in each app releases a hold.
+These are the manual checks in `TEST_STRATEGY.md` section 5.
 
 On 2026-12-29 three things added in 0.7.0 were run in headless sessions, the mod
 loaded from its folder: the report as text, the git branch on a task's line, and
@@ -173,6 +174,17 @@ Listed in `TEST_STRATEGY.md` section 4.
 ### After 0.9.0
 
 Merged since 0.9.0 and not yet in a tagged version.
+
+- **New: the away limit. A session that spends $25 by itself is now held.**
+  Turns nobody typed (a `/loop` or a schedule firing, a background task or agent
+  reporting in) and requests made after a turn has ended are counted, and at the
+  limit the session sends nothing more until someone types. Nothing is asked. On
+  return one line says what happened. A turn you typed is never counted.
+  `/spend away <amount>` or `off` is for one session, `/spend set away` for
+  every session. **This is on for everyone after an update**: a long job left
+  with background agents can now be held, where before it ran on. A task whose
+  turn started itself is marked in the ledger (`self`), and exported tasks gain
+  a last column for it (ADR-017).
 
 - An answer at a budget now holds in every session until midnight. "Ignore the
   budget today", an amount added to today, and "Carry on today" at a weekly,
