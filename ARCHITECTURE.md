@@ -34,7 +34,7 @@ session are reached only through the engine interface, `$`.
 hooks/
   hooks.json           points Claude Code at register.tsx
   register.tsx         all hooks
-  config.ts  history.ts  pricing.ts  dashboard.ts
+    config.ts  history.ts  pricing.ts  dashboard.ts  export.ts
   guidance.ts          what Cost Guard knows about working cheaply, and the profiles
   register.test.tsx    the test suite
 types/index.d.ts       state contract
@@ -45,8 +45,9 @@ docs/                  guides and ADRs
 
 Defined in `types/index.d.ts`.
 
-- `Config`: cost basis, discount, task limit, daily and longer budgets, band
-  threshold, and the emoji, sizing, feedback and tips switches.
+- `Config`: every setting: cost basis and correction, limits, budgets (over
+  everything and by project), profiles, standing rules, notice shares, subagent
+  models, and the on/off switches.
 - `Offer`: an estimate before a task starts: kind, size, likely figure (`p50`),
   80% figure (`p80`), its basis, and any Sonnet offer or rewrite.
 - `Active`: the task being watched: estimate, limit, baseline cost, spend, model
@@ -63,40 +64,39 @@ Defined in `types/index.d.ts`.
 
 ## 5. Events and hooks
 
-| Event                     | What Cost Guard does                                                                                                                                                                                                                                                               |
-| ------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session.start`           | Reads `prices.json`, registers `/spend`, counts the session's spend into today, shows a one-time welcome toast, and once a week says what last week cost, or once a day what yesterday cost                                                                                        |
-| `command.run` (`spend`)   | Home pane, setup, single settings, the running task's limit, the last task's receipt, report, export, learn, forget, stop, or an estimate for a task                                                                                                                               |
-| `turn.start`              | Reads the project folder and the branch checked out there (`.git/HEAD`). Starts tracking the turn as a task, or as the waiting `/spend` task when the turn's text is that task's; starts small-model sizing without waiting for it                                                 |
-| `turn.step`               | Runs the limit gates and the pause question before the request; applies a model or effort switch; afterwards updates spend, totals, context size and cache re-read cost                                                                                                            |
-| `turn.complete`           | Finishes the task: ledger row, history sample, calibration, feedback question, context tip                                                                                                                                                                                         |
-| `agent.spawn`             | Rewrites to Sonnet a subagent that asks for Opus, Fable or Mythos, or that asks for no model or `inherit` under a parent on one of them. Then moves it to the model set for its kind, where that is cheaper still. Refuses it where the number allowed at once are already running |
-| `session.end`             | Counts the session's remaining spend into today                                                                                                                                                                                                                                    |
-| `ui.render` (AbovePrompt) | Draws the band                                                                                                                                                                                                                                                                     |
-| `ui.render` (Pane)        | Draws the pane's views                                                                                                                                                                                                                                                             |
+| Event                     | What Cost Guard does                                                                                                                                                                                                                                                                                                                                                                            |
+| ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session.start`           | Reads `prices.json`, registers `/spend`, counts the session's spend into today, shows a one-time welcome toast, tells once that profiles exist and once of an API key set beside a subscription, and once a week says what last week cost, or once a day what yesterday cost                                                                                                                    |
+| `command.run` (`spend`)   | Home pane, help, setup, single settings, the running task's limit, the last task's receipt, report (in the pane or as text), export, learn, forget, reconcile, prune, rules, profile, tips, stop, or an estimate for a task                                                                                                                                                                     |
+| `turn.start`              | Reads the project folder and the branch checked out there (`.git/HEAD`). Works the totals out again where a budget is set. Starts tracking the turn as a task, or as the waiting `/spend` task when the turn's text is that task's; starts small-model sizing without waiting for it                                                                                                            |
+| `turn.step`               | Runs the limit gates and the pause question before the request; applies a model or effort switch; afterwards updates spend, totals, context size and cache re-read cost                                                                                                                                                                                                                         |
+| `turn.complete`           | Finishes the task: ledger row, history sample, calibration, feedback question, context tip                                                                                                                                                                                                                                                                                                      |
+| `agent.spawn`             | Rewrites to Sonnet a subagent that asks for Opus, Fable or Mythos, or that asks for no model or `inherit` under a parent on one of them. Then moves it to the model set for its kind, where that is cheaper still. Refuses it where the number allowed at once are already running, which a workflow's agents, teammates and resumed agents are not held to. A fork is passed through untouched |
+| `session.end`             | Counts the session's remaining spend into today                                                                                                                                                                                                                                                                                                                                                 |
+| `ui.render` (AbovePrompt) | Draws the band                                                                                                                                                                                                                                                                                                                                                                                  |
+| `ui.render` (Pane)        | Draws the pane's views                                                                                                                                                                                                                                                                                                                                                                          |
 
 ## 6. Task lifecycle
 
 A task is one main-chat turn.
 
 1. **Start.** `turn.start` makes a quick estimate from keywords and history,
-   records the session's cost as the baseline, and applies the default limit. A
-   `/spend` task uses the limit chosen in the pane. With `task auto` the limit
-   is taken from the estimate (section 9).
+   records the session's cost as the baseline, and applies the limit set by hand
+   or else the profile's. A `/spend` task uses the limit chosen in the pane.
+   With `task auto` the limit is taken from the estimate (section 9).
 2. **Size.** The small model's reading arrives a moment later and the estimate
    is recomputed. The update is applied only if the same turn is still active.
    An automatic limit follows the new estimate until the task first pauses. The
    task records that its limit is automatic; opening a pause question clears
    that and fixes the limit at the figure shown, so an answer applies to what
    the person saw.
-3. **Guard.** Before each model request, three checks run in order: task, day,
-   period (section 7).
+3. **Guard.** Before each model request, the checks of section 7 run in order.
 4. **Watch.** After each request, spend and totals are updated.
 5. **Finish.** `turn.complete` logs the actual cost (session cost now minus
-   baseline), adds a history sample unless the task was paused, and decides
-   whether to ask for feedback or show a context tip. The sample is filed under
-   the model family and effort the task ran on, or under neither where one
-   changed part-way (ADR-006).
+   baseline), adds a history sample unless the task was stopped or cut short,
+   and decides whether to ask for feedback or show a context tip. The sample is
+   filed under the model family and effort the task ran on, or under neither
+   where one changed part-way (ADR-006).
 
 ## 7. The limit gate
 
@@ -109,7 +109,9 @@ It applies to the main chat and to every subagent.
   the daily budget.
 - **Period:** this week's spend plus that cost reaches the weekly budget, or
   this month's the monthly one. Each is checked by itself: carrying on past one
-  for the day leaves the other in force.
+  for the day leaves the other in force. A project's weekly and monthly budgets
+  are checked the same way, after those over everything, against that project's
+  own spend.
 
 A budget is so held to before it is passed, as a task's limit is. The question
 says which is so: that the next step would pass the budget, or, where a request
@@ -198,8 +200,10 @@ models; a model the table has no row for is priced as the current Sonnet; and a
 A name matches any model id that contains it, and is tried before the built-in
 table. Dollars per million tokens; `cacheRead` defaults to a tenth of `input`. A
 file that cannot be used is set aside with one notice and built-in prices stand.
-The file changes only what `pricing.ts` is used for: past transcripts, cache
-figures and the Sonnet offer's ratio. Live cost is still the session's figure.
+The file changes everything `pricing.ts` is used for: past transcripts, the
+chat-length part of an estimate, cache figures, the cost of a switch behind the
+Sonnet and effort tips, the cache question, and the shares in `/spend why`. Live
+cost is still the session's figure.
 
 `isKnown()` says whether a model has a row. Cache dollars are recorded only for
 known models, and the report names models a scan priced by the fallback.
@@ -280,38 +284,45 @@ the first 4,000 characters of the prompt:
 
 For ordinary prompts sizing runs after the turn has started, so it never delays
 the first request (ADR-003). With `ask` set, the first request waits for it,
-because the question it may raise is about the task's size (ADR-008).
+because the question it may raise is about the task's size (ADR-008). It waits
+too while a standing rule is on, since the rule acts on that reading (ADR-014).
 
 ## 11. Feedback and tips
 
 - **Feedback question:** raised when the actual cost is over twice the 80%
   figure (and at least $0.50), under a quarter of the likely figure (when that
-  was at least $0.50), or the task was paused.
+  was at least $0.50), or the task was stopped at its own limit. A stop at a
+  budget, a plan limit, a count of requests or minutes, or a lapsed cache says
+  nothing of the task and raises no question.
 - **Answers:** "Bigger than usual" and "Smaller than usual" remove that task's
   sample. "Task ran away" removes nothing: a paused task was never a sample.
   "Estimate was off" adds the task's sample twice more, with its size, model
-  family and effort. "Limit was too low", and any limit raise at a pause, count
-  toward a one-time suggestion to raise the default after three.
+  family and effort. "Limit was too low", and an amount added at a pause or by
+  `/spend limit`, count toward a suggestion to raise the default, made after
+  three and then counted afresh.
 - **Tips:** after sizing, a Sonnet offer, or an offer of a lower effort (medium
   for a small task above it, high for a mid-sized task above it). Both are
   priced first: a switch makes the chat be read again, which `switchCostOf` in
   `pricing.ts` works out from the length of the main chat's last request. The
   Sonnet figure includes it and no offer is made where it outweighs the saving;
   an effort offer is made only where it would be a small part of the task. The
-  levels and shares are in `guidance.ts`. Also a context note when a task has
-  spent 40% or more of its cost re-reading a chat of 150K tokens or more, raised
-  while the task runs and not again when it ends; a cache note when a request on
-  a chat of 60K tokens or more wrote at least 60% of its context to the cache.
+  levels and shares are in `guidance.ts`. For an ordinary prompt both are
+  offered only where the estimate is the band's amount or more; a standing rule
+  is not held to that. Also a context note when a task has spent 40% or more of
+  its cost re-reading a chat of 150K tokens or more, raised while the task runs
+  and not again when it ends; a cache note when a request on a chat of 60K
+  tokens or more wrote at least 60% of its context to the cache.
 - **A lapsed cache, asked about first (ADR-013):** the main chat's last request
   is kept with the time it came back, the model the provider named, how many of
   its tokens were in the cache, and what share of its cache writes lasts five
   minutes, the rest lasting an hour (from the two counts in its usage). Before
   each request from the main chat, once the limits have been looked at, if
   either lifetime has passed and writing that part of the chat again would cost
-  the band's amount or more, the hook asks whether to send. Where it asked and
-  the person sent, the note is not given. The limits, this check and the count
-  of requests are gone round again whenever one of them has asked a question and
-  been told to carry on, since the wait may have brought another into the way.
+  the band's amount or more, on a chat of 60K tokens or more and with `tips` on,
+  the hook asks whether to send. Where it asked and the person sent, the note is
+  not given. The limits, this check and the count of requests are gone round
+  again whenever one of them has asked a question and been told to carry on,
+  since the wait may have brought another into the way.
 - **Muting:** three straight dismissals turn the feedback question off; a kind
   of tip declined three times and never accepted stops appearing (ADR-004).
   `/spend tips` turns one kind off by name, notes included, or clears a kind's
@@ -353,9 +364,9 @@ about a profile is written into logic.
 | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | Session state (`$.state`)                                                                                        | Pane view, active task, a `/spend` task waiting for its turn, totals, today's budget answers, last model and effort, pending question and tip                                                                                                                                                                                                                                                                                            | One session; survives mod reloads                                                                           |
 | Plugin store `config`                                                                                            | Settings                                                                                                                                                                                                                                                                                                                                                                                                                                 | Across sessions                                                                                             |
-| Plugin store `spend`                                                                                             | Spend by day (120 days); what each recent session had cost when last counted (40 sessions)                                                                                                                                                                                                                                                                                                                                               | Across sessions                                                                                             |
+| Plugin store `spend`                                                                                             | Spend by day (120 days); what each recent session had cost when last counted (40 sessions); and spend by day for each project that has a budget                                                                                                                                                                                                                                                                                          | Across sessions                                                                                             |
 | Plugin store `history`                                                                                           | What the last scan of past chats found: kind, model family, cost and day of each task, and cost by day; no prompt text. Deleted by `/spend forget`                                                                                                                                                                                                                                                                                       | Across sessions                                                                                             |
-| Plugin store `samples`                                                                                           | Kind, size, model family, effort, cost and day of up to 3,000 tasks Cost Guard tracked itself; no prompt text                                                                                                                                                                                                                                                                                                                            | Across sessions                                                                                             |
+| Plugin store `samples`                                                                                           | Kind, size, model family, effort, cost and day of up to 3,000 tasks Cost Guard tracked itself, with what each spent re-reading the chat and how many requests the main chat made; no prompt text                                                                                                                                                                                                                                         | Across sessions                                                                                             |
 | Plugin store `calib`, `tally`, `tips`, `consent`, `welcomed`, `profilesSaid`, `digestSaid`, `daySaid`, `noticed` | Calibration ratios; feedback counts; tips accepted and declined; consent; welcome shown; the notice that profiles exist shown; the day yesterday's cost was last said on; the week whose notice was last shown; the budget period and plan windows an 80% notice was given for, the day the daily budget's notice was last given, the day last called unusual, and whether a key in the shell beside a subscription has been remarked on | Across sessions                                                                                             |
 | `~/.claude/cost-guard/ledger-<year>-<month>.jsonl`                                                               | One row per task, with the first 160 characters of the prompt, in the file for its month. `ledger.jsonl` and `ledger.jsonl.old` are what releases before the monthly files left, and are still read                                                                                                                                                                                                                                      | Until the person prunes or deletes it; a month's file past 3 MB is set aside under the month and the moment |
 | `~/.claude/cost-guard/dashboard.html`                                                                            | Last exported dashboard                                                                                                                                                                                                                                                                                                                                                                                                                  | Overwritten on export                                                                                       |
@@ -369,7 +380,11 @@ start that value afresh, so new code never reads an old value's layout.
 
 - The `agent.spawn` hook has a `.catch` that passes the event through unchanged.
 - Store and file writes are wrapped so a failed write never throws into a hook.
-  A setting that could not be saved is reported in the command's reply.
+  A setting that could not be saved is reported in the command's reply. The
+  pane's "Open as web page" button is the exception: its write is not wrapped.
+- A read of spend, settings or tracked samples that fails is not taken for an
+  empty one: nothing is written on top of it, and the read is tried again at the
+  next request.
 - The ledger is added to by reading it and writing it back, as there is no write
   that appends. The write is conditional on the file's version, so a second
   session's line is not written over; a miss is tried again, six times in all. A

@@ -5,7 +5,7 @@ no configuration.
 
 ## Requirements
 
-- Claude Code, a current version, in a terminal session.
+- Claude Code 2.1.348 or later, in a terminal session.
 - Git, which Claude Code uses to fetch the repository.
 
 ## Install

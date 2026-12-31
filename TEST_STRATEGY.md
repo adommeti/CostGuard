@@ -26,9 +26,9 @@ The shared `world()` helper sets up:
 
 ### 2.2 Validation (automated)
 
-`claude plugin validate .` reads the manifest, the marketplace file and the
-hooks module as the engine will. It type-checks the module and the tests against
-the engine's types and holds every session-state key to the contract in
+`claude plugin validate --strict .` reads the manifest, the marketplace file and
+the hooks module as the engine will. It type-checks the module and the tests
+against the engine's types and holds every session-state key to the contract in
 `types/index.d.ts`.
 
 ### 2.3 Formatting (automated)
@@ -421,16 +421,13 @@ lets a mod read that variable in a real session has not been seen.
 These behaviours exist in the code and have no test. Each is a candidate for the
 next change that touches its area.
 
-- The monthly budget's pace line, and its notice.
-- Discount and subscription cost bases.
-- `/spend setup`, `/spend learn`, `/spend forget`, `/spend stop`,
-  `/spend export`.
-- The transcript scanner and `pricing.ts` cost formula.
-- The estimator's match levels beyond starter figures (no test seeds five or
-  more matching samples).
-- Muting: three dismissals of the feedback question; three declines of a tip.
-- Failure paths: a small-model timeout or error, a failed store or file write, a
-  throwing `agent.spawn` hook.
+- The monthly budget's notice, and its pace wording ("on pace for", "runs out").
+- The estimator's fall from a narrower group of past tasks to a broader one.
+- Muting by presses: three dismissals of the feedback question; three declines
+  of a tip. That a kind already muted in the store stays quiet is tested.
+- Failure paths: a sizing or rewrite call that times out or errors; a throwing
+  `agent.spawn` hook. A failed store or file write, and a failed profile call,
+  are tested.
 - HTML escaping in the exported dashboard.
 - Parallel subagents sharing one pause question.
 - The plan-limit row in the band, and reset times in the pane.
@@ -476,6 +473,13 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
 14. With `/spend profile research here` and a task above the band's amount, the
     band's line ends with "Research profile". After `/spend profile clear here`
     the next task's line does not.
+15. With `/spend set daily 0.30` and a task of several requests, the task pauses
+    before today's spend passes $0.30 and the question says "the next step would
+    pass it". "Add $5 to today" lets it carry on.
+16. With `/spend set plan subscription` in a shell that has `ANTHROPIC_API_KEY`
+    set, the reply ends with the note about the key, and the next session that
+    starts says nothing. With the variable unset and set again, the next session
+    says it once.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

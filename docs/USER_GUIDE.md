@@ -34,7 +34,7 @@ Most tasks are small and Cost Guard shows nothing for them.
 ## The band
 
 One line above the prompt, shown for a task estimated at $1 or more, or one that
-has grown to $1.
+has grown to $1. A task started with `/spend <task>` always shows it.
 
 ```
 ▰▰▰▱▱▱▱▱ $1.84 of $5.00 · est $1.20 · today $6.10
@@ -51,19 +51,20 @@ has grown to $1.
   a large part of a step, and it is the figure `/compact` would cut.
 
 When no large task is running, the band appears only if a daily, weekly or
-monthly budget is 80% spent.
+monthly budget is 80% spent, or on a subscription a plan limit is 80% used.
 
 ## When a task reaches its limit
 
 Before a model request that would pass the limit, the task pauses and asks.
 
-| Choice           | What happens                                                     |
-| ---------------- | ---------------------------------------------------------------- |
-| Add $1           | The limit rises by $1 and the task continues                     |
-| Wrap up          | The task is told to say where it got to, and then stops          |
-| Finish on Sonnet | The rest of the task runs on Sonnet, and the limit rises by half |
-| Stop the task    | The turn ends with a note of what was spent                      |
-| Other            | Type an amount to add, such as `3`                               |
+| Choice           | What happens                                                               |
+| ---------------- | -------------------------------------------------------------------------- |
+| Add $1           | The limit rises by $1 and the task continues                               |
+| Wrap up          | The task is told to say where it got to, and then stops                    |
+| Finish on Sonnet | The rest of the task runs on Sonnet, and the limit rises by half           |
+| Add $5           | Offered in place of Finish on Sonnet, on a chat already on Sonnet or Haiku |
+| Stop the task    | The turn ends with a note of what was spent                                |
+| Other            | Type an amount to add, such as `3`                                         |
 
 "Wrap up" is for a task you do not want to pay more for but do not want to lose
 the thread of. It tells the task to make no more tool calls and to reply with
@@ -83,8 +84,12 @@ when you come back, it no longer does anything: send a message to carry on.
 `/spend set unattended 30` changes the wait to 30 minutes, and
 `/spend set unattended off` waits as long as it takes.
 
+In a run with no screen, such as `claude -p`, nobody can answer, so the task
+stops at the limit: $5 unless changed, and at a budget if one is set. For
+scripts, set the limit you want first with `/spend set task <amount>`, or `off`.
+
 Raising limits often is a sign the default is low. After three raises Cost Guard
-suggests a higher default once.
+suggests a higher default, and starts counting again.
 
 You do not have to wait for the question. `/spend limit 10` sets the limit of
 the task that is running to $10, `/spend limit off` removes it, and
@@ -101,8 +106,9 @@ limit chosen there.
 ```
 
 The pane shows the estimate, what it is based on, and buttons to start with a
-limit, start with no limit, or cancel. With `$8` the limit is $8; without it,
-Cost Guard suggests one a little above the 80% figure.
+limit, start on Sonnet where that would be cheaper, start with no limit, or "Not
+now". With `$8` the limit is $8; without it, Cost Guard suggests one a little
+above the 80% figure.
 
 If the request is vague, the pane offers a tighter wording. **Use this prompt**
 starts the task with it, **Edit it** puts it in your prompt box, **Keep mine**
@@ -139,8 +145,9 @@ about the right tasks. `/spend set ask off` turns it off, which is the default.
 Use `off` in place of an amount to remove a budget. A weekly and a monthly
 budget can both be set, so a month's amount can be held to so much a week. A
 task pauses at whichever is reached, and "Carry on today" lets it past that one
-and not the other. The pane shows pace for each: projected spend, and the day
-the budget runs out at the current rate.
+and not the other. An answer at a budget holds for the session it was given in,
+until midnight: another session asks for itself. The pane shows pace for each:
+projected spend, and the day the budget runs out at the current rate.
 
 A budget is checked before each request is sent, and the request is taken to
 cost what the last one did. A task pauses before the request that would bring
@@ -165,10 +172,11 @@ than once, choose the shares: `/spend set warn 50,80` gives a notice at half and
 again at 80%. A budget that passes two shares in one go gives one notice.
 `/spend set warn off` gives none.
 
-With a weekly or monthly budget the pane also says what is safe to spend today:
-"Safe to spend today: $8.00, $5.60 of it left". It is what was left of the
-budget when the day began, shared evenly over the days left, today among them.
-Spend more and tomorrow's figure is lower; spend less and it is higher.
+With a weekly or monthly budget over everything the pane also says what is safe
+to spend today: "Safe to spend today: $8.00, $5.60 of it left". It is what was
+left of the budget when the day began, shared evenly over the days left, today
+among them. Spend more and tomorrow's figure is lower; spend less and it is
+higher.
 
 Whether or not you set a budget, one notice comes on a day that has cost more
 than twice a usual day for you. A usual day is the middle one of the days you
@@ -278,12 +286,13 @@ On a subscription you can hold each task to a share of the 5-hour limit:
 
 A task that has used 20% of the limit then pauses and asks.
 
-| Choice            | What happens                                                   |
-| ----------------- | -------------------------------------------------------------- |
-| Allow another 20% | The task may use that much again, and continues                |
-| Finish on Sonnet  | The rest of the task runs on Sonnet, with half the share added |
-| Stop the task     | The turn ends                                                  |
-| Other             | Type a percentage to allow, such as `10`                       |
+| Choice            | What happens                                                                                                     |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------- |
+| Allow another 20% | The task may use that much again, and continues                                                                  |
+| Wrap up           | The task is told to say where it got to, and then stops                                                          |
+| Finish on Sonnet  | The rest of the task runs on Sonnet, with half the share added. Not offered on a chat already on Sonnet or Haiku |
+| Stop the task     | The turn ends                                                                                                    |
+| Other             | Type a percentage to allow, such as `10`                                                                         |
 
 The share is counted in percentage points of the limit, from where it stood when
 the task started. `/spend set window off` removes it. It is off unless you set
@@ -302,9 +311,9 @@ better caught by how long it has gone on. Two limits do that, on any plan:
 
 `steps` is the number of model requests one task may make, its subagents'
 included. `minutes` is how long it may run. At either, the task pauses and asks:
-allow as many again, or stop. Under Other you can type how many more to allow.
-Time spent waiting for your answer is not counted against the minutes you then
-allow. Both are off unless you set them, and `off` in place of the number
+allow as many again, wrap up, or stop. Under Other you can type how many more to
+allow. Time spent waiting for your answer is not counted against the minutes you
+then allow. Both are off unless you set them, and `off` in place of the number
 removes one. A change reaches a task that is already running.
 
 ### Your own prices
@@ -317,9 +326,12 @@ If you have negotiated rates, or use a model newer than this release, put a
 ```
 
 Figures are dollars per million tokens. A name matches any model id that
-contains it. The file is read when a session starts. It affects estimates
-learned from past chats, cache figures and the Sonnet offer; live cost still
-comes from Claude Code. The report names any model that was priced as a guess.
+contains it. The file is read when a session starts. It affects everything Cost
+Guard prices itself: past chats, the chat-length part of an estimate, cache
+figures, the Sonnet and effort tips, the cache question and the shares in
+`/spend why`. Live cost still comes from Claude Code. The file is looked for
+under your home folder: `CLAUDE_CONFIG_DIR` is not honoured. The report names
+any model that was priced as a guess.
 
 ## Estimates and how they learn
 
@@ -335,13 +347,15 @@ comes from Claude Code. The report names any model that was priced as a guess.
   costs more in a long chat. The estimate adds that for the chat you are in, and
   says so ("with this chat's length counted"). A fresh chat, or `/compact`,
   brings it down.
-- **Past chats.** `/spend learn` asks permission, then reads your last 30 days
-  of Claude Code chats on this computer to seed the history: at most 600 files,
-  the most recently used first. `/spend forget` deletes what it learned from
-  them, and keeps what it learned from tasks it tracked itself. Run while that
-  reading is still going, it also means nothing from the reading is kept.
-- **Feedback.** When a task cost far more or less than estimated, or was paused,
-  the band asks one question.
+- **Past chats.** Typing `/spend learn` gives Cost Guard your permission: it
+  reads your last 30 days of Claude Code chats on this computer to seed the
+  history, with no further question. The first time, the estimate pane also
+  asks, with "Yes, learn from my chats" and "Not now". It reads at most 600
+  files, the most recently used first. `/spend forget` deletes what it learned
+  from them, and keeps what it learned from tasks it tracked itself. Run while
+  that reading is still going, it also means nothing from the reading is kept.
+- **Feedback.** When a task cost far more or less than estimated, or was stopped
+  at its own limit, the band asks one question.
 
 | Answer                                 | Effect                                                |
 | -------------------------------------- | ----------------------------------------------------- |
@@ -355,14 +369,18 @@ comes from Claude Code. The report names any model that was priced as a guess.
 
 ## Tips
 
-| Tip                    | When                                                                                                                                       | Action                                                                                                                                         |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------- |
-| Use Sonnet             | A routine task would run on Opus or Fable, and Sonnet would still be cheaper after reading the chat again                                  | One press switches this task                                                                                                                   |
-| Use medium effort      | A small task above medium effort                                                                                                           | One press switches this task                                                                                                                   |
-| Use high effort        | A mid-sized task above high effort                                                                                                         | One press switches this task                                                                                                                   |
-| Re-reading a long chat | 40% or more of a task's cost went on re-reading a chat of 150K tokens or more                                                              | Run `/compact`, or start a fresh chat                                                                                                          |
-| Cache had lapsed       | The chat has sat idle longer than its cache lasts, before a task or part-way through one, and the next request would cost $1 or more extra | Asked before it is sent: send it, or stop and run `/compact` first. Where the cache's lifetime is not known, a note after the fact, once a day |
-| Tighter prompt         | A `/spend` request is vague                                                                                                                | Use, edit or keep yours                                                                                                                        |
+| Tip                    | When                                                                                                                                       | Action                                                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Use Sonnet             | A routine task would run on Opus or Fable, and Sonnet would still be cheaper after reading the chat again                                  | One press switches this task                                                                                                                                                       |
+| Use medium effort      | A small task above medium effort                                                                                                           | One press switches this task                                                                                                                                                       |
+| Use high effort        | A mid-sized task above high effort                                                                                                         | One press switches this task                                                                                                                                                       |
+| Re-reading a long chat | 40% or more of a task's cost went on re-reading a chat of 150K tokens or more                                                              | Run `/compact`, or start a fresh chat                                                                                                                                              |
+| Cache had lapsed       | The chat has sat idle longer than its cache lasts, before a task or part-way through one, and the next request would cost $1 or more extra | Asked before it is sent, on a chat of 60,000 tokens or more: send it, or stop and run `/compact` first. Where nothing was asked, a note after the fact, once a day in each session |
+| Tighter prompt         | A `/spend` request is vague                                                                                                                | Use, edit or keep yours                                                                                                                                                            |
+
+For an ordinary prompt, the Sonnet and effort tips show only for a task
+estimated at the `alert` amount ($1) or more, and only with `sizing` on. A
+`/spend <task>` offers Sonnet whatever the estimate.
 
 A kind of tip you decline three times and never accept stops appearing.
 `/spend tips` lists the kinds (`model`, `effort`, `rewrite`, and the two notes
@@ -373,19 +391,19 @@ A kind of tip you decline three times and never accept stops appearing.
 
 **Standing rules.** If you take the same tip every time, you can stop being
 asked. After you have pressed "Use Sonnet", or an effort tip, three times, the
-band offers "Always" beside it. With the rule on, a prompt the tip would have
-been offered for starts on Sonnet, or at the lower effort, by itself. The band
-says so, "This task is on Sonnet by your standing rule", and "Undo for this
+band offers "Always" beside it. With the rule on, a prompt the tip fits starts
+on Sonnet, or at the lower effort, by itself, however small the task is. The
+band says so, "This task is on Sonnet by your standing rule", and "Undo for this
 task" puts that one task back. `/spend rules` lists the two rules and whether
 each is on, and `/spend rules off model` turns one off; `on` turns one on
 without waiting for the third time.
 
-A rule acts only where the tip would have: on a routine task, in a chat short
-enough that switching model costs less than it saves. It never moves a task to a
-dearer model or more effort, and it leaves `/spend <task>` alone, where you
-choose how to start. While a rule is on, the first request of each prompt waits
-a moment for the small model's reading, since the rule needs it. Rules do
-nothing with `tips` or `sizing` off.
+A rule acts only where the tip would fit, though the band's $1 does not apply to
+it: on a routine task, in a chat short enough that switching model costs less
+than it saves. It never moves a task to a dearer model or more effort, and it
+leaves `/spend <task>` alone, where you choose how to start. While a rule is on,
+the first request of each prompt waits a moment for the small model's reading,
+since the rule needs it. Rules do nothing with `tips` or `sizing` off.
 
 ## Profiles
 
@@ -445,15 +463,17 @@ learned. Its figures are first drafts and will be gone over against real use.
   actual, the weekly digest, and the accuracy scorecard.
 - `/spend why` — where the last finished task's money went.
 - `/spend report text` — the report's figures as plain text: today, 7 and 30
-  days, the week by kind, project, model and effort, the cache, and how good the
-  estimates have been. In a session with no screen (`claude -p`), `/spend` and
-  `/spend report` answer this way by themselves. It names project folders and
-  holds no prompt text.
+  days, the week by kind, project, branch, model and effort, the cache, the
+  week's habits, and how good the estimates have been. In a session with no
+  screen (`claude -p`), `/spend` and `/spend report` answer this way by
+  themselves. It names project folders and git branches, and holds no prompt
+  text.
 - `/spend export` — the same as an HTML page, saved to
   `~/.claude/cost-guard/dashboard.html` and opened in your browser.
 
-The **weekly digest** lists the last seven days by kind, the three costliest
-tasks, and up to three habits with a rough weekly saving.
+The **weekly digest** lists the last seven days by kind and up to three habits
+with a rough weekly saving. The exported page also lists the three costliest
+tasks.
 
 You do not have to open the report to hear about it. On the first session of
 each week, one note says what last week cost and, if a habit stood out, names it
@@ -472,17 +492,19 @@ many and asking. It cannot be undone. What each day cost in all, and what
 estimates have learned, are kept elsewhere and are not touched; a dashboard or
 export you saved earlier still holds the old tasks until you save it again.
 
-**By project.** Each task is logged with the folder the session was started in,
-and the week is shown by project, by the folder's name. Tasks from before 0.5.0
-have no project.
+**By project.** Each task is logged with its project: the main folder of the
+repository the session is in, or the session's own folder outside a repository.
+The week is shown by project, by the folder's name. Tasks from before 0.5.0 have
+no project.
 
 **By branch.** Each task is also logged with the git branch that was checked out
 when it started, so the report can say what a feature branch has cost this week:
 "By branch in billing: feat/login $2.50, main $1.00". It covers the project the
 session is in, since a branch means nothing outside its own repository. A task
 that changes branch part-way stays under the one it started on. Cost Guard reads
-the branch's name from the project's `.git/HEAD` and reads nothing else there.
-With `prompts` off no branch is logged.
+the branch's name from `.git/HEAD` in the folder the session was started in, and
+reads nothing else there. A session started in a subfolder of a repository
+records no branch. With `prompts` off no branch is logged.
 
 **By model and effort.** The week is also shown by model family and by effort
 level, so you can see what each costs you in practice. A task that changed model
@@ -547,28 +569,28 @@ be shares of only part of the task.
 
 ## Settings
 
-| Name                 | Values                                   | Default | Meaning                                                                                                                                                         |
-| -------------------- | ---------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `task`               | dollars, `auto`, `profile` or `off`      | profile | Limit on every task; `auto` takes it from each task's estimate, `profile` from the profile in force, which is $5 on Daily driver                                |
-| `ask`                | dollars or `off`                         | off     | A prompt estimated at or above this is asked about before it starts                                                                                             |
-| `steps`              | a whole number or `off`                  | off     | The most model requests one task may make before it pauses and asks                                                                                             |
-| `minutes`            | a whole number or `off`                  | off     | The most minutes one task may run before it pauses and asks                                                                                                     |
-| `unattended`         | a whole number or `off`                  | 60      | Minutes a pause question waits for an answer before the task is stopped; `off` waits without limit                                                              |
-| `agent <kind>`       | `haiku`, `sonnet` or `off`               | off     | A cheaper model for one kind of subagent, such as `Explore`. Never moves one to a dearer model                                                                  |
-| `agents`             | a whole number or `off`                  | off     | The most subagents that may run at once                                                                                                                         |
-| `daily`              | dollars or `off`                         | off     | Daily budget                                                                                                                                                    |
-| `weekly` / `monthly` | dollars or `off`                         | off     | Longer budgets; both can be set                                                                                                                                 |
-| `warn`               | whole percents such as `50,80`, or `off` | 80      | The shares of a daily or longer budget at which a notice is given                                                                                               |
-| `plan`               | `subscription` or `api`                  | api     | Whether you are on a subscription, with its usage limits, or on API or Enterprise use                                                                           |
-| `window`             | percent or `off`                         | off     | On a subscription: the share of the 5-hour limit one task may use before it pauses                                                                              |
-| `alert`              | dollars                                  | 1       | The band shows for tasks estimated at or above this                                                                                                             |
-| `discount`           | percent                                  | 0       | Discount off list prices                                                                                                                                        |
-| `emoji`              | `on` / `off`                             | off     | Emoji marks in the band and pane                                                                                                                                |
-| `sizing`             | `on` / `off`                             | on      | Small-model reading of each prompt                                                                                                                              |
-| `feedback`           | `on` / `off`                             | on      | The one-tap question                                                                                                                                            |
-| `tips`               | `on` / `off`                             | on      | Cost-saving tips                                                                                                                                                |
-| `notify`             | `on` / `off`                             | off     | A notice outside the terminal when a task waits at a limit or a budget passes 80%                                                                               |
-| `prompts`            | `on` / `off`                             | on      | Whether the ledger keeps the opening of each prompt and the project folder's path. Off: a task is logged by its kind and size, its project by the folder's name |
+| Name                 | Values                                   | Default | Meaning                                                                                                                                                                                 |
+| -------------------- | ---------------------------------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `task`               | dollars, `auto`, `profile` or `off`      | profile | Limit on every task; `auto` takes it from each task's estimate, `profile` from the profile in force, which is $5 on Daily driver                                                        |
+| `ask`                | dollars or `off`                         | off     | A prompt estimated at or above this is asked about before it starts                                                                                                                     |
+| `steps`              | a whole number or `off`                  | off     | The most model requests one task may make before it pauses and asks                                                                                                                     |
+| `minutes`            | a whole number or `off`                  | off     | The most minutes one task may run before it pauses and asks                                                                                                                             |
+| `unattended`         | a whole number or `off`                  | 60      | Minutes a pause question waits for an answer before the task is stopped; `off` waits without limit                                                                                      |
+| `agent <kind>`       | `haiku`, `sonnet` or `off`               | off     | A cheaper model for one kind of subagent, such as `Explore`. Never moves one to a dearer model                                                                                          |
+| `agents`             | a whole number or `off`                  | off     | The most subagents that may run at once                                                                                                                                                 |
+| `daily`              | dollars or `off`                         | off     | Daily budget                                                                                                                                                                            |
+| `weekly` / `monthly` | dollars or `off`                         | off     | Longer budgets; both can be set                                                                                                                                                         |
+| `warn`               | whole percents such as `50,80`, or `off` | 80      | The shares of a daily or longer budget at which a notice is given                                                                                                                       |
+| `plan`               | `subscription` or `api`                  | api     | Whether you are on a subscription, with its usage limits, or on API or Enterprise use                                                                                                   |
+| `window`             | percent from 1 to 100, or `off`          | off     | On a subscription: the share of the 5-hour limit one task may use before it pauses                                                                                                      |
+| `alert`              | dollars                                  | 1       | The band shows for tasks estimated at or above this                                                                                                                                     |
+| `discount`           | percent up to 95, or `off`               | 0       | Discount off list prices                                                                                                                                                                |
+| `emoji`              | `on` / `off`                             | off     | Emoji marks in the band and pane                                                                                                                                                        |
+| `sizing`             | `on` / `off`                             | on      | Small-model reading of each prompt                                                                                                                                                      |
+| `feedback`           | `on` / `off`                             | on      | The one-tap question                                                                                                                                                                    |
+| `tips`               | `on` / `off`                             | on      | Cost-saving tips                                                                                                                                                                        |
+| `notify`             | `on` / `off`                             | off     | A notice outside the terminal when a question is waiting, a task is stopped for want of an answer, a budget passes a notice share, a plan limit passes 80% or a day runs far past usual |
+| `prompts`            | `on` / `off`                             | on      | Whether the ledger keeps the opening of each prompt and the project folder's path. Off: a task is logged by its kind and size, its project by the folder's name                         |
 
 "Keep subagents on Sonnet or Haiku" is a plugin setting, changed under
 `/plugin`.
@@ -580,7 +602,9 @@ on Haiku; use the kind's name as Claude Code shows it. It only ever moves a
 subagent to a cheaper model than it would have run on, so it cannot undo a
 choice of Haiku. `/spend set agents 4` allows four subagents at once: a fifth is
 refused with a message saying so, and the model can start it when one has
-finished. `off` in place of the model or the number removes either.
+finished. A workflow's agents, teammates and resumed agents are not held to the
+number. A fork is left alone: it keeps the chat's model and is never refused.
+`off` in place of the model or the number removes either.
 
 ## What changes what a task costs
 

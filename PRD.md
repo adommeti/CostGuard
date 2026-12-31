@@ -45,11 +45,12 @@ Team reporting is out of scope (section 8).
 
 ### 4.2 Budgets
 
-- FR-4: Five budgets: default task limit ($5), per-task limit, daily, weekly and
-  monthly. The weekly and the monthly one can both be set, and a task pauses at
-  each. A budget pauses a task before the request that would bring spend to it
-  or past it, as a task's limit does, taking that request to cost what the last
-  one did.
+- FR-4: Limits and budgets: a default task limit ($5, or the profile's), a
+  per-task limit, and daily, weekly and monthly budgets, the last two also for
+  one project (FR-49). The weekly and the monthly one can both be set, and a
+  task pauses at each. Limits that are off until set are in FR-37 and FR-41. A
+  budget pauses a task before the request that would bring spend to it or past
+  it, as a task's limit does, taking that request to cost what the last one did.
 - FR-5: Each weekly or monthly budget shows pace: the projected spend and the
   day the budget runs out. It also shows what is safe to spend today: what was
   left of the budget as the day began, over the days left, today among them.
@@ -66,16 +67,18 @@ Team reporting is out of scope (section 8).
 - FR-7: Before each model request, if the request would pass a limit, the task
   pauses and asks.
 - FR-8: Task-limit choices: add $1, wrap up, finish on Sonnet, stop; a typed
-  amount is accepted. "Wrap up" asks the task to say where it got to, lets the
-  main chat make two more requests for that, and then stops it as stopped at its
-  limit (ADR-012). A typed answer that is not an amount stops the task: an
-  answer is never read for a number or a word it happens to contain.
+  amount is accepted. On a chat already on Sonnet or Haiku, add $5 takes the
+  place of finish on Sonnet. "Wrap up" asks the task to say where it got to,
+  lets the main chat make two more requests for that, and then stops it as
+  stopped at its limit (ADR-012). A typed answer that is not an amount stops the
+  task: an answer is never read for a number or a word it happens to contain.
 - FR-9: The task continues in place after an answer. Stop, or dismissing the
   question, ends the turn with a message. Where the question was closed without
   an answer, or went unanswered for its time, the message says so.
 - FR-43: `/spend set prompts off` keeps no prompt text and no folder path: a
   task is logged by its kind and size, and its project by the folder's own name.
-  Rows already written are not changed, and the reply says so.
+  Rows already written are not changed, and the reply says so. A project with a
+  budget or a profile of its own keeps its path in the settings.
 - FR-42: A question that holds a task waits 60 minutes for its answer by
   default. After that the task is stopped as if the question had been dismissed,
   and the person is told. `/spend set unattended <minutes>` changes the wait and
@@ -84,8 +87,8 @@ Team reporting is out of scope (section 8).
   (`/spend set steps 60`) and by how many minutes it runs
   (`/spend set minutes 30`), for work where dollars say little, as on a
   subscription. Both are off by default. Subagents' requests count. At either
-  limit the task pauses and asks: allow as many again, or stop. The ledger
-  records which limit stopped a task.
+  limit the task pauses and asks: allow as many again, wrap up, or stop. The
+  ledger records which limit stopped a task.
 
 ### 4.4 Cost basis
 
@@ -110,8 +113,8 @@ Team reporting is out of scope (section 8).
 - FR-14: With consent, the last 30 days of local transcripts seed the estimates.
   The person can undo this. Where there are more than are read, the chats used
   most recently are the ones read.
-- FR-15: When an estimate was far off or a task was paused, one question is
-  asked. Three dismissals in a row turn the question off.
+- FR-15: When an estimate was far off or a task was stopped at its own limit,
+  one question is asked. Three dismissals in a row turn the question off.
 - FR-16: An accuracy scorecard shows the share of tasks within the 80% figure,
   overall, by kind, and recent against earlier.
 
@@ -123,28 +126,31 @@ Team reporting is out of scope (section 8).
 - FR-18: A small task above medium effort gets an offer of medium, and a
   mid-sized task above high gets an offer of high. A large task is left alone.
   No offer is made where the change could cost more in re-writing the chat to
-  the prompt cache than a small part of the task.
-- FR-19: A note appears when most of a task's cost was re-reading a long chat,
-  or when the prompt cache had lapsed. Each at most once a day. The first is
-  raised while the task is still running. The band's task row also says what
-  re-reading the chat costs at each step, when that is a large part of a step.
+  the prompt cache than a small part of the task. For an ordinary prompt, the
+  Sonnet and effort offers need an estimate at the band threshold or above.
+- FR-19: A note appears when 40% or more of a task's cost was re-reading a chat
+  of 150K tokens or more, or when the prompt cache had lapsed. Each at most once
+  a day in each session. The first is raised while the task is still running.
+  The band's task row also says what re-reading the chat costs at each step,
+  when that is a large part of a step.
 - FR-20: A vague `/spend` request gets a rewritten prompt to use, edit or
   ignore.
-- FR-21: A weekly digest shows spend by kind, the costliest tasks, and up to
-  three habits with rough savings. On a day's first session one line says what
-  yesterday cost and over how many tasks, where that day passed the band
-  threshold; it is off with `tips` off.
+- FR-21: A weekly digest shows spend by kind and up to three habits with rough
+  savings; the exported page adds the costliest tasks. On a day's first session
+  one line says what yesterday cost and over how many tasks, where that day
+  passed the band threshold; it is off with `tips` off.
 - FR-46: Before a request from the main chat, a task's first or one part-way
   through, where the chat's prompt cache has lapsed and writing the chat to it
   again would cost the band threshold or more, the person is asked: send it, or
   stop and compact first. It is asked only where the session's requests have
-  said how long its cache lasts (ADR-013).
+  said how long its cache lasts, on a chat of 60,000 tokens or more, with `tips`
+  on (ADR-013).
 - FR-22: A kind of tip declined three times and never accepted stops appearing.
   `/spend tips` lists each kind with what was done with it, turns one kind off,
   and brings one back.
 - FR-50: A Sonnet or effort tip taken three times offers "Always", which makes
-  its kind a standing rule. With a rule on, an ordinary prompt the tip would
-  have been offered for starts on Sonnet, or at the lower effort, without a
+  its kind a standing rule. With a rule on, an ordinary prompt the tip fits,
+  however small the task, starts on Sonnet, or at the lower effort, without a
   press; the band says so, and one press undoes it for that task. A task's first
   request waits for the small model's reading while a rule is on. `/spend rules`
   lists the rules and turns one on or off. A rule never raises a model or an
@@ -154,11 +160,13 @@ Team reporting is out of scope (section 8).
 
 - FR-23: Subagents that would run on Opus, Fable or Mythos run on Sonnet,
   whether they ask for one by name, ask for none, or ask to inherit the chat's.
-  A plugin setting turns this off.
+  A plugin setting turns this off. A fork of the chat is left on the chat's own
+  model.
 - FR-48: `/spend set agent <kind> haiku` gives one kind of subagent a cheaper
   model. It only ever moves a subagent to a cheaper model than it would have run
   on. `/spend set agents <number>` refuses a subagent while that many are
-  already running. Both are off until set.
+  already running; a workflow's agents, teammates and resumed agents are not
+  held to it. Both are off until set.
 
 ### 4.8 Reporting
 
@@ -195,8 +203,9 @@ Team reporting is out of scope (section 8).
 - FR-30: A local `prices.json` overrides or adds prices. A model priced as a
   guess is named in the report.
 - FR-31: With `notify` on, a notice is sent through Claude Code's own
-  notifications when a task waits at a limit or a budget passes 80%. Off by
-  default.
+  notifications when a question is waiting, a task is stopped for want of an
+  answer, a budget passes a notice share, a plan limit passes 80% or a day runs
+  far past usual. Off by default.
 
 ### 4.10 Limits that follow the estimate (0.6.0)
 
@@ -219,9 +228,9 @@ Team reporting is out of scope (section 8).
   `/spend setup`, or with `/spend set plan subscription` or
   `/spend set plan api` at any time.
 - FR-37: On a subscription, a task that has used a set share of the 5-hour limit
-  pauses and asks: allow the share again, finish on Sonnet, or stop. The share
-  is set in setup or with `/spend set window <percent>`. Off by default. Without
-  a subscription no plan limit pauses a task.
+  pauses and asks: allow the share again, wrap up, finish on Sonnet, or stop.
+  The share is set in setup or with `/spend set window <percent>`. Off by
+  default. Without a subscription no plan limit pauses a task.
 - FR-38: On a subscription, where a plan window will be full before it resets at
   the pace so far, the pane, the band's plan row and the 80% notice say when. A
   rough figure, and nothing in the first tenth of a window.
@@ -287,12 +296,14 @@ Team reporting is out of scope (section 8).
 
 ## 5. Non-functional requirements
 
-- NFR-1: A failure in Cost Guard never blocks a model request or a subagent.
-  Hooks fail open.
+- NFR-1: A failure in Cost Guard never blocks a model request or a subagent: the
+  engine skips a hook that fails, and the hook on subagent starts passes the
+  start on itself. A question that is closed, cannot be shown or goes unanswered
+  is not a failure, and stops the task.
 - NFR-2: The small-model call has a time cap (8 seconds for sizing) and never
-  delays an ordinary prompt: it runs after the turn has started. The one
-  exception is a person who has set `ask`: their first request waits for it
-  (ADR-008).
+  delays an ordinary prompt: it runs after the turn has started. The exceptions
+  are a person who has set `ask` and one with a standing rule on: their first
+  request waits for it (ADR-008, ADR-014).
 - NFR-3: No dependencies. No network access of its own.
 - NFR-4: The look follows the user's theme through theme colour names; no fixed
   colours in the terminal.
@@ -300,21 +311,27 @@ Team reporting is out of scope (section 8).
 
 ## 6. Defaults
 
-| Setting                                 | Default         |
-| --------------------------------------- | --------------- |
-| Cost basis                              | API list prices |
-| Task limit                              | $5              |
-| Band threshold                          | $1              |
-| Daily, weekly, monthly budgets          | Off             |
-| Small-model sizing                      | On              |
-| Feedback question                       | On              |
-| Tips                                    | On              |
-| Emoji                                   | Off             |
-| Subagent cap                            | On              |
-| Notices outside the terminal            | Off             |
-| Asking before an expensive task         | Off             |
-| A task's share of the 5-hour plan limit | Off             |
-| Limits from each task's estimate        | Off             |
+| Setting                                                      | Default             |
+| ------------------------------------------------------------ | ------------------- |
+| Cost basis                                                   | API list prices     |
+| Profile                                                      | Daily driver        |
+| Task limit                                                   | $5 (Daily driver's) |
+| Band threshold                                               | $1                  |
+| Daily, weekly, monthly budgets                               | Off                 |
+| Small-model sizing                                           | On                  |
+| Feedback question                                            | On                  |
+| Tips                                                         | On                  |
+| Emoji                                                        | Off                 |
+| Subagent cap                                                 | On                  |
+| Notices outside the terminal                                 | Off                 |
+| Asking before an expensive task                              | Off                 |
+| A task's share of the 5-hour plan limit                      | Off                 |
+| Limits from each task's estimate                             | Off                 |
+| Notice shares of a budget                                    | 80%                 |
+| Wait for an unanswered question                              | 60 minutes          |
+| Requests, minutes and subagents at once                      | Off                 |
+| Project budgets, subagent models, standing rules, correction | None                |
+| Prompt text in the ledger                                    | On                  |
 
 ## 7. Success measures
 
