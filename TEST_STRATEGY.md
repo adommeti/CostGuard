@@ -432,6 +432,29 @@ replacing a later day's already in the store. Another session is stood in for by
 a write to the store: two real sessions have not been run side by side. Each
 rule was broken in turn and a test seen to fail.
 
+For the away limit: a typed turn spending past it; turns that start themselves
+held before the request that would pass it, with nothing asked; a held session
+sending nothing and logging nothing for a turn that starts itself; typing
+releasing it, saying once what happened, and counting from nothing again; a
+background task's notification and another plugin's prompt not a person, and
+Remote Control one; a prompt typed over a running turn making the next turn the
+person's; a subagent's requests after its turn ended counted and stopped; an
+answer to a question a person and a closed question not; a `/spend` command a
+person, and one a schedule ran not; the start button; no turn taken to have
+started itself until a prompt is seen coming in; `/spend away` for the session
+with an amount, `off` and nothing, and more words after it taken as a task;
+`/spend set away`; $25 where the setting is not an amount; a cost that cannot be
+read holding nothing and forgetting nothing; the ledger's `self` and `away`; the
+subscription mark; one notice; the exported column and result; help; subagents
+counted after a command with no turn running; a turn counted where the cost
+could not be read as it began; the turn at which a session is held not sized by
+the small model; and a prompt marked as not typed not a person, with an origin
+or without. The prompt's origin is given by the test as the engine's type file
+describes it. No loop, schedule or background agent has been run against it in a
+live session. The tests were written before the code and first run after it, so
+each rule was then broken in turn and a test seen to fail. One could not be made
+to fail by a single change: a cost that cannot be read is kept out twice over.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -500,6 +523,14 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
     budget today" in the first. A task in the second that would pass the budget
     is not asked. The question in the first says the answer holds in every
     session.
+18. With `/spend set away 0.05` and a `/loop` at a one-minute interval, the
+    session is held within a few firings; later firings show the stop text and
+    spend nothing; typing anything releases it with the line about what
+    happened. Do the same typing in the desktop app or an editor, where one is
+    used: typing there must release it too.
+19. With background agents started from one typed prompt and the same setting,
+    the turns they wake are counted and the session is held.
+20. With `notify` on, a notice arrives when the hold begins.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

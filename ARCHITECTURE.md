@@ -69,6 +69,7 @@ Defined in `types/index.d.ts`.
 | ------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `session.start`           | Reads `prices.json`, registers `/spend`, counts the session's spend into today, shows a one-time welcome toast, tells once that profiles exist and once of an API key set beside a subscription, and once a week says what last week cost, or once a day what yesterday cost                                                                                                                    |
 | `command.run` (`spend`)   | Home pane, help, setup, single settings, the running task's limit, the last task's receipt, report (in the pane or as text), export, learn, forget, reconcile, prune, rules, profile, tips, stop, or an estimate for a task                                                                                                                                                                     |
+| `prompt.submit`           | Looks at where the prompt came from, and passes it on unchanged: a person's is a sign that someone is there, for the away limit (ADR-017)                                                                                                                                                                                                                                                       |
 | `turn.start`              | Reads the project folder and the branch checked out there (`.git/HEAD`). Works the totals out again where a budget is set. Starts tracking the turn as a task, or as the waiting `/spend` task when the turn's text is that task's; starts small-model sizing without waiting for it                                                                                                            |
 | `turn.step`               | Runs the limit gates and the pause question before the request; applies a model or effort switch; afterwards updates spend, totals, context size and cache re-read cost                                                                                                                                                                                                                         |
 | `turn.complete`           | Finishes the task: ledger row, history sample, calibration, feedback question, context tip                                                                                                                                                                                                                                                                                                      |
@@ -136,6 +137,34 @@ day's answers already in the store. Another day's answers, and anything in a
 form that is not known, are read as none. Where the store cannot be read or
 written, the answer holds in the session's state alone. The two notes given once
 a day are claimed the same way.
+
+Before any of these, on every request, comes the away check (ADR-017). It is the
+one limit that asks nothing.
+
+- **Away:** what the session has spent with nobody there, plus the last
+  request's cost, reaches `awayLimit` ($25 unless changed, or this session's own
+  from `/spend away`).
+- **Who is there.** The `prompt.submit` hook reads each prompt's `origin`, which
+  the engine sets. A person's (`composer`, `bridge`, `sdk`, `slack-ping`,
+  `auto-continuation`, or one the engine cannot place) is a sign of a person,
+  and so are a `/spend` command with such an origin, an answer to a question and
+  the press that starts a `/spend` task. `turn.start` carries no origin, so a
+  turn is taken to have started itself where no sign was seen since the turn
+  before it began. Until one prompt has been seen coming in, none is.
+- **What is counted.** The session's cost is marked when a turn of the person's
+  ends and when a turn starts itself. Before each request the rise since the
+  mark is added to the count and the mark moved. A sign of a person sets the
+  count to nothing and marks the cost there, so that subagents at work with no
+  turn running are still counted. Nothing is counted while a turn of the
+  person's own runs. A cost that cannot be read adds nothing and moves nothing,
+  and the next request that can read it counts from where the last one left off,
+  or from there where nothing had been marked.
+- **Held.** The request is answered with why and is not sent; a running task is
+  stopped with cause `away`. Every later request is answered the same way until
+  a person is seen, and a turn that starts itself is not sized by the small
+  model, so it costs nothing. That is looked at as the turn starts, so the turn
+  at which the session is held is not sized either. An error in the check lets
+  the request through.
 
 On a subscription, and only there, a fourth check runs after the task's own:
 
@@ -379,6 +408,7 @@ about a profile is written into logic.
 | Store                                                                                                            | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                    | Lifetime                                                                                                    |
 | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | Session state (`$.state`)                                                                                        | Pane view, active task, a `/spend` task waiting for its turn, totals, today's budget answers, last model and effort, pending question and tip                                                                                                                                                                                                                                                                                            | One session; survives mod reloads                                                                           |
+| Session state `away`                                                                                             | Whether prompts have been seen coming in, whether a person has been seen since the last turn began and when, what the session has spent by itself since, this session's own away limit, and whether it is held                                                                                                                                                                                                                           | One session                                                                                                 |
 | Plugin store `gate`                                                                                              | Today's answers at a budget: an amount added to today, the daily budget ignored, and each longer budget carried on past, by its key, which for a project's holds the folder's path. Also which of the two once-a-day notes have been given                                                                                                                                                                                               | Across sessions; read as empty on any other day                                                             |
 | Plugin store `config`                                                                                            | Settings                                                                                                                                                                                                                                                                                                                                                                                                                                 | Across sessions                                                                                             |
 | Plugin store `spend`                                                                                             | Spend by day (120 days); what each recent session had cost when last counted (40 sessions); and spend by day for each project that has a budget                                                                                                                                                                                                                                                                                          | Across sessions                                                                                             |

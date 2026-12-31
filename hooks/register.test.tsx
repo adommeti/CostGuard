@@ -4445,8 +4445,10 @@ test("the report shows the week by branch, for the project the session is in", a
   expect(f[`${DATA}/dashboard.html`] ?? "").toContain(`${line}.`);
   await $.command.run(spend("export csv"));
   const csv = (f[`${DATA}/tasks.csv`] ?? "").split("\n");
-  expect(csv[0]!.endsWith(",text,branch")).toBe(true);
-  expect(csv[1]!.endsWith(',"feat/login"')).toBe(true);
+  // The branch keeps its place, after the text. A column added since comes after it.
+  expect(csv[0]).toContain(",text,branch,");
+  expect(csv[0]!.split(",").indexOf("branch")).toBe(13);
+  expect(csv[1]).toContain(',"feat/login",');
 });
 
 test("where the settings cannot be read as a task starts, the branch is not read", async ($, on) => {
@@ -7325,4 +7327,456 @@ test("an answer does not replace a later day's answers already in the store", as
   expect(w.store.gate).toEqual(tomorrow);
   // The answer still holds here, for the 24th.
   expect(w.asked.length).toBe(1);
+});
+
+// ---------------------------------------------------------------- after 0.9.0: the away limit
+
+/** A prompt the person typed at the keyboard. */
+const typed = ($: any, more: object = {}) =>
+  $.prompt.submit({
+    text: "carry on",
+    origin: { kind: "composer" },
+    wait: false,
+    ...more,
+  } as never);
+
+/** A prompt nobody typed: a loop or a schedule firing unless another kind is named. */
+const fired = ($: any, origin: object = { kind: "scheduled-trigger" }) =>
+  $.prompt.submit({ text: "check the build", origin, wait: false } as never);
+
+/** One whole turn: started, so many requests made, and ended. What each request came back with. */
+async function turnOf($: any, turnId: string, requests = 1): Promise<string[]> {
+  await $.turn.start({ turnId, text: "check the build" });
+  const said: string[] = [];
+  for (let i = 0; i < requests; i += 1) said.push(await step($, i, turnId));
+  await finish($, turnId);
+  return said;
+}
+
+/** A request from a subagent with no turn of the main chat running. What it came back with. */
+async function subAlone($: any): Promise<string> {
+  const e = { turnId: "sub1", index: 0, model: "sonnet", messageCount: 1, agentId: "a1" };
+  let text = "";
+  for await (const c of $.turn.step(e as never)) if (c.kind === "text") text += c.text;
+  return text;
+}
+
+/** $10 allowed while away and $4 a request. The person types one turn, which costs $4, and leaves. */
+async function leftAlone($: any, w: any, more: object = {}): Promise<void> {
+  w.store.config = { taskLimit: null, awayLimit: 10, ...more };
+  w.stepUsd = 4;
+  await typed($);
+  await turnOf($, "t0");
+}
+
+/** Left alone, and held: two turns start themselves at $4 each, and a third would make $12. */
+async function leftAndHeld($: any, w: any, more: object = {}): Promise<string> {
+  await leftAlone($, w, more);
+  await fired($);
+  await turnOf($, "t1"); // $4 by itself
+  await fired($);
+  await turnOf($, "t2"); // $8 by itself
+  await fired($);
+  return (await turnOf($, "t3"))[0]!;
+}
+
+const HELD = "Cost Guard stopped this";
+const awayNotes = (w: any) => w.toasts.filter((t: string) => t.includes("While you were away"));
+
+test("a turn the person typed may spend past the away limit", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, awayLimit: 10 };
+  w.stepUsd = 4;
+  await typed($);
+  // $12 in one typed turn, where $10 is allowed while away.
+  expect(await turnOf($, "t1", 3)).toEqual(["", "", ""]);
+  await typed($);
+  expect(await turnOf($, "t2", 3)).toEqual(["", "", ""]);
+  expect(w.modelCalls).toBe(6);
+});
+
+test("turns that start themselves are held at the away limit, before the request that would pass it", async ($, on) => {
+  const w = world(on);
+  await leftAlone($, w); // $4, typed
+  await fired($);
+  expect(await turnOf($, "t1")).toEqual([""]); // $4 by itself
+  await fired($);
+  expect(await turnOf($, "t2")).toEqual([""]); // $8 by itself
+  await fired($);
+  // Another request like the last would make $12 of the $10.
+  const [said] = await turnOf($, "t3");
+  expect(said).toContain(HELD);
+  expect(said).toContain("about $8.00 by itself");
+  expect(said).toContain("away limit of $10.00");
+  expect(said).toContain("Type anything to carry on");
+  expect(w.modelCalls).toBe(3);
+  // Nothing is asked of a person who is not there.
+  expect(w.asked.length).toBe(0);
+});
+
+test("while a session is held, a turn that starts itself makes no request and costs nothing", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  expect(await leftAndHeld($, w)).toContain(HELD);
+  const rows = d.ledger.split("\n").filter(Boolean).length;
+  await fired($);
+  expect((await turnOf($, "t4", 2)).every((said) => said.includes(HELD))).toBe(true);
+  expect(w.modelCalls).toBe(3);
+  expect(w.usd).toBe(12);
+  expect(d.ledger.split("\n").filter(Boolean).length).toBe(rows);
+});
+
+test("typing releases a held session, and says once what happened", async ($, on) => {
+  const w = world(on);
+  await leftAndHeld($, w);
+  await fired($);
+  await turnOf($, "t4");
+  expect(awayNotes(w).length).toBe(0);
+  await typed($);
+  expect(awayNotes(w).length).toBe(1);
+  // $8 over the two turns that ran; the third and the fourth were stopped before they spent.
+  expect(awayNotes(w)[0]).toContain("about $8.00");
+  expect(awayNotes(w)[0]).toContain("2 turns that started themselves");
+  expect(awayNotes(w)[0]).toContain("2 more were stopped at no cost");
+  expect(await turnOf($, "t5", 3)).toEqual(["", "", ""]);
+  // The count starts again from nothing: $4 by itself, then $8, where the $8 from before
+  // would have made the first of these $12.
+  await fired($);
+  expect(await turnOf($, "t6")).toEqual([""]);
+  await fired($);
+  expect(await turnOf($, "t7")).toEqual([""]);
+  await typed($);
+  expect(awayNotes(w).length).toBe(1);
+});
+
+test("a background task reporting in starts a turn nobody typed, as a loop does", async ($, on) => {
+  const w = world(on);
+  await leftAlone($, w);
+  const woke = { kind: "task-notification" };
+  await fired($, woke);
+  await turnOf($, "t1");
+  await fired($, woke);
+  await turnOf($, "t2");
+  await fired($, woke);
+  expect((await turnOf($, "t3"))[0]).toContain(HELD);
+});
+
+test("a prompt another plugin sent is not someone being there", async ($, on) => {
+  const w = world(on);
+  await leftAlone($, w);
+  const plugin = { kind: "plugin", name: "looper", asUser: true };
+  await fired($, plugin);
+  await turnOf($, "t1");
+  await fired($, plugin);
+  await turnOf($, "t2");
+  await fired($, plugin);
+  expect((await turnOf($, "t3"))[0]).toContain(HELD);
+});
+
+test("a prompt from Remote Control is someone being there", async ($, on) => {
+  const w = world(on);
+  await leftAlone($, w);
+  for (const id of ["t1", "t2", "t3", "t4"]) {
+    await fired($, { kind: "bridge" });
+    expect(await turnOf($, id)).toEqual([""]);
+  }
+  expect(w.modelCalls).toBe(5);
+});
+
+test("a prompt typed while a turn is running makes the next turn the person's own", async ($, on) => {
+  const w = world(on);
+  await leftAlone($, w);
+  await fired($);
+  await $.turn.start({ turnId: "t1", text: "check the build" });
+  await step($, 0, "t1"); // $4 by itself
+  // Typed over the running turn, and queued behind it.
+  await typed($, { turnId: "t1" });
+  await finish($, "t1");
+  // $12 more, in a turn that is theirs.
+  expect(await turnOf($, "t2", 3)).toEqual(["", "", ""]);
+});
+
+test("a subagent still at work after its turn has ended spends away money, and is stopped once that is held", async ($, on) => {
+  const w = world(on);
+  await leftAlone($, w); // the typed turn has ended
+  expect(await subAlone($)).toBe(""); // $4 with nobody there
+  expect(await subAlone($)).toBe(""); // $8
+  expect(await subAlone($)).toContain(HELD); // $12 would pass $10
+  expect(w.modelCalls).toBe(3);
+  // The turn the main chat then starts by itself is stopped too.
+  await fired($);
+  expect((await turnOf($, "t1"))[0]).toContain(HELD);
+  expect(w.modelCalls).toBe(3);
+});
+
+test("answering one of Cost Guard's questions counts as someone being there", async ($, on) => {
+  const w = world(on, ["10"]);
+  w.store.config = { taskLimit: 5, awayLimit: 10 };
+  w.stepUsd = 4;
+  await fired($);
+  await $.turn.start({ turnId: "t1", text: "check the build" });
+  expect(await step($, 0, "t1")).toBe(""); // $4 by itself
+  // Another $4 would pass the task's $5: asked, and $10 more is typed in answer.
+  expect(await step($, 1, "t1")).toBe(""); // $8
+  expect(w.asked.length).toBe(1);
+  // With no answer this request would be held: $8 by itself, and $4 more against $10.
+  expect(await step($, 2, "t1")).toBe("");
+  expect(w.modelCalls).toBe(3);
+});
+
+test("a question nobody answers is not someone being there", async ($, on) => {
+  const w = world(on); // every question is closed without an answer
+  w.store.config = { taskLimit: 5, awayLimit: 10 };
+  w.stepUsd = 4;
+  await fired($);
+  await $.turn.start({ turnId: "t1", text: "check the build" });
+  expect(await step($, 0, "t1")).toBe(""); // $4 by itself
+  // Another $4 would pass the task's $5: asked, and closed unanswered, which stops the task.
+  expect(await step($, 1, "t1")).toContain("Cost Guard paused");
+  await finish($, "t1");
+  expect(w.asked.length).toBe(1);
+  await fired($);
+  expect(await turnOf($, "t2")).toEqual([""]); // $8 by itself
+  await fired($);
+  // Had the closed question counted as a person, this would be $4 more on $4, and go.
+  expect((await turnOf($, "t3"))[0]).toContain(HELD);
+});
+
+test("a /spend command counts as someone being there", async ($, on) => {
+  const w = world(on);
+  await leftAndHeld($, w);
+  await $.command.run(spend("why"));
+  expect(awayNotes(w).length).toBe(1);
+  await fired($);
+  expect(await turnOf($, "t4")).toEqual([""]);
+});
+
+test("a /spend command that a schedule ran is not someone being there", async ($, on) => {
+  const w = world(on);
+  await leftAndHeld($, w);
+  await $.command.run({
+    command: "spend",
+    args: "why",
+    origin: { kind: "scheduled-trigger" },
+  } as never);
+  expect(awayNotes(w).length).toBe(0);
+  await fired($);
+  expect((await turnOf($, "t4"))[0]).toContain(HELD);
+});
+
+test("the start button on a /spend task is a person's press, and the task is theirs", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  await leftAlone($, w);
+  await $.command.run(spend("$20 build a small script"));
+  await pressStart($);
+  await $.turn.start({ turnId: "t1", text: "build a small script" });
+  // $12, past the $10 allowed while away, in a task the person started.
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe("");
+  await finish($);
+  expect(d.ledger).not.toContain('"self"');
+});
+
+test("until a prompt has been seen coming in, no turn is taken to have started itself", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, awayLimit: 10 };
+  w.stepUsd = 4;
+  // Nothing says where these turns came from, so each is taken for the person's.
+  expect(await turnOf($, "t1", 3)).toEqual(["", "", ""]);
+  expect(await turnOf($, "t2", 3)).toEqual(["", "", ""]);
+  expect(w.modelCalls).toBe(6);
+});
+
+test("/spend away sets the limit for this session and leaves the setting", async ($, on) => {
+  const w = world(on);
+  await leftAlone($, w);
+  const out = (await $.command.run(spend("away 50"))).text;
+  expect(out).toContain("$50.00");
+  expect(out).toContain("this session");
+  expect((w.store.config as any).awayLimit).toBe(10);
+  for (const id of ["t1", "t2", "t3", "t4"]) {
+    await fired($);
+    expect(await turnOf($, id)).toEqual([""]); // $16 by itself, of $50
+  }
+  expect((await $.command.run(spend("away"))).text).toContain("$50.00 for this session");
+});
+
+test("/spend away off lifts the limit for this session", async ($, on) => {
+  const w = world(on);
+  await leftAlone($, w);
+  expect((await $.command.run(spend("away off"))).text).toContain("No away limit for this session");
+  for (const id of ["t1", "t2", "t3", "t4"]) {
+    await fired($);
+    expect(await turnOf($, id)).toEqual([""]);
+  }
+});
+
+test("more words after /spend away are a task, not the command", async ($, on) => {
+  world(on);
+  const out = (await $.command.run(spend("away from the old parser, move the tests"))).text;
+  expect(out).toContain("Estimate for this");
+});
+
+test("/spend set away changes the setting, and off turns the limit off", async ($, on) => {
+  const w = world(on);
+  expect((await $.command.run(spend("set away 30"))).text).toContain("held after $30.00 by itself");
+  expect((w.store.config as any).awayLimit).toBe(30);
+  expect((await $.command.run(spend("set away off"))).text).toContain("no away limit");
+  expect((w.store.config as any).awayLimit).toBe(null);
+  expect((await $.command.run(spend("set away lots"))).text).toContain("Give an amount");
+  w.stepUsd = 4;
+  w.store.config = { ...(w.store.config as object), taskLimit: null };
+  await typed($);
+  await turnOf($, "t0");
+  for (const id of ["t1", "t2", "t3", "t4", "t5", "t6", "t7", "t8"]) {
+    await fired($);
+    expect(await turnOf($, id)).toEqual([""]); // $32 by itself, with no limit
+  }
+});
+
+test("the away limit is $25 unless it is set, or is stored as something that is not an amount", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, awayLimit: "lots" };
+  w.stepUsd = 10;
+  expect((await $.command.run(spend("set alert 1"))).text).toContain("held after $25.00 by itself");
+  await typed($);
+  await turnOf($, "t0");
+  await fired($);
+  expect(await turnOf($, "t1")).toEqual([""]); // $10 by itself
+  await fired($);
+  expect(await turnOf($, "t2")).toEqual([""]); // $20
+  await fired($);
+  // Another $10 would make $30 of the $25.
+  expect((await turnOf($, "t3"))[0]).toContain("away limit of $25.00");
+});
+
+test("where the session's cost cannot be read, a request is not held and nothing is forgotten", async ($, on) => {
+  const w = world(on);
+  await leftAlone($, w);
+  await fired($);
+  await turnOf($, "t1"); // $4 by itself
+  w.failUsage = true;
+  await fired($);
+  expect(await turnOf($, "t2")).toEqual([""]); // $8, uncounted while the cost cannot be read
+  w.failUsage = false;
+  await fired($);
+  // Read again, the $8 is all there: another $4 would pass $10.
+  const [said] = await turnOf($, "t3");
+  expect(said).toContain(HELD);
+  expect(said).toContain("about $8.00 by itself");
+});
+
+test("a task that started itself is logged as that, and one held part-way as stopped while away", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  await leftAlone($, w);
+  expect(d.ledger).not.toContain('"self"'); // the typed task
+  await fired($);
+  // $4, then $8, and a third request would make $12 of the $10.
+  const said = await turnOf($, "t1", 4);
+  expect(said.slice(0, 2)).toEqual(["", ""]);
+  expect(said[2]).toContain(HELD);
+  // Stopped stays stopped, and says why.
+  expect(said[3]).toContain(HELD);
+  const row = JSON.parse(d.ledger.trim().split("\n").at(-1)!);
+  expect(row.self).toBe(true);
+  expect(row.isStopped).toBe(true);
+  expect(row.stoppedBy).toBe("away");
+  expect(row.actual).toBe(8);
+});
+
+test("on a subscription the away figures are marked as approximate", async ($, on) => {
+  const w = world(on);
+  const said = await leftAndHeld($, w, { basis: "subscription" });
+  expect(said).toContain("about ≈$8.00 by itself");
+  expect(said).toContain("away limit of ≈$10.00");
+});
+
+test("with notices on, one is sent when a session is held", async ($, on) => {
+  const w = world(on);
+  await leftAndHeld($, w, { notify: true });
+  expect(w.notes.filter((n: string) => n.includes("by itself")).length).toBe(1);
+  await fired($);
+  await turnOf($, "t4");
+  expect(w.notes.filter((n: string) => n.includes("by itself")).length).toBe(1);
+});
+
+test("a task stopped while away is named as that in the exported tasks", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  await leftAlone($, w);
+  await fired($);
+  await turnOf($, "t1", 3);
+  await $.command.run(spend("export csv"));
+  const csv = Object.entries(f).find(([path]) => path.endsWith("tasks.csv"))?.[1] ?? "";
+  expect(csv).toContain("held while away");
+  // Whether a task started itself is the last column, after those that were there before.
+  expect(csv.split("\n")[0]).toMatch(/,branch,self$/);
+});
+
+test("help and the settings line name the away limit", async ($, on) => {
+  world(on);
+  expect((await $.command.run(spend("help"))).text).toContain("/spend away");
+  expect((await $.command.run(spend("set alert 1"))).text).toContain("held after $25.00 by itself");
+});
+
+test("a command with no turn running does not stop the count of what subagents spend after it", async ($, on) => {
+  const w = world(on);
+  await leftAlone($, w); // the typed turn has ended, at $4
+  await $.command.run(spend("why")); // someone is there: counted from nothing, from here
+  expect(await subAlone($)).toBe(""); // $4 with nobody there
+  expect(await subAlone($)).toBe(""); // $8
+  expect(await subAlone($)).toContain(HELD); // $12 would pass $10
+  expect(w.modelCalls).toBe(3);
+});
+
+test("a turn that starts itself is counted even where the session's cost could not be read as it began", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, awayLimit: 10 };
+  w.stepUsd = 4;
+  await fired($);
+  w.failUsage = true;
+  await $.turn.start({ turnId: "t1", text: "check the build" });
+  w.failUsage = false;
+  expect(await step($, 0, "t1")).toBe(""); // counted from here: $4
+  expect(await step($, 1, "t1")).toBe(""); // $8
+  expect(await step($, 2, "t1")).toContain(HELD); // $12 would pass $10
+  expect(w.modelCalls).toBe(2);
+});
+
+test("the turn at which a session is held is not sized by the small model", async ($, on) => {
+  const w = world(on);
+  let sized = 0;
+  on("model.complete", () => {
+    sized += 1;
+    return { value: { isAnswered: true, text: "code small clear", usage: USAGE } };
+  });
+  await leftAlone($, w);
+  await fired($);
+  await turnOf($, "t1"); // $4 by itself
+  await fired($);
+  await turnOf($, "t2"); // $8 by itself
+  await until(() => false);
+  const before = sized;
+  expect(before).toBeGreaterThan(0); // turns that run are sized
+  await fired($);
+  // Its first request would pass the limit, so it is to cost nothing: no reading of it either.
+  expect((await turnOf($, "t3"))[0]).toContain(HELD);
+  await until(() => false);
+  expect(sized).toBe(before);
+});
+
+test("a prompt marked as not typed is not someone being there, wherever it came from", async ($, on) => {
+  const w = world(on);
+  await leftAndHeld($, w);
+  await $.prompt.submit({ text: "an idle notice", isMeta: true, wait: false } as never);
+  await $.prompt.submit({
+    text: "an idle notice",
+    isMeta: true,
+    wait: false,
+    origin: { kind: "composer" },
+  } as never);
+  expect(awayNotes(w).length).toBe(0);
+  await fired($);
+  expect((await turnOf($, "t4"))[0]).toContain(HELD);
 });

@@ -99,12 +99,25 @@ it.
 or raise the budget with `/spend set daily <amount>`. The answer holds in every
 session until midnight.
 
+### "Cost Guard stopped this: nobody has typed since..."
+
+**Cause:** the session spent its away limit ($25 unless changed) in turns nobody
+typed: a `/loop`, a schedule, or background agents waking the chat.
+
+**Fix:** type anything, and the session carries on. For a job meant to run
+alone, `/spend away 100` before you leave, or `/spend away off`. To change it
+for every session, `/spend set away <amount>` or `off`.
+
+If typing does not release it, run `/spend away off` and report it: the engine
+is then not saying that your prompts are typed, which the away limit goes by.
+
 ### I want no limits
 
-**Fix:** `/spend set task off`, and `off` for `daily`, `weekly` and `monthly`.
-For a project's budgets, `/spend set weekly off here` and `monthly off here`. If
-you set them, `off` for `steps`, `minutes`, `window` and `ask` too. A task
-started with `/spend $8 <task>` keeps the limit it was started with.
+**Fix:** `/spend set task off`, and `off` for `daily`, `weekly`, `monthly` and
+`away`. For a project's budgets, `/spend set weekly off here` and
+`monthly off here`. If you set them, `off` for `steps`, `minutes`, `window` and
+`ask` too. A task started with `/spend $8 <task>` keeps the limit it was started
+with.
 
 ## Figures
 

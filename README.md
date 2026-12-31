@@ -57,6 +57,18 @@ A question nobody answers for an hour stops the task, so a session you have
 walked away from is not held for good. "Wrap up" lets a task at its limit say
 where it got to before it stops.
 
+### Hold a session that spends with nobody there
+
+A session left running can spend without meeting any of those limits: a `/loop`
+fires, a schedule wakes it, a background agent reports in and the chat carries
+on. Each turn may be small. Cost Guard counts what a session spends in turns
+nobody typed, and at $25 it holds the session: nothing more is sent, and nothing
+is asked, until you type. It then says in one line what happened while you were
+away. A turn you started yourself is never counted, however long it runs.
+
+`/spend away 100` raises the limit for one session, for a job you mean to leave
+running. `/spend set away <amount>` changes it for good, and `off` removes it.
+
 ### Limits and budgets
 
 - A default limit on every task ($5, or what your profile sets: $3 to $8), or a
@@ -202,6 +214,9 @@ it starts tracking with your next prompt. See
 - **It does not guarantee a hard cap.** The check runs before each model request
   and takes it to cost what the last one did, so a dearer request can take a
   task or a budget slightly over, and parallel subagents can overshoot together.
+- **It does not know a person from a script that types.** The away limit goes by
+  where the engine says a prompt came from. A prompt sent by a program through a
+  channel the engine takes for the keyboard counts as you.
 - **It does not wait in a run with no screen.** In `claude -p` nobody can answer
   a question, so a task stops at its limit: $5 unless changed. For scripts, set
   the limit you want first with `/spend set task <amount>`, or `off`.
