@@ -90,6 +90,16 @@ parallel subagents already running all finish.
 **Fix:** expected behaviour. Set the limit a little below what you can accept.
 For a hard cap, use your provider's spend limits.
 
+### A subagent was refused: "this task may start no more subagents"
+
+**Cause:** the task had started ten subagents (or the number set with
+`/spend set fanout`), you were asked, and the answer was "No more for this
+task".
+
+**Fix:** none needed: the task carries on with the agents it has. The next task
+starts its own count. To be asked later, `/spend set fanout 25`; never,
+`/spend set fanout off`.
+
 ### This session is paused on every prompt
 
 **Cause:** the daily or longer budget is spent, or the next request would pass
@@ -115,9 +125,9 @@ is then not saying that your prompts are typed, which the away limit goes by.
 
 **Fix:** `/spend set task off`, and `off` for `daily`, `weekly`, `monthly` and
 `away`. For a project's budgets, `/spend set weekly off here` and
-`monthly off here`. If you set them, `off` for `steps`, `minutes`, `window` and
-`ask` too. A task started with `/spend $8 <task>` keeps the limit it was started
-with.
+`monthly off here`. If you set them, `off` for `steps`, `minutes`, `window`,
+`ask` and `fanout` too. A task started with `/spend $8 <task>` keeps the limit
+it was started with.
 
 ## Figures
 

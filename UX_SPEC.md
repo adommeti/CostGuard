@@ -142,16 +142,17 @@ stops the task, as dismissing the question does. The weekly and monthly question
 and the cache question take no amount: anything typed there stops. Under the
 question before a task starts, a typed amount is the task's limit.
 
-| Limit                                                              | Options                                                               |
-| ------------------------------------------------------------------ | --------------------------------------------------------------------- |
-| Task                                                               | Add $1 · Wrap up · Finish on Sonnet (+half the limit) · Stop the task |
-| Task, already on a cheap model                                     | Add $1 · Wrap up · Add $5 · Stop the task                             |
-| Day                                                                | Add $5 to today · Ignore the budget today · Stop                      |
-| Week, or month: each asked about by itself                         | Carry on today · Stop                                                 |
-| A task's share of the 5-hour plan limit                            | Allow another N% · Wrap up · Finish on Sonnet · Stop the task         |
-| Requests one task may make                                         | Allow another N requests · Wrap up · Stop the task                    |
-| Minutes one task may run                                           | Allow another N minutes · Wrap up · Stop the task                     |
-| A lapsed prompt cache, before a task starts or part-way through it | Send it · Stop, and compact first                                     |
+| Limit                                                              | Options                                                                           |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------- |
+| Task                                                               | Add $1 · Wrap up · Finish on Sonnet (+half the limit) · Stop the task             |
+| Task, already on a cheap model                                     | Add $1 · Wrap up · Add $5 · Stop the task                                         |
+| Day                                                                | Add $5 to today · Ignore the budget today · Stop                                  |
+| Week, or month: each asked about by itself                         | Carry on today · Stop                                                             |
+| A task's share of the 5-hour plan limit                            | Allow another N% · Wrap up · Finish on Sonnet · Stop the task                     |
+| Requests one task may make                                         | Allow another N requests · Wrap up · Stop the task                                |
+| Minutes one task may run                                           | Allow another N minutes · Wrap up · Stop the task                                 |
+| Subagents one task may start                                       | Allow up to 2N · Any number for this task · No more for this task · Stop the task |
+| A lapsed prompt cache, before a task starts or part-way through it | Send it · Stop, and compact first                                                 |
 
 The question about a daily, weekly or monthly budget says which of two things is
 so. Before the budget is reached: "today's spend is about $1.20 of the $2.00
@@ -161,6 +162,13 @@ in every session: at the daily budget, "Adding to the budget, or ignoring it,
 holds in every session today"; at a longer one, "Carry on today? That holds in
 every session." A session about to ask looks first at what the others were told
 today, and does not ask where one of them has answered.
+
+The question about subagents is asked as one is about to start, and that start
+waits for the answer: "Cost Guard: this task has started 10 subagents, the most
+it may start without asking. Each one starts with nothing cached and builds a
+context of its own. Start more? (Under Other, type how many more to allow.)"
+After "No more for this task" nothing more is asked, and the model is told at
+each further start why it was refused (ADR-018).
 
 "Wrap up" puts an instruction into the running turn to stop and summarise, lets
 the main chat make two more requests, and then stops the task (ADR-012). To

@@ -35,6 +35,7 @@ export const DEFAULTS: Config = {
   projects: {},
   agentModels: {},
   agentsAtOnce: null,
+  fanOut: 10,
   stepLimit: null,
   minuteLimit: null,
   unattendedMin: 60,
@@ -85,6 +86,9 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   // which no command writes, would be met before a cent was spent and pause everything.
   const budgetOf = (n: unknown): number | null => (typeof n === "number" && n > 0 ? n : null);
   c.dailyBudget = budgetOf(c.dailyBudget);
+  // Asking nothing is a choice, and is kept. Anything else that is not a count is not one.
+  if (c.fanOut !== null && !(Number.isSafeInteger(c.fanOut) && c.fanOut > 0))
+    c.fanOut = DEFAULTS.fanOut;
   // No limit is a choice, and is kept. Anything else that is not an amount is not one.
   if (c.awayLimit !== null && budgetOf(c.awayLimit) === null) c.awayLimit = DEFAULTS.awayLimit;
   c.weekly = budgetOf(c.weekly);

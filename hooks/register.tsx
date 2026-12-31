@@ -120,7 +120,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-8" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-21" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-22" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
@@ -149,6 +149,7 @@ const HELP = [
   "                            unattended (minutes a question waits, or off),",
   "                            away (dollars a session may spend by itself, or off),",
   "                            agent <kind> (haiku, sonnet or off), agents (how many at once, or off),",
+  "                            fanout (how many subagents a task may start before it is asked, or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify, prompts (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
@@ -1125,6 +1126,9 @@ function taskOf(
     planAllow: null,
     stepAllow: null,
     minuteAllow: null,
+    agents: 0,
+    agentAllow: null,
+    isFanOutShut: false,
     sent: 0,
     unanswered: null,
     isClosed: false,
@@ -1223,9 +1227,10 @@ async function planFields(
 }
 
 /** How many requests and minutes a task starting now may take before it pauses, from the settings. */
-const runFields = (c: Config): Pick<Active, "stepAllow" | "minuteAllow"> => ({
+const runFields = (c: Config): Pick<Active, "stepAllow" | "minuteAllow" | "agentAllow"> => ({
   stepAllow: c.stepLimit,
   minuteAllow: c.minuteLimit,
+  agentAllow: c.fanOut,
 });
 
 /** Whole minutes since the task started, counting a part of one as one. */
@@ -1563,6 +1568,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     isStopped: a.isStopped,
     ...(a.isStopped && a.stoppedBy ? { stoppedBy: a.stoppedBy } : {}),
     ...(a.isSelf ? { self: true as const } : {}),
+    ...(a.agents > 0 ? { agents: a.agents } : {}),
     ...(a.isWrapped ? { wrapped: true } : {}),
     ...(isAborted ? { isAborted: true } : {}),
     isExplicit: a.isExplicit,
@@ -2316,6 +2322,112 @@ async function askFirst(
   return "go";
 }
 
+// ---------------------------------------------------------------- fan-out
+
+/** Starts are looked at one after another, so several asked for together are counted one by one and asked about once. */
+let fanning: Promise<unknown> = Promise.resolve();
+
+/**
+ * Before a subagent starts: has the task started as many as it may without
+ * asking? Every new start is counted for the task that is running: a subagent's
+ * own, a workflow's agents and forks alike. At the count the person is asked
+ * once, and the start waits for the answer: allow as many again, any number
+ * for this task, no more, or stop the task. A start that is not allowed is
+ * refused with a reason the model reads, so the task carries on with the
+ * agents it has.
+ *
+ * Resolves to the task the start was counted for, or to why it is refused.
+ * With no task running nothing is counted or asked.
+ */
+type FanOut = { deny: string } | { deny?: undefined; isCounted: boolean; turnId: string | null };
+
+function fanOutGate($: EngineInterface): Promise<FanOut> {
+  const mine = fanning.then(() => fanOutOne($));
+  fanning = mine.catch(() => undefined);
+  return mine;
+}
+
+/**
+ * A whole number typed as an answer, alone or after "add" or "allow": a count.
+ * An amount of money, a share or a fraction is not one: "20%" must not start
+ * twenty subagents.
+ */
+const typedCount = (s: string): number | null => {
+  const m = /^(?:add|allow(?:\s+another)?)?\s*\+?(\d+)$/i.exec(s.trim());
+  const n = m ? Number(m[1]) : 0;
+  return Number.isSafeInteger(n) && n > 0 ? n : null;
+};
+
+async function fanOutOne($: EngineInterface): Promise<FanOut> {
+  for (let asks = 0; asks < 4; asks += 1) {
+    // Looked at, and the start counted, in one step. An update is given the task as it
+    // stands at that moment. A read gives it as it stood when this hook began: before the
+    // starts asked for with this one were counted, and before any answer given since.
+    let seen = null as Active | null;
+    let isCounted = false;
+    await update($, active, (x) => {
+      seen = x;
+      isCounted =
+        x !== null &&
+        !x.isStopped &&
+        !x.isFanOutShut &&
+        (x.agentAllow === null || x.agents < x.agentAllow);
+      return isCounted && x ? { ...x, agents: x.agents + 1 } : x;
+    });
+    const a = seen as Active | null;
+    if (!a) return { isCounted: false, turnId: null };
+    if (isCounted) return { isCounted: true, turnId: a.turnId };
+    const n = a.agents;
+    if (a.isStopped)
+      return a.stoppedBy === "agents"
+        ? {
+            deny: `Cost Guard: the task was stopped when it had started ${n} subagents, so this one was not started.`,
+          }
+        : { isCounted: false, turnId: a.turnId };
+    if (a.isFanOutShut)
+      return {
+        deny: `Cost Guard: this task may start no more subagents. It has started ${n}, and the person chose to allow no more for this task. Carry on with those already started, or do the work in the main chat.`,
+      };
+    const isSame = (x: Active | null): x is Active => x !== null && x.turnId === a.turnId;
+    const c = await loadConfig($);
+    // Twice what was allowed, or twice what has started where that is more: a count set
+    // lower while the task ran must not offer an allowance the task is already past.
+    const twice = Math.max(a.agentAllow ?? 0, n) * 2;
+    void tell($, c, `Cost Guard: a task is waiting. It has started ${n} subagents.`);
+    const ans = await choose(
+      $,
+      c,
+      `Cost Guard: this task has started ${n} subagents, the most it may start without asking. Each one starts with nothing cached and builds a context of its own. Start more? (Under Other, type how many more to allow.)`,
+      [
+        { id: "twice", label: `Allow up to ${twice}` },
+        { id: "any", label: "Any number for this task" },
+        { id: "none", label: "No more for this task" },
+        { id: "stop", label: "Stop the task" },
+      ],
+      "Subagents",
+    );
+    const typed = ans?.id === null ? typedCount(ans.typed) : null;
+    const allow = ans?.id === "twice" ? twice : typed === null ? null : n + typed;
+    if (allow !== null)
+      await update($, active, (x) => (isSame(x) ? { ...x, agentAllow: allow } : x));
+    else if (ans?.id === "any")
+      await update($, active, (x) => (isSame(x) ? { ...x, agentAllow: null } : x));
+    else if (ans?.id === "none")
+      await update($, active, (x) => (isSame(x) ? { ...x, isFanOutShut: true } : x));
+    // Anything else stops the task, as at every other question: "Stop the task", anything
+    // typed under Other that is not a count, the question closed, or nobody answering in time.
+    else
+      await update($, active, (x) =>
+        isSame(x) && !x.isStopped ? { ...x, isStopped: true, stoppedBy: "agents" as const } : x,
+      );
+    // Looked at again as the task now stands. It may have ended while the question waited.
+  }
+  // Four answers and the count is still in the way: the safe reading is not to start it.
+  return {
+    deny: "Cost Guard: this subagent was not started: the question about how many may start was answered four times and the count was still in the way.",
+  };
+}
+
 // One question at a time: subagents that reach a limit together share the answer.
 let asking: Promise<"go" | "stop"> | null = null;
 function askOnce(fn: () => Promise<"go" | "stop">): Promise<"go" | "stop"> {
@@ -2780,6 +2892,7 @@ async function whyLast($: EngineInterface): Promise<string> {
   lines.push(
     `${m(r.actual)} over ${r.steps} request${r.steps === 1 ? "" : "s"}${subs}. Estimate ${m(r.p50)}.`,
   );
+  if (r.agents) lines.push(`It started ${r.agents} subagent${r.agents === 1 ? "" : "s"}.`);
   if (r.topShare !== undefined && r.steps > 1)
     lines.push(`The costliest request was about ${pct(r.topShare)} of it.`);
   const [fromCache, toCache, fresh] = [r.cacheRead ?? 0, r.cacheWrite ?? 0, r.fresh ?? 0];
@@ -2930,6 +3043,7 @@ function settingsLine(c: Config, profile: ProfileName): string {
       .map(([kind, model]) => ` · ${kind} subagents on ${model}`)
       .join("") +
     (c.agentsAtOnce !== null ? ` · at most ${c.agentsAtOnce} subagents at once` : "") +
+    (c.fanOut !== null ? ` · asked after ${c.fanOut} subagents in a task` : "") +
     (c.awayLimit !== null ? ` · held after ${m(c.awayLimit)} by itself` : " · no away limit") +
     (c.rules.length > 0 ? ` · standing rules: ${c.rules.join(", ")}` : "") +
     (c.prompts ? "" : " · no prompt text is kept");
@@ -3261,16 +3375,18 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     case "steps":
     case "minutes":
     case "agents":
+    case "fanout":
     case "unattended": {
       // A count: the whole of what was typed is a whole number above zero, or it is "off".
       // "1,000" and "1e2" are not read for the 1 they begin with.
       const typed = value.trim();
       const count = /^\d+$/.test(typed) ? Number(typed) : /^(off|none)$/i.test(typed) ? null : 0;
       if (count === 0 || (count !== null && !Number.isSafeInteger(count)))
-        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "minutes" ? 30 : name === "agents" ? 4 : 60}.`;
+        return `Give a whole number above zero, or "off", for example /spend set ${name} ${name === "minutes" ? 30 : name === "agents" ? 4 : name === "fanout" ? 10 : 60}.`;
       if (name === "steps") c.stepLimit = count;
       else if (name === "minutes") c.minuteLimit = count;
       else if (name === "agents") c.agentsAtOnce = count;
+      else if (name === "fanout") c.fanOut = count;
       else c.unattendedMin = count;
       break;
     }
@@ -3325,6 +3441,8 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     await update($, active, (x) => (x && !x.isStopped ? { ...x, stepAllow: c.stepLimit } : x));
   if (name === "minutes")
     await update($, active, (x) => (x && !x.isStopped ? { ...x, minuteAllow: c.minuteLimit } : x));
+  if (name === "fanout")
+    await update($, active, (x) => (x && !x.isStopped ? { ...x, agentAllow: c.fanOut } : x));
   await refreshTotals($, c).catch(() => undefined);
   // A share of the plan limit has nothing to act on without a subscription: say so.
   const idle =
@@ -3999,8 +4117,23 @@ export const register: Register = (on, options) => {
 
   // Subagents: which model each kind runs on, and how many may run at once.
   on("agent.spawn", async ($, e, next) => {
+    // The last thing before a start: how many the task has started. It comes after the
+    // number at once, so that a start that could not go anyway raises no question. An agent
+    // being resumed was counted when it first started, and a refusal would leave it parked.
+    const start = async (go: () => ReturnType<typeof next>): ReturnType<typeof next> => {
+      if (e.resume) return go();
+      const fan = await fanOutGate($);
+      if (fan.deny !== undefined) return { deny: fan.deny };
+      const r = await go();
+      // One that did not start after all is not one the task started.
+      if (fan.isCounted && r.deny !== undefined)
+        await update($, active, (x) =>
+          x && x.turnId === fan.turnId && x.agents > 0 ? { ...x, agents: x.agents - 1 } : x,
+        );
+      return r;
+    };
     // A fork carries on the chat's own work on the chat's own model.
-    if (e.subagentType === "fork") return next(e);
+    if (e.subagentType === "fork") return start(() => next(e));
     const c = await loadConfig($);
     const asked = (e.model ?? "").toLowerCase();
     // Asking for no model, or to inherit, is asking for the parent's.
@@ -4016,7 +4149,7 @@ export const register: Register = (on, options) => {
     const set = stored === "haiku" || stored === "sonnet" ? stored : undefined;
     const now = FAMILIES.indexOf(capped ?? tierOf(runsOn) ?? "");
     const to = set && now > FAMILIES.indexOf(set) ? set : capped;
-    const go = () => next(to ? { ...e, model: to } : e);
+    const go = () => start(() => next(to ? { ...e, model: to } : e));
 
     // The number at once is for helpers the model starts as it goes. A workflow's agents,
     // a teammate and an agent being resumed are someone's deliberate arrangement.
@@ -4397,11 +4530,13 @@ export const register: Register = (on, options) => {
                 ? "Paused at the weekly or monthly budget."
                 : d.stoppedBy === "plan"
                   ? "Paused at its share of the plan limit."
-                  : d.stoppedBy === "steps"
-                    ? "Paused at the requests allowed for one task."
-                    : d.stoppedBy === "minutes"
-                      ? "Paused at the minutes allowed for one task."
-                      : `Paused at the ${m(d.limit ?? 0)} limit.`
+                  : d.stoppedBy === "agents"
+                    ? "Stopped at the question about how many subagents it had started."
+                    : d.stoppedBy === "steps"
+                      ? "Paused at the requests allowed for one task."
+                      : d.stoppedBy === "minutes"
+                        ? "Paused at the minutes allowed for one task."
+                        : `Paused at the ${m(d.limit ?? 0)} limit.`
         : isOver
           ? "Went over the estimate."
           : "Came in under the estimate.";
