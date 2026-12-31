@@ -7781,7 +7781,11 @@ test("a prompt marked as not typed is not someone being there, wherever it came 
   expect((await turnOf($, "t4"))[0]).toContain(HELD);
 });
 
-<<<<<<< HEAD
+test("the reply to a setting that is not one lists the away limit among those there are", async ($, on) => {
+  world(on);
+  expect((await $.command.run(spend("set nothing 1"))).text).toMatch(/Settings: .*\baway\b/);
+});
+
 // ---------------------------------------------------------------- after 0.9.0: a fan-out allowance
 
 /** Starts so many subagents, one after another. For each, why it was refused, or "" where it started. */
@@ -8067,11 +8071,6 @@ test("with notices on, one is sent while the subagent question waits", async ($,
 test("help names the fan-out setting", async ($, on) => {
   world(on);
   expect((await $.command.run(spend("help"))).text).toContain("fanout");
-=======
-test("the reply to a setting that is not one lists the away limit among those there are", async ($, on) => {
-  world(on);
-  expect((await $.command.run(spend("set nothing 1"))).text).toMatch(/Settings: .*\baway\b/);
->>>>>>> feat/away-limit
 });
 
 test("the reply to a setting that is not one lists fanout among those there are", async ($, on) => {
