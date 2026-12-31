@@ -106,18 +106,23 @@ Constants a change is likely to touch, all in `hooks/`:
 | `STARTER_STEPS`, `RECENT_DAYS`, `RECENT_ENOUGH`                                           | `history.ts`                                         | How many requests a task of each size is taken to make; how far back estimates prefer to look, and how many tasks make that enough             |
 | `TABLE`, `CURRENT`, `LONG`                                                                | `pricing.ts`                                         | Per-model list prices; the model that stands for each family in price ratios; prices that depend on a prompt's length                          |
 | `REVIEWED`, `SMALL_TASK_EFFORT`, `ENOUGH_EFFORT`, `EFFORT_SWITCH_SHARE`, `SUBAGENT_SHARE` | `guidance.ts`                                        | The day and models the tips were written for; how much effort a task needs; when a switch is worth suggesting; when subagents are worth a word |
-| Sizing and rewrite prompts                                                                | `register.tsx` (`sizeUp`, `rewriteOf`)               | What the small model is asked                                                                                                                  |
+| `PROFILES`, `PROPOSAL_PROMPTS`, `PROPOSAL_OPENING`, `PROPOSAL_MAX_USD`                    | `guidance.ts`                                        | What each profile sets; how many past prompts a proposal may send, how much of each, and what it may cost                                      |
+| `COMPACT_CTX`, `COMPACT_SHARE`, `REREAD_NOTE_USD`, `REREAD_NOTE_SHARE`                    | `guidance.ts`                                        | When the note about re-reading a long chat is raised, and when the band names what re-reading costs                                            |
+| `LAPSE_CTX`                                                                               | `register.tsx`                                       | How long a chat must be before a lapsed cache is asked about                                                                                   |
+| Sizing, rewrite and proposal prompts                                                      | `register.tsx` (`sizeUp`, `rewriteOf`, `proposedBy`) | What the small model is asked                                                                                                                  |
 | Feedback thresholds                                                                       | `register.tsx` (`finishTask`)                        | When the question is raised                                                                                                                    |
 | Tip thresholds                                                                            | `register.tsx` (`resize`, `turn.step`, `finishTask`) | When each tip is raised                                                                                                                        |
 
-Changing a price in `TABLE` affects only past-transcript pricing and cache
-re-read figures. Live cost comes from Claude Code.
+Changing a price in `TABLE` affects everything the mod prices itself: past
+transcripts, the chat-length part of estimates, cache figures, the cost of a
+switch behind the tips, the cache question and the shares in `/spend why`. Live
+cost comes from Claude Code.
 
 ## State changes
 
 Session-state values are declared in `types/index.d.ts` and created with
 `atom(...)` in `register.tsx`, each with a `shape` string. When you change the
-type of a value, bump its shape (`active-4` → `active-5`). Without the bump, a
+type of a value, bump its shape (`active-20` → `active-21`). Without the bump, a
 reload hands new code a value in the old layout.
 
 Values in the plugin store have no shape check. Read them defensively:

@@ -5,13 +5,15 @@
 Cost Guard is a Claude Code mod. It estimates what each task will cost, measures
 what it did cost, and pauses to ask before a task, daily, weekly or monthly
 budget is passed. It learns from every finished task and suggests cheaper ways
-to work. It has no dependencies and keeps everything on your computer.
+to work. It has no dependencies and keeps its records on your computer. A small
+model reads the start of each prompt to size it, through the provider your
+session already uses.
 
-[![Release](https://img.shields.io/badge/release-0.8.1-blue)](RELEASE_NOTES.md)
+[![Release](https://img.shields.io/badge/release-0.9.0-blue)](RELEASE_NOTES.md)
 [![Platform](https://img.shields.io/badge/platform-Claude%20Code-lightgrey)](docs/INSTALLATION.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-> **This is a pre-1.0 release.** 0.8.1 is feature-complete against its spec and
+> **This is a pre-1.0 release.** 0.9.0 is feature-complete against its spec and
 > passes its test suite, but it has had little use in live sessions. Every
 > dollar figure is a client-side estimate; the invoice is the authority. Read
 > the [Release Notes](RELEASE_NOTES.md) before relying on it.
@@ -50,14 +52,34 @@ sent. At a task limit the choices are add $1, wrap up, finish on Sonnet, or
 stop; at a budget, add to it or carry on for today, or stop. The task continues
 in place.
 
-### Four budgets
+A question nobody answers for an hour stops the task, so a session you have
+walked away from is not held for good. "Wrap up" lets a task at its limit say
+where it got to before it stops.
 
-- A default limit on every task ($5 unless changed), or a limit taken from each
-  task's own estimate (`/spend set task auto`).
+### Limits and budgets
+
+- A default limit on every task ($5, or what your profile sets: $3 to $8), or a
+  limit taken from each task's own estimate (`/spend set task auto`).
 - A per-task limit: `/spend $8 <task>`.
 - A daily budget.
-- A weekly or monthly budget with pace ("at this pace the budget runs out on
-  11-21").
+- A weekly and a monthly budget, either or both, with pace ("at this pace the
+  budget runs out on 11-21"). Each can also be set for one project:
+  `/spend set weekly 50 here`.
+- If you set them, limits on a task's requests, its minutes, or its share of a
+  subscription's 5-hour limit.
+
+### Ask before an expensive task
+
+`/spend <task>` shows an estimate before the task starts, with buttons to start
+it with a limit, on Sonnet, or not at all. With `/spend set ask 3`, any prompt
+estimated at $3 or more is asked about before its first request.
+
+### Profiles
+
+Four profiles fit a task's limit and the advice to a kind of work: Daily driver,
+Developer, Operations and Research. `/spend profile` shows them and sets one,
+for everything or for one project, and `/spend learn` can propose one from your
+past prompts. Nothing changes until you pick one.
 
 ### Your cost basis
 
@@ -70,37 +92,47 @@ API-equivalent.
 A small model (Haiku) reads each prompt and names its kind, its size, and
 whether it is vague. Each finished task corrects future estimates for its kind,
 size, model family and effort. When an estimate was far off or a task was
-paused, the band asks one question; the answer adjusts what is learned.
+stopped at its own limit, the band asks one question; the answer adjusts what is
+learned.
 
 ### Tips that save money
 
 - **Cheaper model or effort.** A routine task that would run on Opus or Fable
   gets an offer of Sonnet with the likely saving.
-- **Context notes.** When most of a task's cost was re-reading a long chat, or
-  the prompt cache had lapsed, a note says what it cost.
+- **Standing rules.** A tip you have taken three times offers "Always": from
+  then on such a task starts on Sonnet, or at the lower effort, by itself.
+- **Context notes.** When a large part of a task's cost was re-reading a long
+  chat, a note says what it cost.
+- **A lapsed cache.** When a chat has sat idle longer than its prompt cache
+  lasts and the next message would cost $1 or more extra, Cost Guard asks before
+  it is sent.
 - **Prompt rewrite.** A vague `/spend` request gets a tighter version to use,
   edit or ignore.
-- **Weekly digest.** The week's spend by kind, the costliest tasks, and the
-  habits that would save the most.
+- **Weekly digest.** The week's spend by kind and the habits that would save the
+  most. The exported page adds the costliest tasks.
 
 A kind of tip turned down three times and never taken stops appearing.
 
 ### Keep subagents off the largest models
 
 A subagent that would run on Opus, Fable or Mythos runs on Sonnet instead. This
-can be turned off in the plugin's settings.
+can be turned off in the plugin's settings. `/spend set agent Explore haiku`
+moves one kind of subagent to a cheaper model, and `/spend set agents 4` limits
+how many run at once.
 
 ### Dashboard and scorecard
 
 `/spend` opens today, budgets and a 7-day sparkline. `/spend report` adds 14
 days, recent tasks, the weekly digest and an accuracy scorecard. `/spend export`
-saves the same as a self-contained HTML page.
+saves the same as a self-contained HTML page. `/spend why` says where the last
+task's money went. On a day's first session, one line says what yesterday cost.
 
-### Spend by project, and what the cache saved
+### Spend by project and branch, and what the cache saved
 
-Each task is logged with the project folder it ran in, and the report shows the
-week by project. It also shows how much of your input was read from the prompt
-cache, and roughly what that saved and what re-writing the cache cost.
+Each task is logged with its project, which is the repository it ran in, and
+with the git branch checked out. The report shows the week by project and by
+branch. It also shows how much of your input was read from the prompt cache, and
+roughly what that saved and what re-writing the cache cost.
 
 ### Plan limits, for subscriptions
 
@@ -110,17 +142,28 @@ Guard says once when a plan window (5-hour or weekly) passes 80%, and when it
 resets, and can pause a task once it has used a share of the 5-hour limit that
 you set.
 
+If your plan is set to subscription and an API key is set in your shell, Cost
+Guard says so once: Claude Code may bill the key and not the plan. It looks only
+at whether the key is set, never at what it holds.
+
 ### Your data, in files
 
 `/spend export json` and `/spend export csv` save tasks and daily totals for a
 spreadsheet or another tool. A `prices.json` file in Cost Guard's folder
 corrects a price or adds a model the built-in table does not know.
+`/spend reconcile <month> <amount>` sets a month beside its invoice and corrects
+later figures by the difference. `/spend prune <days>` removes old tasks from
+the ledger, after asking. `/spend set prompts off` keeps no prompt text and no
+folder path in tasks logged from then on. Rows already written are not changed,
+and a project with a budget or a profile of its own still has its path in the
+settings: see [Security and Privacy](SECURITY_AND_PRIVACY.md).
 
 ### A notice when a task is waiting
 
 Off by default. `/spend set notify on` sends a notice through Claude Code's own
-notifications when a task pauses at a limit or a budget passes 80%. Nothing is
-sent over the network.
+notifications when a question is waiting, a task is stopped for want of an
+answer, a budget or a plan limit passes its notice share, or a day runs far past
+usual. Nothing is sent over the network.
 
 ## Installation
 
@@ -155,9 +198,14 @@ it starts tracking with your next prompt. See
 
 - **It does not bill.** Figures are estimates from Claude Code's client-side
   cost figure and can differ from the invoice.
-- **It does not guarantee a hard cap.** The check runs before each model
-  request, so the last request can take a task slightly over, and parallel
-  subagents can overshoot together.
+- **It does not guarantee a hard cap.** The check runs before each model request
+  and takes it to cost what the last one did, so a dearer request can take a
+  task or a budget slightly over, and parallel subagents can overshoot together.
+- **It does not wait in a run with no screen.** In `claude -p` nobody can answer
+  a question, so a task stops at its limit: $5 unless changed. For scripts, set
+  the limit you want first with `/spend set task <amount>`, or `off`.
+- **It does not follow a moved Claude folder.** Its records and your past chats
+  are looked for under `~/.claude`; `CLAUDE_CONFIG_DIR` is not honoured.
 - **It does not share data with a team.** Totals are personal and per machine.
   There is no roll-up.
 - **It does not run outside Claude Code.** It is a Claude Code mod and does not

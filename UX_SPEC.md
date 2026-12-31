@@ -4,12 +4,12 @@
 
 Cost Guard draws in four places. Each has one job.
 
-| Surface                 | Job                                      | When it shows                                                                    |
-| ----------------------- | ---------------------------------------- | -------------------------------------------------------------------------------- |
-| Band (above the prompt) | Live status, the feedback question, tips | Only when there is something to say                                              |
-| Pane (side panel)       | Estimates, reports, settings summary     | On `/spend` commands                                                             |
-| Question dialog         | Pause-and-ask at a limit; setup          | When a limit is reached; on `/spend setup`                                       |
-| Toast                   | One-line notices                         | Welcome, 80% of a budget or plan window, finished costly task, last week's total |
+| Surface                 | Job                                                                                                       | When it shows                                                                                                                                                                                                                                                   |
+| ----------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Band (above the prompt) | Live status, the feedback question, tips                                                                  | Only when there is something to say                                                                                                                                                                                                                             |
+| Pane (side panel)       | Estimates, reports, settings summary                                                                      | On `/spend` commands                                                                                                                                                                                                                                            |
+| Question dialog         | Pause-and-ask at a limit; before an expensive task; a lapsed cache; setup; a profile; prune and reconcile | When a limit is in the way; before a task where `ask` is set; on `/spend setup`, `learn`, `prune` and `reconcile`                                                                                                                                               |
+| Toast                   | One-line notices                                                                                          | Welcome, that profiles exist, an API key beside a subscription, a notice share of a budget, 80% of a plan window, an unusual day, a finished costly task, last week's total or yesterday's, a `prices.json` that cannot be read, a line that could not be saved |
 
 ## 2. The band
 
@@ -44,7 +44,8 @@ plan window that is 80% or more used:
 
 ### 2.2 Feedback question
 
-Shown after a task whose estimate was far off, or which was paused.
+Shown after a task whose estimate was far off, or which was stopped at its own
+limit.
 
 ```
 Last task cost $6.00, estimate $0.90.  1: Bigger than usual  2: Estimate was off  3: Dismiss
@@ -75,19 +76,20 @@ Tip: The chat is at max effort. Above high, more effort seldom changes the resul
 ### 2.4 Rules
 
 - The band never shows over a survey (`hasSurvey`).
-- Hotkeys 1 to 3 belong to the feedback question; 4 and 5 to the tip.
+- Hotkeys 1 to 3 belong to the feedback question; 4 and 5 to the tip, with 4
+  also "Undo for this task" where a standing rule acted, and 6 to "Always".
 - With emoji on, marks replace words: 🟢 🟡 🔴 before the bar, 💬 before the
   question, 💡 in place of "Tip:".
 
 ## 3. The pane
 
-| View   | Opened by                              | Contents                                                                                          |
-| ------ | -------------------------------------- | ------------------------------------------------------------------------------------------------- |
-| Home   | `/spend`                               | Today, budgets with bars, pace, safe to spend today, 7-day sparkline, current task, settings line |
-| Offer  | `/spend <task>`                        | Estimate (likely and 80% figure), its basis, Sonnet offer, start buttons, rewrite                 |
-| Done   | End of a `/spend` task                 | Estimate against actual                                                                           |
-| Report | `/spend report`, or `/spend dashboard` | 14-day bars, recent tasks, weekly digest, scorecard                                               |
-| Note   | `/spend learn`                         | Plain text: that past chats are being read, then what was learned                                 |
+| View   | Opened by                              | Contents                                                                                                                                                      |
+| ------ | -------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Home   | `/spend`                               | Today, the daily budget with a bar, pace for longer budgets, plan limits on a subscription, safe to spend today, 7-day sparkline, current task, settings line |
+| Offer  | `/spend <task>`                        | Estimate (likely and 80% figure), its basis, Sonnet offer, start buttons, rewrite                                                                             |
+| Done   | End of a `/spend` task                 | Estimate against actual                                                                                                                                       |
+| Report | `/spend report`, or `/spend dashboard` | 14-day bars, recent tasks, weekly digest, scorecard                                                                                                           |
+| Note   | `/spend learn`                         | Plain text: that past chats are being read, then what was learned                                                                                             |
 
 The pane asks for the keyboard when it opens. Every button has a one-letter key,
 named in its label ("Close (c)"), because a terminal shows no key on a bracketed
@@ -98,7 +100,7 @@ only when the prompt is empty; otherwise Ctrl+X then Tab moves to it.
 ### 3.1 Offer view buttons
 
 1. Start with a $N limit (primary)
-2. Start on Sonnet, about $X ($N limit) — only when a Sonnet offer applies
+2. Start on Sonnet, about $X, $N limit — only when a Sonnet offer applies
 3. Start with no limit
 4. Not now
 
@@ -130,12 +132,15 @@ Only a project folder's own name is shown, never its path.
 
 The header names the limit in the way: "Cost limit" for a task's limit, "Plan
 limit", "Request limit", "Time limit", "Daily budget", and "Budget" for the
-weekly or monthly one. The question itself begins "Cost Guard:". At most four
-options, as the question dialog allows; a typed amount goes under Other. An
-answer counts as an option only when it is that option's label exactly. Anything
-else was typed, and is acted on only when it is an amount and nothing more: `3`,
-`$2.50`, `20%`, `add 3`. Any other typed answer stops the task, as dismissing
-the question does.
+weekly or monthly one. The other questions are headed "Cache", "Before it
+starts", "Profile", "Prune" and "Reconcile". The question itself begins "Cost
+Guard:". At most four options, as the question dialog allows; a typed amount
+goes under Other. An answer counts as an option only when it is that option's
+label exactly. Anything else was typed, and is acted on only when it is an
+amount and nothing more: `3`, `$2.50`, `20%`, `add 3`. Any other typed answer
+stops the task, as dismissing the question does. The weekly and monthly question
+and the cache question take no amount: anything typed there stops. Under the
+question before a task starts, a typed amount is the task's limit.
 
 | Limit                                                              | Options                                                               |
 | ------------------------------------------------------------------ | --------------------------------------------------------------------- |
@@ -197,6 +202,26 @@ With `notify` on, opening a pause question also sends one notice through Claude
 Code's notifications, for example "Cost Guard: a task is waiting at its $5.00
 limit." It holds amounts and the limit's name, never prompt text.
 
+### 4.1 The other questions
+
+- **Permission to read past chats.** The first time, the offer view carries a
+  block asking for it, with "Yes, learn from my chats (y)" and "Not now (x)".
+  Typing `/spend learn` gives the same permission with no question.
+- **Profile**, after `/spend learn` where none has been chosen: "Propose one
+  from my past prompts", "Pick by hand" or "Stay on Daily driver". A proposal is
+  then kept with one press, "Keep" and the profile's name, or another is picked.
+  The question says whose prompts go where before anything is sent.
+- **Prune**, on `/spend prune <days>`: how many tasks would go, then "Remove
+  them" or "Keep them".
+- **Reconcile**, on `/spend reconcile <month> <amount>`: the difference from the
+  invoice, then to count that much more or less from now on, or "Leave it as it
+  is".
+- **Setup**, on `/spend setup`: one question each for the plan, a discount, the
+  task limit, the daily budget, the longer budgets and the profile.
+
+Each of these is dismissed without change: nothing is removed, corrected or set
+unless an option is picked.
+
 ## 5. Wording
 
 - Money is always `$0.00`, two decimals. On a subscription basis it is `≈$0.00`,
@@ -210,7 +235,7 @@ limit." It holds amounts and the limit's name, never prompt text.
 ## 6. Quietness rules
 
 1. A task under the band threshold draws nothing.
-2. A context note of each kind appears at most once a day.
+2. A context note of each kind appears at most once a day in each session.
 3. The feedback question turns itself off after three dismissals in a row, and
    says how to turn it back on.
 4. A kind of tip declined three times and never accepted stops appearing.

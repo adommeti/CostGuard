@@ -1,11 +1,11 @@
 # Release Notes
 
-## 0.8.1 — Pre-release
+## 0.9.0 — Pre-release
 
-Cost Guard 0.8.1 is a **pre-1.0 release**, and the third version to be tagged,
-after 0.7.0 and 0.8.0. It is feature-complete against `PRD.md` and passes its
-388 hook tests, validation and formatting checks. It has had very little use in
-live sessions. Try it on your own work before recommending it to others.
+Cost Guard 0.9.0 is a **pre-1.0 release**, and the fourth version to be tagged,
+after 0.7.0, 0.8.0 and 0.8.1. It is feature-complete against `PRD.md` and passes
+its 419 hook tests, validation and formatting checks. It has had very little use
+in live sessions. Try it on your own work before recommending it to others.
 
 ---
 
@@ -33,8 +33,11 @@ question cannot be taken down once asked, and what "Wrap up" does in a real
 turn. From 0.8.0 more again, none of them seen on a screen: the question about a
 lapsed cache, before a task and part-way through one; "Always" and "Undo for
 this task" in the band; the profile's name in the band; and the questions about
-a profile, at the end of setup and after `/spend learn`. These are the manual
-checks in `TEST_STRATEGY.md` section 5.
+a profile, at the end of setup and after `/spend learn`. From 0.9.0 two more:
+the question at a budget that is about to be passed, and the notice about an API
+key beside a subscription, which also rests on the engine letting a mod see
+whether that variable is set. These are the manual checks in `TEST_STRATEGY.md`
+section 5.
 
 On 2026-12-29 three things added in 0.7.0 were run in headless sessions, the mod
 loaded from its folder: the report as text, the git branch on a task's line, and
@@ -79,8 +82,9 @@ the weekly digest and nothing more.
 
 ### "Routine" is a rule of thumb
 
-A routine task is any small task, or a medium task that is not code or
-debugging. The Sonnet offer follows that rule, not a judgement of difficulty.
+A routine task is any small task, and those mid-sized tasks the profile in force
+names: on Daily driver, the ones that are not code or debugging. The Sonnet
+offer follows that rule, not a judgement of difficulty.
 
 ### Digest savings are rough
 
@@ -165,13 +169,12 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 ## What changed in this release
 
-### Unreleased
+### 0.9.0
 
-Merged since 0.8.1 and not yet in a tagged version.
+Budgets pause sooner, figures are kept through failures that used to lose them,
+and a key beside a subscription is remarked on.
 
-- Removed two things nothing read: a figure the report worked out and never
-  showed, and one field in the description of a past chat's usage. Nothing a
-  user sees or sets changes.
+**Budgets pause before they are passed.**
 
 - A daily, weekly, monthly or project budget now pauses a task before the
   request that would bring spend to it or past it, as a task's limit always has.
@@ -188,6 +191,9 @@ Merged since 0.8.1 and not yet in a tagged version.
 - A budget stored as zero or less, which no command writes, is read as no
   budget, and a project left with none is not one whose spend is kept. Before,
   it paused every request.
+
+**A key beside a subscription.**
+
 - Where the plan is set to subscription and the shell has `ANTHROPIC_API_KEY`
   set, Cost Guard says so once: Claude Code may bill the key and not the plan.
   It is said as a session starts, or in the reply to
@@ -196,6 +202,8 @@ Merged since 0.8.1 and not yet in a tagged version.
   set is looked at, never what it holds. In a run with no screen the notice
   cannot be seen, and Cost Guard cannot tell which of the two a session is in
   fact billed to.
+
+**Figures kept through a failure.**
 
 - Fixed: `/spend forget` run while `/spend learn` was still reading past chats
   was undone when the reading finished and saved what it had found. A reading
@@ -214,6 +222,25 @@ Merged since 0.8.1 and not yet in a tagged version.
   file.
 - Fixed: one line of a past chat that held `null` or a number ended the whole
   reading of past chats. It is now skipped.
+
+**Removed.**
+
+- Two things nothing read: a figure the report worked out and never showed, and
+  one field in the description of a past chat's usage. Nothing a user sees or
+  sets changes.
+
+**Documents.**
+
+- Every document was read against the code and corrected where it had fallen
+  behind. The README now names what it left out: profiles, standing rules, the
+  question before an expensive task, the cache question, budgets for a project,
+  spend by branch, and that a small model reads the start of each prompt. The
+  guide, the specification and the design say what the code does where they
+  differed, among them: a run with no screen stops at its limit, an answer at a
+  budget holds for one session, `/spend learn` reads without asking again, the
+  feedback question follows a stop at a task's own limit only, and Cost Guard's
+  folders are always under the home folder whatever `CLAUDE_CONFIG_DIR` says.
+  The list of what has no test was brought up to date.
 
 ### 0.8.1
 
@@ -668,6 +695,18 @@ test; none has been checked in an interactive session.
 Settings, totals and history carry over between versions. Session state from an
 older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
+
+From 0.8.1 to 0.9.0:
+
+- A task is paused at a daily, weekly, monthly or project budget one request
+  earlier than before: ahead of the request that would pass the budget, not
+  after it. Nothing needs to be set. A budget that used to be passed by a
+  request or two before the question came is now held to.
+- If your plan is set to subscription and `ANTHROPIC_API_KEY` is set in your
+  shell, one notice says so the first time a session starts. Nothing is changed
+  by it.
+- Settings, totals and history are read as before. The pane's session state has
+  a new shape, so a pane left open across the upgrade is closed.
 
 From 0.8.0 to 0.8.1:
 
