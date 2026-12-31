@@ -169,6 +169,10 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 Merged since 0.8.1 and not yet in a tagged version.
 
+- Removed two things nothing read: a figure the report worked out and never
+  showed, and one field in the description of a past chat's usage. Nothing a
+  user sees or sets changes.
+
 - A daily, weekly, monthly or project budget now pauses a task before the
   request that would bring spend to it or past it, as a task's limit always has.
   Before, a budget paused only once it had been passed, by the cost of one

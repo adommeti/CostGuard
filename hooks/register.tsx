@@ -118,7 +118,7 @@ import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
-const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-7" });
+const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-8" });
 const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-20" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
@@ -2181,8 +2181,6 @@ async function buildReport($: EngineInterface, given?: Config): Promise<Report> 
   const days = await mergedDays($);
   const rows = await readLedger<LedgerRow>($);
   const tasks = rows.slice(-50);
-  const judged = tasks.filter((t) => !t.isStopped);
-  const within = judged.filter((t) => t.actual <= t.p80).length;
   const hasConsent = (await consentOf($)) === "yes";
   const usage = await $.session.usage().catch(() => undefined);
   const project = await projectOf($);
@@ -2197,7 +2195,6 @@ async function buildReport($: EngineInterface, given?: Config): Promise<Report> 
     last30: sumDays(days, now, 30),
     source: `Cost Guard's own tracking${hasConsent ? " and your past chats" : ""}, counted at ${basisLabel(c)}${isCustom() ? ", with your own prices file" : ""}`,
     tasks,
-    withinP80: judged.length ? within / judged.length : 0,
     score: scoreOf(rows),
     digest: digestOf(rows, now, fmt(c), project, profileOf(c, project)),
     cache: cacheOf(rows, now),
