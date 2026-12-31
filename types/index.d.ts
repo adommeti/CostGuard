@@ -472,7 +472,6 @@ export type Report = {
   last30: number;
   source: string;
   tasks: LedgerRow[];
-  withinP80: number;
   score: Score;
   digest: Digest;
   cache: CacheStats;
