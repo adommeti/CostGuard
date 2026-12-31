@@ -154,7 +154,9 @@ corrects a price or adds a model the built-in table does not know.
 `/spend reconcile <month> <amount>` sets a month beside its invoice and corrects
 later figures by the difference. `/spend prune <days>` removes old tasks from
 the ledger, after asking. `/spend set prompts off` keeps no prompt text and no
-folder path.
+folder path in tasks logged from then on. Rows already written are not changed,
+and a project with a budget or a profile of its own still has its path in the
+settings: see [Security and Privacy](SECURITY_AND_PRIVACY.md).
 
 ### A notice when a task is waiting
 
