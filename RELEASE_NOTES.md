@@ -1,11 +1,11 @@
 # Release Notes
 
-## 0.8.0 — Pre-release
+## 0.8.1 — Pre-release
 
-Cost Guard 0.8.0 is a **pre-1.0 release**, and the second version to be tagged,
-after 0.7.0. It is feature-complete against `PRD.md` and passes its 388 hook
-tests, validation and formatting checks. It has had very little use in live
-sessions. Try it on your own work before recommending it to others.
+Cost Guard 0.8.1 is a **pre-1.0 release**, and the third version to be tagged,
+after 0.7.0 and 0.8.0. It is feature-complete against `PRD.md` and passes its
+388 hook tests, validation and formatting checks. It has had very little use in
+live sessions. Try it on your own work before recommending it to others.
 
 ---
 
@@ -162,6 +162,16 @@ Listed in `TEST_STRATEGY.md` section 4.
 ---
 
 ## What changed in this release
+
+### 0.8.1
+
+Nothing a user sees or sets changes in this version.
+
+- Three pieces of code that nothing ran were removed: a function for the
+  session's cost in the user's own dollars, a way to hear progress from the scan
+  of past chats that no caller used, and a second export of one type.
+- The copy of Claude Code that the checks run against moves from 2.1.353 to
+  2.1.358. It is used for development only and is not part of what is installed.
 
 ### 0.8.0
 
@@ -606,6 +616,10 @@ test; none has been checked in an interactive session.
 Settings, totals and history carry over between versions. Session state from an
 older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
+
+From 0.8.0 to 0.8.1:
+
+- Nothing to do. Settings, totals, history and session state are read as before.
 
 From 0.7.0 to 0.8.0:
 
