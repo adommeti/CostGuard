@@ -7780,3 +7780,8 @@ test("a prompt marked as not typed is not someone being there, wherever it came 
   await fired($);
   expect((await turnOf($, "t4"))[0]).toContain(HELD);
 });
+
+test("the reply to a setting that is not one lists the away limit among those there are", async ($, on) => {
+  world(on);
+  expect((await $.command.run(spend("set nothing 1"))).text).toMatch(/Settings: .*\baway\b/);
+});
