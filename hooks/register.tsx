@@ -234,12 +234,35 @@ async function mergedDays($: EngineInterface): Promise<Record<string, number>> {
 // ---------------------------------------------------------------- learning
 
 let isScanning = false;
+/** How many times past chats have been forgotten, so a reading under way can tell it was. */
+let forgets = 0;
+
+/**
+ * Whether what a reading of past chats found may be kept: the permission as it
+ * stands in the store now, which another session may have taken back, and no
+ * forget asked for here since the reading began. "unknown" where the store could
+ * not be read: that is not a forget, and not a yes either. The count is looked
+ * at last, with nothing awaited after it.
+ */
+async function mayKeepReading(
+  $: EngineInterface,
+  forgotten: number,
+): Promise<"yes" | "no" | "unknown"> {
+  const held = await $.store.get("consent").then(
+    (v) => ({ v }),
+    () => null,
+  );
+  if (forgotten !== forgets) return "no";
+  if (!held) return "unknown";
+  return held.v === "yes" ? "yes" : "no";
+}
 
 async function learn($: EngineInterface): Promise<void> {
   if (isScanning) return;
   isScanning = true;
   // What the reading found, for the question about a profile that follows it.
   let found: { kinds: TaskKind[]; prompts: { ms: number; text: string }[] } | null = null;
+  const forgotten = forgets;
   try {
     await showPane($, {
       view: "note",
@@ -258,11 +281,38 @@ async function learn($: EngineInterface): Promise<void> {
     prompts = recentOf(prompts);
     const days: Record<string, number> = {};
     for (const [d, n] of Object.entries(h.days)) days[d] = round2(n * mult);
-    await saveHistory($, {
-      ...h,
-      days,
-      samples: h.samples.map((s) => ({ ...s, usd: s.usd * mult })),
-    });
+    // The reading can take a while, and the person may have said to forget past chats
+    // meanwhile, here or in another session. Then nothing of it is kept.
+    let may = await mayKeepReading($, forgotten);
+    let isGone = true;
+    if (may === "yes") {
+      await saveHistory($, {
+        ...h,
+        days,
+        samples: h.samples.map((s) => ({ ...s, usd: s.usd * mult })),
+      });
+      // Another session's forget can fall between that look and the save, and delete
+      // before the save lands. So it is looked at again, and what was saved is taken back.
+      may = await mayKeepReading($, forgotten);
+      if (may !== "yes")
+        isGone = await $.store.delete("history").then(
+          () => true,
+          () => false,
+        );
+    }
+    if (may !== "yes") {
+      const why =
+        may === "no"
+          ? "Stopped reading past chats, as you asked Cost Guard to forget them."
+          : "Whether past chats may still be read could not be checked.";
+      await showPane($, {
+        view: "note",
+        text: isGone
+          ? `${why} Nothing from them was kept.${may === "no" ? "" : " Run /spend learn to read them again."}`
+          : `${why} What was just learned could not be deleted: run /spend forget to delete it.`,
+      });
+      return;
+    }
     const total = Object.values(days).reduce((s, n) => s + n, 0);
     await showPane($, {
       view: "note",
@@ -2967,6 +3017,7 @@ export const register: Register = (on, options) => {
       return say("Reading your last 30 days of chats on this computer to improve estimates.");
     }
     if (word === "forget") {
+      forgets += 1;
       const isRefused = await keep($, "consent", "no");
       // Sets aside what tracked tasks taught first, so only what past chats taught is deleted.
       await loadTracked($);

@@ -72,8 +72,10 @@ One other call sends prompt text, and it sends old prompts a second time:
   answer is on record: if it cannot be stored, nothing is read. `/spend forget`
   reports plainly when it could not record the refusal or delete what was
   learned. Consent is stored and can be withdrawn with `/spend forget`, which
-  deletes what was learned from them. What Cost Guard learned from tasks it
-  tracked itself is kept; it holds no prompt text.
+  deletes what was learned from them. A reading of past chats that is still
+  under way when it is withdrawn, in this session or another, keeps nothing.
+  What Cost Guard learned from tasks it tracked itself is kept; it holds no
+  prompt text.
 - Scope: transcripts modified in the last 30 days, at most 600 files (the chats
   used most recently, with their subagents' files), the last 4 MB of each.
 - Kept: the kind, model family, cost and day of each task. Prompt text is used
@@ -208,15 +210,18 @@ employer names and other people's data.
 
 ## 13. Threat scenarios to test
 
-| Scenario                            | Expected behaviour                     | Covered by a test          |
-| ----------------------------------- | -------------------------------------- | -------------------------- |
-| A prompt contains HTML or script    | Escaped in the dashboard               | No                         |
-| A prompt begins with a formula      | Kept as text in the CSV export         | Yes                        |
-| `prices.json` is malformed          | Set aside; built-in prices stand       | Yes                        |
-| The small model returns free text   | Reply discarded; keyword result stands | Partly: valid replies only |
-| The small model times out or errors | Estimate proceeds without it           | No                         |
-| A store or file write fails         | The hook continues                     | No                         |
-| The pause question is dismissed     | The turn stops                         | Yes                        |
-| `agent.spawn` hook throws           | The subagent spawns unchanged          | No                         |
+| Scenario                                       | Expected behaviour                                | Covered by a test          |
+| ---------------------------------------------- | ------------------------------------------------- | -------------------------- |
+| A prompt contains HTML or script               | Escaped in the dashboard                          | No                         |
+| A prompt begins with a formula                 | Kept as text in the CSV export                    | Yes                        |
+| `prices.json` is malformed                     | Set aside; built-in prices stand                  | Yes                        |
+| The small model returns free text              | Reply discarded; keyword result stands            | Partly: valid replies only |
+| The small model times out or errors            | Estimate proceeds without it                      | No                         |
+| A store or file write fails                    | The hook continues                                | No                         |
+| The store cannot be read                       | Nothing is written over what it holds             | Yes                        |
+| A ledger line is not a task                    | Passed over by every report, and left in the file | Yes                        |
+| `/spend forget` during a reading of past chats | The reading keeps nothing                         | Yes                        |
+| The pause question is dismissed                | The turn stops                                    | Yes                        |
+| `agent.spawn` hook throws                      | The subagent spawns unchanged                     | No                         |
 
 The untested rows are gaps, listed in `TEST_STRATEGY.md`.

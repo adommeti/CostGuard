@@ -380,6 +380,19 @@ openings are held while past chats are read has no test: it shows only in memory
 used. Each of the first group was checked by breaking the rule it guards and
 seeing the test fail.
 
+After 0.8.1, for figures kept through a failure: a `/spend forget` while past
+chats are being read leaving nothing learned from them, where the forget was in
+this session, where it could not be put on record, where it was in another
+session, and where that session's forget landed as the reading was being saved;
+a reading that cannot check the permission when it ends keeping nothing, and not
+calling that a forget; daily totals, settings and tracked samples not written
+over when the store cannot be read; a session whose cost cannot be read not
+counted twice; a ledger line that is an object and no task passed over by the
+pane's report, the text report, `/spend why` and the exported dashboard, and
+left in the file; and a line of a past chat that is no object not ending the
+reading. Each was checked by breaking the rule it guards and seeing the test
+fail.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

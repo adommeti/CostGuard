@@ -63,6 +63,10 @@ function world(on: any, answers: string[] = []) {
     failSet: null as null | string,
     /** A store key that cannot be read. */
     failGet: null as null | string,
+    /** The session's cost cannot be read. */
+    failUsage: false,
+    /** What another session does just before a write of this one's lands. */
+    beforeSet: null as null | ((key: string) => void),
     /** Timers the mod has set, each with the time it falls due. */
     timers: [] as { at: number; fire: () => void }[],
     /** Moves the clock on, and lets every timer that has fallen due fire. */
@@ -137,14 +141,18 @@ function world(on: any, answers: string[] = []) {
       }),
   );
   on("session.id", () => ({ value: "s1" }));
-  on("session.usage", () => ({
+  on("session.usage", () => {
+    if (w.failUsage) throw new Error("the session's cost cannot be read");
+    return usageNow();
+  });
+  const usageNow = () => ({
     value: {
       startedAt: 0,
       context: { window: 1 },
       rateLimits: w.rateLimits as never,
       cost: { usd: w.usd },
     },
-  }));
+  });
   on("store.get", (_: unknown, e: any) => {
     if (e.key === w.failGet) throw new Error("the store cannot be read");
     if (!e.isVersioned) return { value: w.store[e.key] };
@@ -156,6 +164,7 @@ function world(on: any, answers: string[] = []) {
   });
   on("store.set", (_: unknown, e: any) => {
     if (e.key === w.failSet) throw new Error("the store cannot be written");
+    w.beforeSet?.(e.key);
     const at = versionOf(e.key);
     if (e.ifVersion !== undefined && e.ifVersion !== at)
       return { value: { isSet: false, version: at } };
@@ -6525,4 +6534,240 @@ test("where not even one prompt can be sent for three cents, none is, and the ta
   await until(() => (w.store.config as any)?.profile === "research");
   expect(calls.length).toBe(0);
   expect((w.store.config as any).profileBy).toBe("calculated");
+});
+
+// ---------------------------------------------------------------- after 0.8.1: figures kept through a failed read
+
+test("a forget while past chats are being read leaves nothing learned from them", async ($, on) => {
+  const w = world(on);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  // The reading waits here, as it does on a disk with many chats.
+  on("fs.list", async () => {
+    await held;
+    return { value: [] };
+  });
+  await $.command.run(spend("learn"));
+  await settle();
+  expect((await $.command.run(spend("forget"))).text).toContain("is deleted");
+  release();
+  await until(() => w.store.history !== undefined);
+  // The reading finished after the forget, and kept nothing.
+  expect(w.store.history).toBe(undefined);
+  expect(w.store.consent).toBe("no");
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /Nothing from them was kept/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a forget that could not be put on record still stops a reading under way from being kept", async ($, on) => {
+  const w = world(on);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", async () => {
+    await held;
+    return { value: [] };
+  });
+  await $.command.run(spend("learn"));
+  await settle();
+  // The permission still reads as given: only that a forget was asked for says otherwise.
+  w.failSet = "consent";
+  expect((await $.command.run(spend("forget"))).text).toContain("could not");
+  w.failSet = null;
+  release();
+  await until(() => w.store.history !== undefined);
+  expect(w.store.consent).toBe("yes");
+  expect(w.store.history).toBe(undefined);
+});
+
+test("a forget in another session that lands as the reading is saved still leaves nothing kept", async ($, on) => {
+  const w = world(on);
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", () => ({ value: [] }));
+  // The other session takes the permission back and deletes, after this one has looked
+  // at the permission and before its save lands.
+  w.beforeSet = (key) => {
+    if (key !== "history") return;
+    w.beforeSet = null;
+    w.put("consent", "no");
+    delete w.store.history;
+  };
+  await $.command.run(spend("learn"));
+  await until(() => w.beforeSet === null);
+  await settle();
+  expect(w.store.history).toBe(undefined);
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /Nothing from them was kept/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a reading that cannot check the permission when it ends keeps nothing, and does not call that a forget", async ($, on) => {
+  const w = world(on);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", async () => {
+    await held;
+    return { value: [] };
+  });
+  await $.command.run(spend("learn"));
+  await settle();
+  w.failGet = "consent";
+  release();
+  await until(() => w.store.history !== undefined);
+  w.failGet = null;
+  expect(w.store.history).toBe(undefined);
+  expect(w.store.consent).toBe("yes");
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /could not be checked/ })).toBeTruthy();
+  expect(await ui.find({ type: "Text", text: /asked Cost Guard to forget/ })).toBeFalsy();
+  await ui.unmount();
+});
+
+test("a forget in another session stops a reading under way here from being kept", async ($, on) => {
+  const w = world(on);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", async () => {
+    await held;
+    return { value: [] };
+  });
+  await $.command.run(spend("learn"));
+  await settle();
+  // The other session's forget is seen here only as the permission it took back.
+  w.put("consent", "no");
+  release();
+  await until(() => w.store.history !== undefined);
+  expect(w.store.history).toBe(undefined);
+});
+
+test("spend that cannot be read for a moment is not written over", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.store.spend = { days: { "2025-11-23": 7, "2025-11-22": 3 }, sess: {}, unit: "list" };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  w.failGet = "spend";
+  await step($, 0); // $1.20, which cannot be counted while the store cannot be read
+  w.failGet = null;
+  await step($, 1); // both requests are counted now: $2.40
+  const days = (w.store.spend as any).days;
+  expect(days["2025-11-23"]).toBe(7);
+  expect(days["2025-11-22"]).toBe(3);
+  expect(days["2025-11-24"]).toBe(2.4);
+});
+
+test("a session whose cost cannot be read for a moment is not counted twice", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  // Kept as releases before 0.4.1 kept it: $1.20 counted for this session, and no unit.
+  w.usd = 1.2;
+  w.store.spend = { days: { "2025-11-24": 1.2 }, sess: { s1: 1.2 } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  w.failUsage = true;
+  await step($, 0); // the session stands at $2.40, which cannot be read
+  w.failUsage = false;
+  await step($, 1); // $3.60 in all: $2.40 more than was counted before
+  expect((w.store.spend as any).days["2025-11-24"]).toBe(3.6);
+});
+
+test("settings that cannot be read are not saved over with the defaults", async ($, on) => {
+  const w = world(on);
+  const kept = { taskLimit: null, weekly: 50, dailyBudget: 20 };
+  w.store.config = { ...kept };
+  w.failGet = "config";
+  const out = (await $.command.run(spend("set daily 25"))).text;
+  w.failGet = null;
+  expect(out).toContain("could not be saved");
+  expect(w.store.config).toEqual(kept);
+});
+
+test("what tasks have taught is not replaced when it cannot be read as a task finishes", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { taskLimit: null };
+  const kept = [1, 2, 3].map((n) => ({
+    kind: "code",
+    usd: n,
+    day: `2025-11-2${n}`,
+    size: "small",
+  }));
+  w.store.samples = [...kept];
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  w.failGet = "samples";
+  await finish($);
+  w.failGet = null;
+  expect(w.store.samples).toEqual(kept);
+});
+
+test("a ledger line that is an object and no task is passed over by every report", async ($, on) => {
+  world(on);
+  const lines = ['{"note":"mine"}', logged({ actual: 2.4, tier: "opus" }), '{"note":"last"}'];
+  const f = folder(on, { [MONTH]: `${lines.join("\n")}\n` });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /\$2\.40 over 1 tasks/ })).toBeTruthy();
+  await ui.unmount();
+  expect((await $.command.run(spend("why"))).text).toContain("tidy the parser");
+  expect((await $.command.run(spend("report text"))).text).toContain("$2.40 over 1 tasks");
+  await $.command.run(spend("export"));
+  expect(f[`${DATA}/dashboard.html`]).toContain("tidy the parser");
+  // The lines that are not tasks are somebody's, and are still there.
+  expect(f[MONTH]).toContain('{"note":"mine"}');
+});
+
+test("a line of a past chat that is not an object does not end the reading", async ($, on) => {
+  const w = world(on);
+  const at = (ms: number) => new Date(NOW - ms).toISOString();
+  // 100k input tokens on Opus 5.5 at $4 a million: $0.40.
+  const main = [
+    "null",
+    JSON.stringify({
+      type: "user",
+      timestamp: at(9000),
+      message: { content: "tidy the parser module" },
+    }),
+    "7",
+    JSON.stringify({
+      type: "assistant",
+      timestamp: at(8000),
+      message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 100_000 } },
+    }),
+  ].join("\n");
+  const entry = (kind: "file" | "dir", name: string, size = 0) => ({
+    kind,
+    name,
+    size,
+    mtimeMs: NOW,
+    isLink: false,
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.list", (_: unknown, e: any) => {
+    const p = String(e.path);
+    if (p.endsWith("/projects")) return { value: [entry("dir", "proj")] };
+    if (p.endsWith("/projects/proj")) return { value: [entry("file", "s1.jsonl", main.length)] };
+    return { value: [] };
+  });
+  on("fs.read", () => ({ value: main }));
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  const h = w.store.history as any;
+  expect(h?.samples.length).toBe(1);
+  expect(h?.samples[0].usd).toBe(0.4);
 });

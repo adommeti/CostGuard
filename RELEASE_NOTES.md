@@ -163,6 +163,28 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 ## What changed in this release
 
+### Unreleased
+
+Merged since 0.8.1 and not yet in a tagged version.
+
+- Fixed: `/spend forget` run while `/spend learn` was still reading past chats
+  was undone when the reading finished and saved what it had found. A reading
+  that finishes after a forget, in this session or another, now keeps nothing
+  and says so.
+- Fixed: a read of the store that failed was taken for an empty one, and the
+  next write replaced what was kept. Daily totals, settings and what finished
+  tasks have taught are no longer written while they cannot be read:
+  `/spend set` answers "That could not be saved", and spend is counted at the
+  next request that can read it. A session's cost that cannot be read is no
+  longer taken for zero, which could count a session twice for totals kept since
+  before 0.4.1.
+- Fixed: a line in the ledger that was an object and not a task, such as a note
+  another tool added, could stop `/spend report`, `/spend why` and the exported
+  dashboard. Such a line is now passed over by every report, and stays in the
+  file.
+- Fixed: one line of a past chat that held `null` or a number ended the whole
+  reading of past chats. It is now skipped.
+
 ### 0.8.1
 
 Nothing a user sees or sets changes in this version.

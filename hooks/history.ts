@@ -132,7 +132,8 @@ export async function readLedger<T>($: EngineInterface, since?: string): Promise
   let names = await ledgerNames($, dir, since);
   for (let tries = 0; ; tries += 1) {
     const rows: T[] = [];
-    for (const name of names) rows.push(...(await readJsonLines<T>($, `${dir}/${name}`)));
+    for (const name of names)
+      rows.push(...(await readJsonLines<T>($, `${dir}/${name}`)).filter(isTaskRow));
     // Another session may have set a ledger aside, or started a new month, while this
     // was reading: its tasks are then in a file that was not on the list. Read again if so.
     const after = await ledgerNames($, dir, since);
@@ -148,17 +149,40 @@ export async function readLedger<T>($: EngineInterface, since?: string): Promise
  */
 function dayOfLine(line: string): string | null {
   try {
-    const row = JSON.parse(line) as { day?: unknown; kind?: unknown; actual?: unknown } | null;
-    if (!row || typeof row !== "object") return null;
-    const isTask =
-      typeof row.day === "string" &&
-      /^\d{4}-\d\d-\d\d$/.test(row.day) &&
-      typeof row.kind === "string" &&
-      typeof row.actual === "number";
-    return isTask ? (row.day as string) : null;
+    const row: unknown = JSON.parse(line);
+    return hasTaskMarks(row) ? row.day : null;
   } catch {
     return null;
   }
+}
+
+/** What marks a line as a task: a day written as a date, a kind and a cost. */
+function hasTaskMarks(row: unknown): row is { day: string; kind: string; actual: number } {
+  if (!row || typeof row !== "object") return false;
+  const r = row as { day?: unknown; kind?: unknown; actual?: unknown };
+  return (
+    typeof r.day === "string" &&
+    /^\d{4}-\d\d-\d\d$/.test(r.day) &&
+    typeof r.kind === "string" &&
+    typeof r.actual === "number"
+  );
+}
+
+/**
+ * Whether a line of the ledger can be read as a task. The file is the person's,
+ * and other tools may add lines to it: a report reads from a row its text, its
+ * estimate and its limit with nothing to fall back on, so a line without them is
+ * passed over, and left where it is.
+ */
+function isTaskRow(row: unknown): boolean {
+  if (!hasTaskMarks(row)) return false;
+  const r = row as { text?: unknown; p50?: unknown; p80?: unknown; limit?: unknown };
+  return (
+    typeof r.text === "string" &&
+    typeof r.p50 === "number" &&
+    typeof r.p80 === "number" &&
+    (r.limit === null || typeof r.limit === "number")
+  );
 }
 
 /**
@@ -325,9 +349,17 @@ export async function saveHistory($: EngineInterface, h: History): Promise<void>
   await $.store.set(LEARNED_KEY, { ...h, samples: h.samples.slice(-MAX_SAMPLES) });
 }
 
-/** The finished tasks Cost Guard tracked itself. */
-export async function loadTracked($: EngineInterface): Promise<Sample[]> {
-  const v = await $.store.get(TRACKED_KEY).catch(() => undefined);
+/**
+ * The finished tasks Cost Guard tracked itself, or null where the store could
+ * not be read: that is not the same as none, and nothing is written on top of it.
+ */
+async function readTracked($: EngineInterface): Promise<Sample[] | null> {
+  const got = await $.store.get(TRACKED_KEY).then(
+    (v) => ({ v }),
+    () => null,
+  );
+  if (!got) return null;
+  const v = got.v;
   if (Array.isArray(v)) return v as Sample[];
   // Before 0.4.1 both kinds shared one list. Only a tracked task carries a size
   // or an effort, and with no scan yet every sample was tracked.
@@ -340,6 +372,11 @@ export async function loadTracked($: EngineInterface): Promise<Sample[]> {
     .set(LEARNED_KEY, { ...h, samples: h.samples.filter((s) => !isTracked(s)) })
     .catch(() => undefined);
   return tracked;
+}
+
+/** The finished tasks Cost Guard tracked itself, for a reader: ones that cannot be had read as none. */
+export async function loadTracked($: EngineInterface): Promise<Sample[]> {
+  return (await readTracked($)) ?? [];
 }
 
 /**
@@ -362,7 +399,8 @@ export async function loadHistory($: EngineInterface): Promise<History | null> {
 
 /** Adds one finished task to the tracked samples, so estimates keep learning. */
 export async function addSample($: EngineInterface, s: Sample, times = 1): Promise<void> {
-  const tracked = await loadTracked($);
+  const tracked = await readTracked($);
+  if (!tracked) return;
   const more = Array.from({ length: times }, () => s);
   await $.store.set(TRACKED_KEY, [...tracked, ...more].slice(-MAX_SAMPLES));
 }
@@ -374,7 +412,8 @@ export async function dropSample(
   usd: number,
   day: string,
 ): Promise<void> {
-  const tracked = await loadTracked($);
+  const tracked = await readTracked($);
+  if (!tracked) return;
   const at = tracked.findLastIndex(
     (s) => s.kind === kind && s.day === day && Math.abs(s.usd - usd) < 0.00005,
   );
@@ -505,6 +544,8 @@ export async function scanTranscripts(
       } catch {
         continue;
       }
+      // A line that is valid JSON and no row, such as `null` or a number, says nothing.
+      if (!row || typeof row !== "object") continue;
       const ms = row.timestamp ? Date.parse(row.timestamp) : NaN;
       if (!Number.isFinite(ms) || ms < cutoff) continue;
       const prompt = f.isSub ? null : promptText(row);

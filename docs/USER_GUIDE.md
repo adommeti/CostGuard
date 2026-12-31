@@ -321,7 +321,8 @@ comes from Claude Code. The report names any model that was priced as a guess.
 - **Past chats.** `/spend learn` asks permission, then reads your last 30 days
   of Claude Code chats on this computer to seed the history: at most 600 files,
   the most recently used first. `/spend forget` deletes what it learned from
-  them, and keeps what it learned from tasks it tracked itself.
+  them, and keeps what it learned from tasks it tracked itself. Run while that
+  reading is still going, it also means nothing from the reading is kept.
 - **Feedback.** When a task cost far more or less than estimated, or was paused,
   the band asks one question.
 
