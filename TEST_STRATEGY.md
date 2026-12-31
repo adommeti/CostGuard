@@ -380,6 +380,42 @@ openings are held while past chats are read has no test: it shows only in memory
 used. Each of the first group was checked by breaking the rule it guards and
 seeing the test fail.
 
+After 0.8.1, for figures kept through a failure: a `/spend forget` while past
+chats are being read leaving nothing learned from them, where the forget was in
+this session, where it could not be put on record, where it was in another
+session, and where that session's forget landed as the reading was being saved;
+a reading that cannot check the permission when it ends keeping nothing, and not
+calling that a forget; daily totals, settings and tracked samples not written
+over when the store cannot be read; a session whose cost cannot be read not
+counted twice; a ledger line that is an object and no task passed over by the
+pane's report, the text report, `/spend why` and the exported dashboard, and
+left in the file; and a line of a past chat that is no object not ending the
+reading. Each was checked by breaking the rule it guards and seeing the test
+fail.
+
+For budgets that pause before they are passed: the daily, weekly, monthly and
+project budgets each pausing before the request that would pass them, with the
+question saying so; a request that would land exactly on a budget paused, and
+paused too where a computer adds the sum up to a hair less; a task well inside
+every budget asked nothing; a request dearer than the last passing a budget, and
+the question then saying it is reached; "Add $5 to today" letting the request
+through; a budget stored as zero pausing nothing, and a project left with none
+having nothing kept of its spend; a weekly budget asked about again on the first
+request after midnight; and another session's spend counted before the next
+turn's first request. Each rule was broken in turn and a test seen to fail. Two
+earlier tests, of the daily budget and of a project's, now expect the pause one
+request sooner.
+
+For a key beside a subscription: nothing said with a key and API prices, or with
+a subscription and no key or a blank one; the notice given once across sessions
+and days; given again when the key goes away and comes back; given in the reply
+to `/spend set plan subscription`, and then not at the next session nor in a
+second reply, and given again once the plan has been changed to pay by key and
+back; nothing said where the shell's variables cannot be read; and the key's
+value in no reply, toast, question, notice, sent prompt, store entry or ledger
+line. Each rule was broken in turn and a test seen to fail. Whether the engine
+lets a mod read that variable in a real session has not been seen.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

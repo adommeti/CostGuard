@@ -148,6 +148,11 @@ the question does.
 | Minutes one task may run                                           | Allow another N minutes · Wrap up · Stop the task                     |
 | A lapsed prompt cache, before a task starts or part-way through it | Send it · Stop, and compact first                                     |
 
+The question about a daily, weekly or monthly budget says which of two things is
+so. Before the budget is reached: "today's spend is about $1.20 of the $2.00
+daily budget, and the next step would pass it". Once it has been: "today's spend
+is about $2.40, at the $2.00 daily budget".
+
 "Wrap up" puts an instruction into the running turn to stop and summarise, lets
 the main chat make two more requests, and then stops the task (ADR-012). To
 double a limit, type the amount under Other.

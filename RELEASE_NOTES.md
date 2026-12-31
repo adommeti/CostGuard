@@ -51,9 +51,11 @@ differ from the invoice. Do not bill anyone from them.
 
 ### A limit can be overshot
 
-The check runs before each model request. The last request can take a task
-slightly over its limit, and requests already in flight in parallel subagents
-all complete. Use your provider's spend limits where a hard cap is required.
+The check runs before each model request, and takes the request to cost what the
+last one did. A request that costs more than the one before can take a task
+slightly over its limit, or spend over a budget, and requests already in flight
+in parallel subagents all complete. A task's first request is checked against
+half a cent. Use your provider's spend limits where a hard cap is required.
 
 ### A switch part-way is priced from the last request
 
@@ -162,6 +164,52 @@ Listed in `TEST_STRATEGY.md` section 4.
 ---
 
 ## What changed in this release
+
+### Unreleased
+
+Merged since 0.8.1 and not yet in a tagged version.
+
+- A daily, weekly, monthly or project budget now pauses a task before the
+  request that would bring spend to it or past it, as a task's limit always has.
+  Before, a budget paused only once it had been passed, by the cost of one
+  request or more. **A task is paused one request earlier than in 0.8.1**, and
+  the question says "the next step would pass it". Where a request cost more
+  than the one before and the budget was passed all the same, the question says
+  the budget has been reached, as it did.
+- Where a budget is set, what other sessions have spent is counted as each
+  prompt starts, where before a session saw it only after its own next request.
+- Fixed: the first request after midnight was held to no budget, the weekly and
+  monthly ones included, since the totals it was checked against were
+  yesterday's.
+- A budget stored as zero or less, which no command writes, is read as no
+  budget, and a project left with none is not one whose spend is kept. Before,
+  it paused every request.
+- Where the plan is set to subscription and the shell has `ANTHROPIC_API_KEY`
+  set, Cost Guard says so once: Claude Code may bill the key and not the plan.
+  It is said as a session starts, or in the reply to
+  `/spend set plan subscription`, and again only if the key goes away and comes
+  back, or the plan is changed and changed back. Only whether the variable is
+  set is looked at, never what it holds. In a run with no screen the notice
+  cannot be seen, and Cost Guard cannot tell which of the two a session is in
+  fact billed to.
+
+- Fixed: `/spend forget` run while `/spend learn` was still reading past chats
+  was undone when the reading finished and saved what it had found. A reading
+  that finishes after a forget, in this session or another, now keeps nothing
+  and says so.
+- Fixed: a read of the store that failed was taken for an empty one, and the
+  next write replaced what was kept. Daily totals, settings and what finished
+  tasks have taught are no longer written while they cannot be read:
+  `/spend set` answers "That could not be saved", and spend is counted at the
+  next request that can read it. A session's cost that cannot be read is no
+  longer taken for zero, which could count a session twice for totals kept since
+  before 0.4.1.
+- Fixed: a line in the ledger that was an object and not a task, such as a note
+  another tool added, could stop `/spend report`, `/spend why` and the exported
+  dashboard. Such a line is now passed over by every report, and stays in the
+  file.
+- Fixed: one line of a past chat that held `null` or a number ended the whole
+  reading of past chats. It is now skipped.
 
 ### 0.8.1
 

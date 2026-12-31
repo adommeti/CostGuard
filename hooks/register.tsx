@@ -234,12 +234,35 @@ async function mergedDays($: EngineInterface): Promise<Record<string, number>> {
 // ---------------------------------------------------------------- learning
 
 let isScanning = false;
+/** How many times past chats have been forgotten, so a reading under way can tell it was. */
+let forgets = 0;
+
+/**
+ * Whether what a reading of past chats found may be kept: the permission as it
+ * stands in the store now, which another session may have taken back, and no
+ * forget asked for here since the reading began. "unknown" where the store could
+ * not be read: that is not a forget, and not a yes either. The count is looked
+ * at last, with nothing awaited after it.
+ */
+async function mayKeepReading(
+  $: EngineInterface,
+  forgotten: number,
+): Promise<"yes" | "no" | "unknown"> {
+  const held = await $.store.get("consent").then(
+    (v) => ({ v }),
+    () => null,
+  );
+  if (forgotten !== forgets) return "no";
+  if (!held) return "unknown";
+  return held.v === "yes" ? "yes" : "no";
+}
 
 async function learn($: EngineInterface): Promise<void> {
   if (isScanning) return;
   isScanning = true;
   // What the reading found, for the question about a profile that follows it.
   let found: { kinds: TaskKind[]; prompts: { ms: number; text: string }[] } | null = null;
+  const forgotten = forgets;
   try {
     await showPane($, {
       view: "note",
@@ -258,11 +281,38 @@ async function learn($: EngineInterface): Promise<void> {
     prompts = recentOf(prompts);
     const days: Record<string, number> = {};
     for (const [d, n] of Object.entries(h.days)) days[d] = round2(n * mult);
-    await saveHistory($, {
-      ...h,
-      days,
-      samples: h.samples.map((s) => ({ ...s, usd: s.usd * mult })),
-    });
+    // The reading can take a while, and the person may have said to forget past chats
+    // meanwhile, here or in another session. Then nothing of it is kept.
+    let may = await mayKeepReading($, forgotten);
+    let isGone = true;
+    if (may === "yes") {
+      await saveHistory($, {
+        ...h,
+        days,
+        samples: h.samples.map((s) => ({ ...s, usd: s.usd * mult })),
+      });
+      // Another session's forget can fall between that look and the save, and delete
+      // before the save lands. So it is looked at again, and what was saved is taken back.
+      may = await mayKeepReading($, forgotten);
+      if (may !== "yes")
+        isGone = await $.store.delete("history").then(
+          () => true,
+          () => false,
+        );
+    }
+    if (may !== "yes") {
+      const why =
+        may === "no"
+          ? "Stopped reading past chats, as you asked Cost Guard to forget them."
+          : "Whether past chats may still be read could not be checked.";
+      await showPane($, {
+        view: "note",
+        text: isGone
+          ? `${why} Nothing from them was kept.${may === "no" ? "" : " Run /spend learn to read them again."}`
+          : `${why} What was just learned could not be deleted: run /spend forget to delete it.`,
+      });
+      return;
+    }
     const total = Object.values(days).reduce((s, n) => s + n, 0);
     await showPane($, {
       view: "note",
@@ -1304,7 +1354,9 @@ type Verdict =
   | { kind: "ok" }
   | { kind: "stopped" }
   | { kind: "task"; spent: number; limit: number }
-  | { kind: "day"; today: number; budget: number }
+  // `isReached`: spend is at the budget already. Otherwise it is short of it, and the
+  // next request, taken to cost what the last one did, would bring it there or past it.
+  | { kind: "day"; today: number; budget: number; isReached: boolean }
   | {
       kind: "period";
       which: "week" | "month";
@@ -1312,6 +1364,7 @@ type Verdict =
       project: string | null;
       total: number;
       budget: number;
+      isReached: boolean;
     }
   | {
       kind: "plan";
@@ -1325,6 +1378,14 @@ type Verdict =
   // `more` is what one further allowance adds: the setting as it now stands.
   | { kind: "steps"; used: number; more: number }
   | { kind: "minutes"; used: number; allow: number; more: number };
+
+/**
+ * Whether spend, with a request still to come, is at a budget or past it. Counted
+ * in hundredths of a cent, as spend is kept: $0.70 and a request of $0.30 are at
+ * a $1.00 budget, where a computer adds them up to a hair less.
+ */
+const isAt = (spent: number, next: number, budget: number): boolean =>
+  Math.round((spent + next) * 10_000) >= Math.round(budget * 10_000);
 
 /** Whether the next model request may go, and if not, which limit is in the way. `isMain`: the request is the main chat's. */
 async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promise<Verdict> {
@@ -1376,20 +1437,38 @@ async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promis
         };
     }
   }
-  const t = await read($, totals);
   const g = await gateOf($);
+  const project = await projectOf($);
+  const longer = budgetsOf(c, project);
+  let t = await read($, totals);
+  // Totals from another day say nothing of this one: the first request after midnight
+  // would be held to no budget at all. They are worked out again first, where there is
+  // a budget to hold it to.
+  if ((!t || t.day !== g.day) && (c.dailyBudget !== null || longer.length > 0))
+    t = await refreshTotals($, c).catch(() => null);
+  // A budget is held to as a task's limit is: the next request will cost about what the
+  // last one did, and is paused before it is sent if that would bring spend to the
+  // budget or past it. A dearer request than the last can still pass one.
+  const next = Math.max(a?.lastStep ?? 0, 0.005);
   if (t && t.day === g.day) {
-    if (c.dailyBudget !== null && !g.isDayIgnored && t.today >= c.dailyBudget + g.dayExtra) {
-      return { kind: "day", today: t.today, budget: c.dailyBudget + g.dayExtra };
-    }
+    const budget = c.dailyBudget === null ? null : c.dailyBudget + g.dayExtra;
+    if (budget !== null && !g.isDayIgnored && isAt(t.today, next, budget))
+      return { kind: "day", today: t.today, budget, isReached: isAt(t.today, 0, budget) };
     // Each longer budget is its own limit: carrying on past the week's leaves the month's.
     // The amount is the setting as it stands now, which another session may have changed
     // since the totals were last worked out; the spend is from those totals.
     // A project's budget stands beside the one over everything, and is asked about by itself.
-    for (const b of budgetsOf(c, await projectOf($))) {
+    for (const b of longer) {
       const spent = t.periods.find((p) => budgetKey(p) === budgetKey(b))?.spent;
-      if (spent !== undefined && !g.carriedOn.includes(budgetKey(b)) && spent >= b.usd)
-        return { kind: "period", which: b.kind, project: b.project, total: spent, budget: b.usd };
+      if (spent !== undefined && !g.carriedOn.includes(budgetKey(b)) && isAt(spent, next, b.usd))
+        return {
+          kind: "period",
+          which: b.kind,
+          project: b.project,
+          total: spent,
+          budget: b.usd,
+          isReached: isAt(spent, 0, b.usd),
+        };
     }
   }
   return { kind: "ok" };
@@ -1663,7 +1742,7 @@ async function resolveGate(
     const ans = await choose(
       $,
       c,
-      `Cost Guard: today's spend is about ${m(v.today)}, at the ${m(v.budget)} daily budget. What now? (Under Other, type a dollar amount to add for today.)`,
+      `Cost Guard: today's spend is about ${m(v.today)}${v.isReached ? `, at the ${m(v.budget)} daily budget` : ` of the ${m(v.budget)} daily budget, and the next step would pass it`}. What now? (Under Other, type a dollar amount to add for today.)`,
       [
         { id: "add5", label: "Add $5 to today" },
         { id: "ignore", label: "Ignore the budget today" },
@@ -1678,7 +1757,12 @@ async function resolveGate(
       // Enough to clear the budget even where today already ran past it.
       const extra = g.dayExtra + Math.max(add, v.today - v.budget + add);
       await update($, gate, () => ({ ...g, dayExtra: round2(extra) }));
-    } else return stop(`Cost Guard paused: the daily budget of ${m(v.budget)} is reached.`);
+    } else
+      return stop(
+        v.isReached
+          ? `Cost Guard paused: the daily budget of ${m(v.budget)} is reached.`
+          : `Cost Guard paused: the next step would pass the daily budget of ${m(v.budget)}.`,
+      );
     return "go";
   }
   if (v.kind === "period") {
@@ -1687,7 +1771,7 @@ async function resolveGate(
     const ans = await choose(
       $,
       c,
-      `Cost Guard: spend this ${v.which}${v.project ? ` in ${projectName(v.project)}` : ""} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget${v.project ? ` for ${projectName(v.project)}` : ""}. Carry on today? (Change the budget with /spend set ${name} <amount>${v.project ? " here" : ""}.)`,
+      `Cost Guard: spend this ${v.which}${v.project ? ` in ${projectName(v.project)}` : ""} is about ${m(v.total)}${v.isReached ? ", at" : " of"} the ${m(v.budget)} ${name} budget${v.project ? ` for ${projectName(v.project)}` : ""}${v.isReached ? "" : ", and the next step would pass it"}. Carry on today? (Change the budget with /spend set ${name} <amount>${v.project ? " here" : ""}.)`,
       [
         { id: "carry", label: "Carry on today" },
         { id: "stop", label: "Stop" },
@@ -1695,7 +1779,11 @@ async function resolveGate(
       "Budget",
     );
     if (ans?.id !== "carry")
-      return stop(`Cost Guard paused: the ${name} budget of ${m(v.budget)} is reached.`);
+      return stop(
+        v.isReached
+          ? `Cost Guard paused: the ${name} budget of ${m(v.budget)} is reached.`
+          : `Cost Guard paused: the next step would pass the ${name} budget of ${m(v.budget)}.`,
+      );
     const g = await gateOf($);
     await update($, gate, () => ({
       ...g,
@@ -1912,6 +2000,8 @@ type Noticed = {
   dayPct?: number;
   /** The day last called unusual. */
   unusual?: string;
+  /** A key in the shell beside a subscription has been remarked on, and is still there. */
+  key?: true;
 };
 
 /** The highest of the chosen shares a budget has reached, while it is still short of the budget; 0 for none. */
@@ -1951,6 +2041,48 @@ async function claimNotice(
     if (!kept) return false;
     if (kept.isSet) return true;
   }
+  return false;
+}
+
+/** What is said where the plan is a subscription and the shell has an API key set. It names the variable, and never what it holds. */
+const KEY_NOTE =
+  "your plan is set to subscription, but an API key is set in this shell (ANTHROPIC_API_KEY). Work here may be billed to that key, not your plan. /status shows which is in use; if you pay by key, run /spend set plan api.";
+
+/**
+ * Whether an API key is set where this session runs. Only whether it is set is
+ * looked at: what it holds is not kept, shown, logged or sent anywhere. Where
+ * the shell's variables cannot be read, none is taken to be set.
+ */
+async function hasApiKey($: EngineInterface): Promise<boolean> {
+  return ((await $.env.get("ANTHROPIC_API_KEY").catch(() => undefined)) ?? "").trim() !== "";
+}
+
+/** Whether work the person takes to be on their plan may be going to a key instead. */
+const isKeyBesidePlan = async ($: EngineInterface, c: Config): Promise<boolean> =>
+  c.basis === "subscription" && (await hasApiKey($));
+
+/** Marks a key beside a subscription as remarked on, and says whether this session is the one to do it. */
+const claimKeyNote = ($: EngineInterface): Promise<boolean> =>
+  claimNotice(
+    $,
+    (seen) => seen.key !== true,
+    (seen) => ({ ...seen, key: true }),
+  );
+
+/**
+ * Whether to say, now, that an API key is set beside a subscription: Claude Code
+ * may bill the key, and the person be surprised by an invoice. It is due once.
+ * Plenty of people keep a key in their shell for other tools, so it is not due
+ * again while the key stays, in this session or another. The mark goes when the
+ * key does, or the plan changes, so one that comes back is due again.
+ */
+async function isKeyNoteDue($: EngineInterface, c: Config): Promise<boolean> {
+  if (await isKeyBesidePlan($, c)) return claimKeyNote($);
+  await claimNotice(
+    $,
+    (seen) => seen.key === true,
+    ({ key: _gone, ...rest }) => rest,
+  );
   return false;
 }
 
@@ -2860,7 +2992,12 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     name === "prompts" && !c.prompts
       ? ` Rows already written are left as they are: to clear them, delete the ledger files in ${await dataDir($)}, and the dashboard and exports beside them.`
       : "";
-  return `Saved. ${settingsLine(c, await profileNow($, c))}${idle}${kept}`;
+  // Said here, at the moment a subscription is declared with a key in the shell, where it
+  // has not been said already. A plan changed away from a subscription takes the mark with
+  // it, so changing back is a subscription beside a key anew.
+  const keyed =
+    name === "plan" && (await isKeyNoteDue($, c).catch(() => false)) ? ` Note: ${KEY_NOTE}` : "";
+  return `Saved. ${settingsLine(c, await profileNow($, c))}${idle}${kept}${keyed}`;
 }
 
 /** Model families, cheapest first. A setting moves a subagent down this list and never up. */
@@ -2910,6 +3047,7 @@ export const register: Register = (on, options) => {
         `Cost Guard is on: counting at ${basisLabel(c)}, ${limit}. Type /spend setup to change it.`,
       );
     }
+    if (await isKeyNoteDue($, c).catch(() => false)) $.ui.toast(`Cost Guard: ${KEY_NOTE}`);
     // A Monday with last week to tell says that, and leaves Sunday out of it.
     const isWeekSaid = await sayLastWeek($, c).catch(() => false);
     // Marked as said for the day, or a second session that Monday would say it after all.
@@ -2967,6 +3105,7 @@ export const register: Register = (on, options) => {
       return say("Reading your last 30 days of chats on this computer to improve estimates.");
     }
     if (word === "forget") {
+      forgets += 1;
       const isRefused = await keep($, "consent", "no");
       // Sets aside what tracked tasks taught first, so only what past chats taught is deleted.
       await loadTracked($);
@@ -3062,6 +3201,10 @@ export const register: Register = (on, options) => {
       if (still.length !== waiting.length) await update($, pending, () => still);
       // The profile is settled here, for the whole of the task.
       const place = await placeOf($);
+      // What other sessions have spent since this one last looked is counted before the
+      // task's first request, where there is a budget to hold it to.
+      if (c.dailyBudget !== null || budgetsOf(c, place.project ?? null).length > 0)
+        await refreshTotals($, c).catch(() => undefined);
       const profile = profileOf(c, place.project);
       const under = {
         profile,

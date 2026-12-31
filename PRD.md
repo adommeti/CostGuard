@@ -47,7 +47,9 @@ Team reporting is out of scope (section 8).
 
 - FR-4: Five budgets: default task limit ($5), per-task limit, daily, weekly and
   monthly. The weekly and the monthly one can both be set, and a task pauses at
-  each.
+  each. A budget pauses a task before the request that would bring spend to it
+  or past it, as a task's limit does, taking that request to cost what the last
+  one did.
 - FR-5: Each weekly or monthly budget shows pace: the projected spend and the
   day the budget runs out. It also shows what is safe to spend today: what was
   left of the budget as the day began, over the days left, today among them.
