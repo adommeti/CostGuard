@@ -71,9 +71,11 @@ comment out the others; do not commit that.
 
 ## Writing a test
 
-Tests live in `hooks/register.test.tsx` and import from `'claude-code/testing'`.
-Each test receives `$` (the engine interface) and `on` (to register test hooks
-that stand in for the engine).
+Tests of the hooks live in `hooks/register.test.tsx` and import from
+`'claude-code/testing'`. A function that needs no engine (a price, a total, an
+estimate) is tested directly in `hooks/pure.test.ts`, with the working of each
+expected figure in a comment. Each test receives `$` (the engine interface) and
+`on` (to register test hooks that stand in for the engine).
 
 ```tsx
 test("a daily budget pauses and asks", async ($, on) => {

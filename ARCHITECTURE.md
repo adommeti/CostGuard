@@ -36,7 +36,8 @@ hooks/
   register.tsx         all hooks
     config.ts  history.ts  pricing.ts  dashboard.ts  export.ts
   guidance.ts          what Cost Guard knows about working cheaply, and the profiles
-  register.test.tsx    the test suite
+    register.test.tsx    the hook tests, against a stand-in engine
+  pure.test.ts         the functions the figures come from, called directly
 types/index.d.ts       state contract
 docs/                  guides and ADRs
 ```
