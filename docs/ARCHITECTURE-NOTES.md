@@ -16,8 +16,9 @@ section 2.1 names and nothing had called since 0.4.1. After 0.8.1 the `forget`
 during a running `learn` of section 4.2 is no longer undone, a ledger line that
 is an object and no task is passed over as one that is no object has been since
 0.6.0, and a failed read of spend, settings or samples is no longer written
-over. Sections 2 and 4 describe 0.4.0 and are kept as the record of what was
-found.
+over. Then a third of the unused things in section 4.4 went: `Report.withinP80`,
+with the two values worked out for it. Sections 2 and 4 describe 0.4.0 and are
+kept as the record of what was found.
 
 **How it was checked.** Every source file, test, workflow and document was read.
 On a clean copy of the repository, with Claude Code 2.1.348:
