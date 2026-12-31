@@ -210,12 +210,117 @@ async function refreshTotals($: EngineInterface, c: Config): Promise<Totals> {
   return t;
 }
 
+/** Today's answers as this session has them. Reading them costs nothing, so this is what each request is checked against. */
 async function gateOf($: EngineInterface): Promise<Gate> {
   const day = dayOf(await $.clock.now());
   const g = await read($, gate);
   return g && g.day === day
     ? g
     : { day, dayExtra: 0, isDayIgnored: false, carriedOn: [], warned: [] };
+}
+
+/**
+ * A day's answers as the store holds them. Another day's are no answer for this
+ * one, and neither is anything in a form that is not known: a budget is loosened
+ * only by an answer that can be read as one.
+ */
+function gateFrom(held: unknown, day: string): Gate {
+  const g = held && typeof held === "object" ? (held as Record<string, unknown>) : {};
+  const isDay = g.day === day;
+  const names = (list: unknown): string[] =>
+    isDay && Array.isArray(list) ? list.filter((x): x is string => typeof x === "string") : [];
+  const extra = isDay && typeof g.dayExtra === "number" ? g.dayExtra : 0;
+  return {
+    day,
+    dayExtra: Number.isFinite(extra) && extra > 0 ? extra : 0,
+    isDayIgnored: isDay && g.isDayIgnored === true,
+    carriedOn: names(g.carriedOn),
+    warned: names(g.warned),
+  };
+}
+
+/** Two sessions' answers for one day, as one: what either was told holds in both. */
+const bothGates = (a: Gate, b: Gate): Gate => ({
+  day: a.day,
+  dayExtra: Math.max(a.dayExtra, b.dayExtra),
+  isDayIgnored: a.isDayIgnored || b.isDayIgnored,
+  carriedOn: [...new Set([...a.carriedOn, ...b.carriedOn])],
+  warned: [...new Set([...a.warned, ...b.warned])],
+});
+
+/**
+ * Today's answers from every session: this one's, with those the store holds.
+ * It is read where a question is about to be asked, not before every request.
+ * Where the store cannot be read, this session's answers are all there is.
+ */
+async function sharedGate($: EngineInterface): Promise<Gate> {
+  const mine = await gateOf($);
+  const held = await $.store.get("gate").then(
+    (value) => ({ value }),
+    () => null,
+  );
+  if (!held) return mine;
+  const all = bothGates(mine, gateFrom(held.value, mine.day));
+  await update($, gate, () => all);
+  return all;
+}
+
+/**
+ * Records an answer for a day where every session reads it, and says whether
+ * it was this session that recorded it: false where the store already held the
+ * same. It is written only if nobody has written since it was read, so two
+ * sessions answering together each keep the other's answer. `change` returns
+ * what it was given where there is nothing to add. Where the store cannot be
+ * read or written, the answer holds in this session alone.
+ *
+ * `day` is the day the answer is to: the one its question was asked about. An
+ * answer that comes after midnight is not one for the new day, whose budget was
+ * never asked about, and is recorded nowhere. Nor does it replace a later day's
+ * answers that another session has already put in the store.
+ */
+async function answerGate(
+  $: EngineInterface,
+  day: string,
+  change: (g: Gate) => Gate,
+): Promise<boolean> {
+  const isStillDay = async () => dayOf(await $.clock.now()) === day;
+  const mine = gateFrom(await read($, gate), day);
+  const keep = (next: Gate) => update($, gate, (g) => (g && g.day > day ? g : next));
+  for (let tries = 0; tries < 3; tries += 1) {
+    if (!(await isStillDay())) return false;
+    const held = await $.store.get("gate", { isVersioned: true }).catch(() => null);
+    if (!held) break;
+    const theirs = held.value && typeof held.value === "object" ? (held.value as Gate).day : null;
+    if (typeof theirs === "string" && theirs > day) break;
+    const all = bothGates(mine, gateFrom(held.value, day));
+    const next = change(all);
+    if (next === all) {
+      await keep(all);
+      return false;
+    }
+    const kept = await $.store.set("gate", next, { ifVersion: held.version }).catch(() => null);
+    if (!kept) break;
+    if (kept.isSet) {
+      await keep(next);
+      return true;
+    }
+  }
+  if (!(await isStillDay())) return false;
+  const next = change(mine);
+  await keep(next);
+  return next !== mine;
+}
+
+/**
+ * Marks a note that is given once a day as said, and says whether this session
+ * is the one to give it. One session a day does, however many are open.
+ */
+async function claimNote($: EngineInterface, kind: string): Promise<boolean> {
+  const mine = await gateOf($);
+  if (mine.warned.includes(kind)) return false;
+  return answerGate($, mine.day, (g) =>
+    g.warned.includes(kind) ? g : { ...g, warned: [...g.warned, kind] },
+  );
 }
 
 async function recentDays($: EngineInterface, count: number): Promise<DayCost[]> {
@@ -1197,9 +1302,8 @@ async function compactNote(
   const text = isDone
     ? `About ${m(reread)} of that task (${share}%) went on re-reading ${chat}. /compact, or a fresh chat for a new topic, would cut that.`
     : `About ${m(reread)} of this task so far (${share}%) has gone on re-reading ${chat}. /compact when it ends, or sooner if much is left to do, would cut that.`;
-  const g = await gateOf($);
-  if (g.warned.includes("compact")) {
-    // Said already today. If this task's own note is still unanswered when the task
+  if (!(await claimNote($, "compact"))) {
+    // Said already today, here or in another session. If this task's own note is still unanswered when the task
     // ends, it is put in the past tense with the final figures; nothing new is raised.
     if (isDone)
       await update($, tip, (t) =>
@@ -1207,7 +1311,6 @@ async function compactNote(
       );
     return;
   }
-  await update($, gate, () => ({ ...g, warned: [...g.warned, "compact"] }));
   await update($, tip, (): Tip => ({ kind: "compact", text, turnId, isInfo: true }));
 }
 
@@ -1356,9 +1459,12 @@ type Verdict =
   | { kind: "task"; spent: number; limit: number }
   // `isReached`: spend is at the budget already. Otherwise it is short of it, and the
   // next request, taken to cost what the last one did, would bring it there or past it.
-  | { kind: "day"; today: number; budget: number; isReached: boolean }
+  // `day`: the day that was judged, which an answer is then an answer to.
+  // `extra`: what had been added to the day's budget, in any session, when this was judged.
+  | { kind: "day"; day: string; today: number; budget: number; extra: number; isReached: boolean }
   | {
       kind: "period";
+      day: string;
       which: "week" | "month";
       /** The folder of the project the budget is for; null for the budget over everything. */
       project: string | null;
@@ -1450,10 +1556,18 @@ async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promis
   // last one did, and is paused before it is sent if that would bring spend to the
   // budget or past it. A dearer request than the last can still pass one.
   const next = Math.max(a?.lastStep ?? 0, 0.005);
-  if (t && t.day === g.day) {
+  const held = (g: Gate): Verdict => {
+    if (!t || t.day !== g.day) return { kind: "ok" };
     const budget = c.dailyBudget === null ? null : c.dailyBudget + g.dayExtra;
     if (budget !== null && !g.isDayIgnored && isAt(t.today, next, budget))
-      return { kind: "day", today: t.today, budget, isReached: isAt(t.today, 0, budget) };
+      return {
+        kind: "day",
+        day: g.day,
+        today: t.today,
+        budget,
+        extra: g.dayExtra,
+        isReached: isAt(t.today, 0, budget),
+      };
     // Each longer budget is its own limit: carrying on past the week's leaves the month's.
     // The amount is the setting as it stands now, which another session may have changed
     // since the totals were last worked out; the spend is from those totals.
@@ -1463,6 +1577,7 @@ async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promis
       if (spent !== undefined && !g.carriedOn.includes(budgetKey(b)) && isAt(spent, next, b.usd))
         return {
           kind: "period",
+          day: g.day,
           which: b.kind,
           project: b.project,
           total: spent,
@@ -1470,8 +1585,13 @@ async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promis
           isReached: isAt(spent, 0, b.usd),
         };
     }
-  }
-  return { kind: "ok" };
+    return { kind: "ok" };
+  };
+  // Judged by this session's own answers first, which cost nothing to read. Only where
+  // those would have it ask is the store read, for what another session was told today:
+  // a question answered there is not put again here.
+  const v = held(g);
+  return v.kind === "ok" ? v : held(await sharedGate($));
 }
 
 /**
@@ -1742,7 +1862,7 @@ async function resolveGate(
     const ans = await choose(
       $,
       c,
-      `Cost Guard: today's spend is about ${m(v.today)}${v.isReached ? `, at the ${m(v.budget)} daily budget` : ` of the ${m(v.budget)} daily budget, and the next step would pass it`}. What now? (Under Other, type a dollar amount to add for today.)`,
+      `Cost Guard: today's spend is about ${m(v.today)}${v.isReached ? `, at the ${m(v.budget)} daily budget` : ` of the ${m(v.budget)} daily budget, and the next step would pass it`}. What now? Adding to the budget, or ignoring it, holds in every session today. (Under Other, type a dollar amount to add for today.)`,
       [
         { id: "add5", label: "Add $5 to today" },
         { id: "ignore", label: "Ignore the budget today" },
@@ -1751,12 +1871,17 @@ async function resolveGate(
       "Daily budget",
     );
     const add = ans?.id === "add5" ? 5 : ans?.id === null ? typedAmount(ans.typed) : null;
-    const g = await gateOf($);
-    if (ans?.id === "ignore") await update($, gate, () => ({ ...g, isDayIgnored: true }));
+    // An answer is to the day that was asked about. One that comes after midnight is
+    // recorded nowhere, and the budgets are then looked at again for the new day.
+    if (ans?.id === "ignore")
+      await answerGate($, v.day, (g) => (g.isDayIgnored ? g : { ...g, isDayIgnored: true }));
     else if (add !== null) {
-      // Enough to clear the budget even where today already ran past it.
-      const extra = g.dayExtra + Math.max(add, v.today - v.budget + add);
-      await update($, gate, () => ({ ...g, dayExtra: round2(extra) }));
+      // Enough to clear the budget even where today already ran past it: the budget the
+      // question gave, and the amount more. Another session asked about that same budget
+      // may have added to it while this question was open. The two are not added together:
+      // each answer was to the budget as it stood, and the larger of them holds.
+      const extra = round2(v.extra + Math.max(add, v.today - v.budget + add));
+      await answerGate($, v.day, (g) => (g.dayExtra >= extra ? g : { ...g, dayExtra: extra }));
     } else
       return stop(
         v.isReached
@@ -1771,7 +1896,7 @@ async function resolveGate(
     const ans = await choose(
       $,
       c,
-      `Cost Guard: spend this ${v.which}${v.project ? ` in ${projectName(v.project)}` : ""} is about ${m(v.total)}${v.isReached ? ", at" : " of"} the ${m(v.budget)} ${name} budget${v.project ? ` for ${projectName(v.project)}` : ""}${v.isReached ? "" : ", and the next step would pass it"}. Carry on today? (Change the budget with /spend set ${name} <amount>${v.project ? " here" : ""}.)`,
+      `Cost Guard: spend this ${v.which}${v.project ? ` in ${projectName(v.project)}` : ""} is about ${m(v.total)}${v.isReached ? ", at" : " of"} the ${m(v.budget)} ${name} budget${v.project ? ` for ${projectName(v.project)}` : ""}${v.isReached ? "" : ", and the next step would pass it"}. Carry on today? That holds in every session. (Change the budget with /spend set ${name} <amount>${v.project ? " here" : ""}.)`,
       [
         { id: "carry", label: "Carry on today" },
         { id: "stop", label: "Stop" },
@@ -1784,11 +1909,10 @@ async function resolveGate(
           ? `Cost Guard paused: the ${name} budget of ${m(v.budget)} is reached.`
           : `Cost Guard paused: the next step would pass the ${name} budget of ${m(v.budget)}.`,
       );
-    const g = await gateOf($);
-    await update($, gate, () => ({
-      ...g,
-      carriedOn: [...g.carriedOn, budgetKey({ kind: v.which, project: v.project })],
-    }));
+    const key = budgetKey({ kind: v.which, project: v.project });
+    await answerGate($, v.day, (g) =>
+      g.carriedOn.includes(key) ? g : { ...g, carriedOn: [...g.carriedOn, key] },
+    );
     return "go";
   }
   return "go";
@@ -3565,12 +3689,10 @@ export const register: Register = (on, options) => {
         ctx >= 60_000 &&
         u.cache_creation_input_tokens >= ctx * 0.6
       ) {
-        const g = await gateOf($);
-        if (!g.warned.includes("cache") && !(await isMuted($, "cache"))) {
+        if (!(await isMuted($, "cache")) && (await claimNote($, "cache"))) {
           const extra =
             (u.cache_creation_input_tokens * (rate.input * 1.25 - rate.cacheRead) * multOf(c)) /
             1_000_000;
-          await update($, gate, () => ({ ...g, warned: [...g.warned, "cache"] }));
           await update($, tip, (): Tip => ({
             kind: "cache",
             text: `The prompt cache had lapsed, so that request re-wrote about ${Math.round(u.cache_creation_input_tokens / 1000)}k tokens of history (about ${fmt(c)(extra)} extra). On a long chat, a pause longer than the cache lifetime costs this each time.`,

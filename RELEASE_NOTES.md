@@ -36,8 +36,9 @@ this task" in the band; the profile's name in the band; and the questions about
 a profile, at the end of setup and after `/spend learn`. From 0.9.0 two more:
 the question at a budget that is about to be passed, and the notice about an API
 key beside a subscription, which also rests on the engine letting a mod see
-whether that variable is set. These are the manual checks in `TEST_STRATEGY.md`
-section 5.
+whether that variable is set. Since 0.9.0 one more: that a budget answered in
+one session is not asked about in another. These are the manual checks in
+`TEST_STRATEGY.md` section 5.
 
 On 2026-12-29 three things added in 0.7.0 were run in headless sessions, the mod
 loaded from its folder: the report as text, the git branch on a task's line, and
@@ -168,6 +169,28 @@ Listed in `TEST_STRATEGY.md` section 4.
 ---
 
 ## What changed in this release
+
+### After 0.9.0
+
+Merged since 0.9.0 and not yet in a tagged version.
+
+- An answer at a budget now holds in every session until midnight. "Ignore the
+  budget today", an amount added to today, and "Carry on today" at a weekly,
+  monthly or project budget were each kept by the session that was asked, so
+  every other open session asked again. They are now kept in the plugin store,
+  and a session about to ask looks there first. **An answer in one session now
+  loosens that budget in all of them** for the rest of the day, and the
+  questions say so. Two sessions asked about the same budget at the same moment
+  that each add an amount do not add twice: the larger holds. A question already
+  on screen stays until it is answered.
+- The note about a lapsed cache and the one about re-reading a long chat are
+  each given once a day, in whichever session comes to it first. Before, each
+  session gave its own.
+- Where the plugin store cannot be read or written, an answer holds in the
+  session it was given in, as it did, and a budget still asks.
+- Fixed: an answer given after midnight, to a question about a budget that was
+  asked before it, was taken as an answer for the new day. It is now recorded
+  for neither day, and the new day's budget asks for itself if it is reached.
 
 ### 0.9.0
 

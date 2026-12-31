@@ -7070,3 +7070,259 @@ test("where the shell's variables cannot be read, nothing is said of a key", asy
   expect(keyNotes(w).length).toBe(0);
   expect((await $.command.run(spend("set plan subscription"))).text).not.toContain("API key");
 });
+
+// ---------------------------------------------------------------- after 0.9.0: answers that hold for the day in every session
+
+const TODAY = "2025-11-24";
+
+/** Today's answers to budget questions, as a session leaves them in the store. */
+const answered = (more: object = {}, day = TODAY) => ({
+  day,
+  dayExtra: 0,
+  isDayIgnored: false,
+  carriedOn: [],
+  warned: [],
+  ...more,
+});
+
+test('"Ignore the budget today" is kept where every session reads it', async ($, on) => {
+  const w = world(on, ["Ignore the budget today"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(await step($, 1)).toBe("");
+  expect(w.store.gate).toEqual(answered({ isDayIgnored: true }));
+});
+
+test("a daily budget ignored for today in another session is not asked about here", async ($, on) => {
+  const w = world(on);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  w.put("gate", answered({ isDayIgnored: true }));
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(0);
+  expect(w.modelCalls).toBe(3);
+});
+
+test("what another session added to today's budget counts here", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  // $5 added to the $2 budget elsewhere: $7 for today.
+  w.put("gate", answered({ dayExtra: 5 }));
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  // Five requests make $6.00, and a sixth would make $7.20.
+  for (let i = 0; i < 5; i += 1) expect(await step($, i)).toBe("");
+  expect(await step($, 5)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(1);
+  expect(w.asked[0]).toContain("today's spend is about $6.00 of the $7.00 daily budget");
+});
+
+test("carrying on past the weekly budget in another session holds here, and the monthly one still asks", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 50, monthly: 150 };
+  w.put("gate", answered({ carriedOn: ["week"] }, "2025-11-26"));
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $50.20 this week, $150.20 this month
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(1);
+  expect(w.asked[0]).toContain("monthly budget");
+});
+
+test("an answer given in another session yesterday does not hold today", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  w.put("gate", answered({ isDayIgnored: true }, "2025-11-23"));
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(1);
+});
+
+test("an answer here is kept beside one another session gives at the same moment", async ($, on) => {
+  const w = world(on, ["Ignore the budget today"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  // Another session records its own answer between this one's read of the store and its write.
+  w.whileAsked = async () => {
+    w.afterVersionedGet = () => w.put("gate", answered({ carriedOn: ["week"] }));
+  };
+  expect(await step($, 1)).toBe("");
+  expect(w.store.gate).toEqual(answered({ isDayIgnored: true, carriedOn: ["week"] }));
+});
+
+test("the same amount added to today in two sessions at once is added once", async ($, on) => {
+  const w = world(on, ["Add $5 to today", "Stop"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  // Both sessions were asked about the $2 budget. The other one's $5 lands first.
+  w.whileAsked = async () => {
+    w.whileAsked = null;
+    w.put("gate", answered({ dayExtra: 5 }));
+  };
+  expect(await step($, 1)).toBe("");
+  expect((w.store.gate as any).dayExtra).toBe(5);
+  // $7 for today, not $12: $6.00 spent after five requests, and a sixth would pass it.
+  for (let i = 2; i < 5; i += 1) expect(await step($, i)).toBe("");
+  expect(await step($, 5)).toContain("Cost Guard paused");
+  expect(w.asked[1]).toContain("of the $7.00 daily budget");
+});
+
+test("an amount added to today after another session's is added to it", async ($, on) => {
+  const w = world(on, ["Add $5 to today"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  w.put("gate", answered({ dayExtra: 3 }));
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  // $5 for today as this session finds it: four requests make $4.80, and a fifth would pass it.
+  for (let i = 0; i < 4; i += 1) expect(await step($, i)).toBe("");
+  expect(await step($, 4)).toBe("");
+  expect(w.asked[0]).toContain("of the $5.00 daily budget");
+  expect((w.store.gate as any).dayExtra).toBe(8);
+});
+
+test("an answer that cannot be kept for other sessions still holds in this one", async ($, on) => {
+  const w = world(on, ["Ignore the budget today"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  w.failSet = "gate";
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(1);
+  expect(w.store.gate).toBe(undefined);
+});
+
+test("where other sessions' answers cannot be read, a budget still asks, and the answer holds here", async ($, on) => {
+  const w = world(on, ["Ignore the budget today"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  w.store.gate = answered({ isDayIgnored: true });
+  w.failGet = "gate";
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 4; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(1);
+});
+
+test("stored answers in a form Cost Guard does not know are not taken as answers", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  w.put("gate", {
+    day: TODAY,
+    dayExtra: "lots",
+    isDayIgnored: "yes",
+    carriedOn: "week",
+    warned: 3,
+  });
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("of the $2.00 daily budget");
+});
+
+test("the budget questions say that the answer holds in every session", async ($, on) => {
+  const w = world(on, ["Ignore the budget today", "Carry on today"]);
+  w.store.config = { dailyBudget: 2, weekly: 2, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(await step($, 1)).toBe("");
+  expect(w.asked.length).toBe(2);
+  expect(w.asked[0]).toContain("daily budget");
+  expect(w.asked[0]).toContain("in every session");
+  expect(w.asked[1]).toContain("weekly budget");
+  expect(w.asked[1]).toContain("in every session");
+});
+
+test("the /compact note said in another session today is not said again here", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { taskLimit: null, alertUsd: 0.05 };
+  w.put("gate", answered({ warned: ["compact"] }));
+  w.stepUsd = 0.1;
+  w.usage = rereading(400_000);
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /\$0\.10/ })).toBeTruthy(); // the task is showing
+  expect(await band.find({ type: "Text", text: /re-reading \d+k tokens/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test("the /compact note said here is recorded for other sessions", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { taskLimit: null, alertUsd: 0.05 };
+  w.stepUsd = 0.1;
+  w.usage = rereading(400_000);
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /re-reading \d+k tokens/ })).toBeTruthy();
+  await band.unmount();
+  expect(w.store.gate).toEqual(answered({ warned: ["compact"] }));
+});
+
+test("the note about a lapsed cache is said in one session a day", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.put("gate", answered({ warned: ["cache"] }));
+  w.usage = LAPSED;
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await lapsedStep($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Text", text: /cache had lapsed/ })).toBeFalsy();
+  await band.unmount();
+});
+
+test("the note about a lapsed cache said here is recorded for other sessions", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.usage = LAPSED;
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await lapsedStep($);
+  expect((w.store.gate as any)?.warned).toEqual(["cache"]);
+});
+
+test("an answer given after midnight to a question asked before it is no answer for the new day", async ($, on) => {
+  const w = world(on, ["Ignore the budget today", "Stop"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $1.20 on the 24th
+  // The question is about the 24th. Midnight passes before it is answered.
+  w.whileAsked = async () => {
+    w.whileAsked = null;
+    w.now += DAY;
+  };
+  expect(await step($, 1)).toBe(""); // the 25th has spent nothing yet
+  expect(w.store.gate).toBe(undefined);
+  // $1.20 on the 25th, and another would pass its $2: asked about for itself.
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(2);
+});
+
+test("carrying on, answered after midnight, is asked again for the new day", async ($, on) => {
+  const w = world(on, ["Carry on today", "Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 50 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $50.20 this week
+  w.whileAsked = async () => {
+    w.whileAsked = null;
+    w.now += DAY; // Thursday, in the same week
+  };
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(2);
+  expect(w.store.gate).toBe(undefined);
+});
+
+test("an answer does not replace a later day's answers already in the store", async ($, on) => {
+  const w = world(on, ["Ignore the budget today"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  // Another session, whose day has already turned, records an answer for the 25th.
+  const tomorrow = answered({ carriedOn: ["week"] }, "2025-11-25");
+  w.whileAsked = async () => w.put("gate", tomorrow);
+  for (let i = 1; i < 4; i += 1) expect(await step($, i)).toBe("");
+  expect(w.store.gate).toEqual(tomorrow);
+  // The answer still holds here, for the 24th.
+  expect(w.asked.length).toBe(1);
+});

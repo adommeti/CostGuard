@@ -156,7 +156,11 @@ question before a task starts, a typed amount is the task's limit.
 The question about a daily, weekly or monthly budget says which of two things is
 so. Before the budget is reached: "today's spend is about $1.20 of the $2.00
 daily budget, and the next step would pass it". Once it has been: "today's spend
-is about $2.40, at the $2.00 daily budget".
+is about $2.40, at the $2.00 daily budget". Each also says that the answer holds
+in every session: at the daily budget, "Adding to the budget, or ignoring it,
+holds in every session today"; at a longer one, "Carry on today? That holds in
+every session." A session about to ask looks first at what the others were told
+today, and does not ask where one of them has answered.
 
 "Wrap up" puts an instruction into the running turn to stop and summarise, lets
 the main chat make two more requests, and then stops the task (ADR-012). To
@@ -235,7 +239,8 @@ unless an option is picked.
 ## 6. Quietness rules
 
 1. A task under the band threshold draws nothing.
-2. A context note of each kind appears at most once a day in each session.
+2. A context note of each kind appears at most once a day, in whichever session
+   comes to it first.
 3. The feedback question turns itself off after three dismissals in a row, and
    says how to turn it back on.
 4. A kind of tip declined three times and never accepted stops appearing.

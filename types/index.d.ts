@@ -364,7 +364,10 @@ export type Pending = {
   isBehind: boolean;
 };
 
-/** Today's answers to budget questions. */
+/**
+ * Today's answers to budget questions, and the once-a-day notes already given.
+ * Kept in the session's state and, for the other sessions, in the plugin store.
+ */
 export type Gate = {
   day: string;
   dayExtra: number;

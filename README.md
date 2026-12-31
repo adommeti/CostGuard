@@ -50,7 +50,8 @@ and the weekly and monthly budgets. If a request like the last one would bring
 spend to one of them or past it, the task pauses and asks before the request is
 sent. At a task limit the choices are add $1, wrap up, finish on Sonnet, or
 stop; at a budget, add to it or carry on for today, or stop. The task continues
-in place.
+in place. An answer at a budget holds in every open session until midnight, so
+the others do not ask again.
 
 A question nobody answers for an hour stops the task, so a session you have
 walked away from is not held for good. "Wrap up" lets a task at its limit say
