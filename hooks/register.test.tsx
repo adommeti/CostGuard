@@ -6937,3 +6937,136 @@ test("what another session spent between turns is counted before the next turn's
   expect(w.modelCalls).toBe(1);
   expect(w.asked[0]).toContain("today's spend is about $6.00, at the $5.00 daily budget");
 });
+
+// ---------------------------------------------------------------- after 0.8.1: a key beside a subscription
+
+/** A key as one might be set in a shell. Nothing Cost Guard says or keeps may hold it. */
+const KEY = "sk-ant-test-0123456789abcdef";
+
+/** The shell's variables by name: a home folder, and an API key while `key` is set. */
+function shell(on: any, key?: string) {
+  const sh = { key };
+  on("env.get", (_: unknown, e: any) => ({
+    value: e.name === "ANTHROPIC_API_KEY" ? sh.key : e.name === "HOME" ? "/Users/me" : undefined,
+  }));
+  return sh;
+}
+
+const keyNotes = (w: any) => w.toasts.filter((t: string) => t.includes("API key"));
+
+test("a key in the shell is not remarked on where costs are counted at API prices", async ($, on) => {
+  const w = world(on);
+  shell(on, KEY);
+  w.store.welcomed = true;
+  w.store.config = { basis: "list" };
+  await start($);
+  expect(keyNotes(w).length).toBe(0);
+  expect((await $.command.run(spend("set plan api"))).text).not.toContain("API key");
+});
+
+test("a subscription with no key in the shell is not remarked on", async ($, on) => {
+  const w = world(on);
+  const sh = shell(on);
+  w.store.welcomed = true;
+  w.store.config = { basis: "subscription" };
+  await start($);
+  // Nor is a variable that is set to nothing.
+  sh.key = "  ";
+  await start($);
+  expect(keyNotes(w).length).toBe(0);
+});
+
+test("a key in the shell beside a subscription is said once, in whichever session sees it", async ($, on) => {
+  const w = world(on);
+  shell(on, KEY);
+  w.store.welcomed = true;
+  w.store.config = { basis: "subscription" };
+  await start($);
+  expect(keyNotes(w)).toEqual([
+    "Cost Guard: your plan is set to subscription, but an API key is set in this shell (ANTHROPIC_API_KEY). Work here may be billed to that key, not your plan. /status shows which is in use; if you pay by key, run /spend set plan api.",
+  ]);
+  // A second session that day, or the next, finds it said.
+  await start($);
+  w.now += DAY;
+  await start($);
+  expect(keyNotes(w).length).toBe(1);
+});
+
+test("a key that goes away and comes back is said again", async ($, on) => {
+  const w = world(on);
+  const sh = shell(on, KEY);
+  w.store.welcomed = true;
+  w.store.config = { basis: "subscription" };
+  await start($);
+  sh.key = undefined;
+  await start($);
+  expect(keyNotes(w).length).toBe(1);
+  sh.key = KEY;
+  await start($);
+  expect(keyNotes(w).length).toBe(2);
+});
+
+test("/spend set plan subscription with a key in the shell says so in its reply, and it is not said again", async ($, on) => {
+  const w = world(on);
+  const sh = shell(on, KEY);
+  w.store.welcomed = true;
+  const out = (await $.command.run(spend("set plan subscription"))).text;
+  expect(out).toContain("Saved.");
+  expect(out).toContain("an API key is set in this shell (ANTHROPIC_API_KEY)");
+  await start($);
+  expect(keyNotes(w).length).toBe(0);
+  // Set again with the key still there, it has been said.
+  expect((await $.command.run(spend("set plan subscription"))).text).not.toContain("API key");
+  // A plan changed to pay by key and back again is a subscription beside a key anew.
+  await $.command.run(spend("set plan api"));
+  expect((await $.command.run(spend("set plan subscription"))).text).toContain(
+    "an API key is set in this shell",
+  );
+  // With no key there, the reply has nothing to add.
+  sh.key = undefined;
+  expect((await $.command.run(spend("set plan subscription"))).text).not.toContain("API key");
+});
+
+test("what the key holds is in nothing Cost Guard says or keeps", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  shell(on, KEY);
+  let written = "";
+  on("fs.exists", () => ({ value: false }));
+  on("fs.write", (_: unknown, e: any) => {
+    written += String(e.text ?? e.content ?? "");
+    return { value: undefined };
+  });
+  w.store.welcomed = true;
+  w.store.config = { basis: "subscription", dailyBudget: 2, taskLimit: null, notify: true };
+  await start($);
+  const said = (await $.command.run(spend("set plan subscription"))).text;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // paused at the daily budget, with a question and a notice
+  await finish($);
+  expect(keyNotes(w).length).toBe(1);
+  expect(written).toContain('"actual":1.2');
+  const everything = [
+    said,
+    written,
+    JSON.stringify(w.store),
+    ...w.toasts,
+    ...w.asked,
+    ...w.notes,
+    ...w.submitted.map((p) => p.text),
+  ].join("\n");
+  expect(everything).not.toContain(KEY);
+  expect(everything).not.toContain("sk-ant");
+});
+
+test("where the shell's variables cannot be read, nothing is said of a key", async ($, on) => {
+  const w = world(on);
+  on("env.get", () => {
+    throw new Error("the shell cannot be read");
+  });
+  w.store.welcomed = true;
+  w.store.config = { basis: "subscription" };
+  await start($);
+  expect(keyNotes(w).length).toBe(0);
+  expect((await $.command.run(spend("set plan subscription"))).text).not.toContain("API key");
+});

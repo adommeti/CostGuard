@@ -2000,6 +2000,8 @@ type Noticed = {
   dayPct?: number;
   /** The day last called unusual. */
   unusual?: string;
+  /** A key in the shell beside a subscription has been remarked on, and is still there. */
+  key?: true;
 };
 
 /** The highest of the chosen shares a budget has reached, while it is still short of the budget; 0 for none. */
@@ -2039,6 +2041,48 @@ async function claimNotice(
     if (!kept) return false;
     if (kept.isSet) return true;
   }
+  return false;
+}
+
+/** What is said where the plan is a subscription and the shell has an API key set. It names the variable, and never what it holds. */
+const KEY_NOTE =
+  "your plan is set to subscription, but an API key is set in this shell (ANTHROPIC_API_KEY). Work here may be billed to that key, not your plan. /status shows which is in use; if you pay by key, run /spend set plan api.";
+
+/**
+ * Whether an API key is set where this session runs. Only whether it is set is
+ * looked at: what it holds is not kept, shown, logged or sent anywhere. Where
+ * the shell's variables cannot be read, none is taken to be set.
+ */
+async function hasApiKey($: EngineInterface): Promise<boolean> {
+  return ((await $.env.get("ANTHROPIC_API_KEY").catch(() => undefined)) ?? "").trim() !== "";
+}
+
+/** Whether work the person takes to be on their plan may be going to a key instead. */
+const isKeyBesidePlan = async ($: EngineInterface, c: Config): Promise<boolean> =>
+  c.basis === "subscription" && (await hasApiKey($));
+
+/** Marks a key beside a subscription as remarked on, and says whether this session is the one to do it. */
+const claimKeyNote = ($: EngineInterface): Promise<boolean> =>
+  claimNotice(
+    $,
+    (seen) => seen.key !== true,
+    (seen) => ({ ...seen, key: true }),
+  );
+
+/**
+ * Whether to say, now, that an API key is set beside a subscription: Claude Code
+ * may bill the key, and the person be surprised by an invoice. It is due once.
+ * Plenty of people keep a key in their shell for other tools, so it is not due
+ * again while the key stays, in this session or another. The mark goes when the
+ * key does, or the plan changes, so one that comes back is due again.
+ */
+async function isKeyNoteDue($: EngineInterface, c: Config): Promise<boolean> {
+  if (await isKeyBesidePlan($, c)) return claimKeyNote($);
+  await claimNotice(
+    $,
+    (seen) => seen.key === true,
+    ({ key: _gone, ...rest }) => rest,
+  );
   return false;
 }
 
@@ -2948,7 +2992,12 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     name === "prompts" && !c.prompts
       ? ` Rows already written are left as they are: to clear them, delete the ledger files in ${await dataDir($)}, and the dashboard and exports beside them.`
       : "";
-  return `Saved. ${settingsLine(c, await profileNow($, c))}${idle}${kept}`;
+  // Said here, at the moment a subscription is declared with a key in the shell, where it
+  // has not been said already. A plan changed away from a subscription takes the mark with
+  // it, so changing back is a subscription beside a key anew.
+  const keyed =
+    name === "plan" && (await isKeyNoteDue($, c).catch(() => false)) ? ` Note: ${KEY_NOTE}` : "";
+  return `Saved. ${settingsLine(c, await profileNow($, c))}${idle}${kept}${keyed}`;
 }
 
 /** Model families, cheapest first. A setting moves a subagent down this list and never up. */
@@ -2998,6 +3047,7 @@ export const register: Register = (on, options) => {
         `Cost Guard is on: counting at ${basisLabel(c)}, ${limit}. Type /spend setup to change it.`,
       );
     }
+    if (await isKeyNoteDue($, c).catch(() => false)) $.ui.toast(`Cost Guard: ${KEY_NOTE}`);
     // A Monday with last week to tell says that, and leaves Sunday out of it.
     const isWeekSaid = await sayLastWeek($, c).catch(() => false);
     // Marked as said for the day, or a second session that Monday would say it after all.

@@ -258,6 +258,16 @@ Say which in `/spend setup`, or change it at any time:
 `api` covers Enterprise too. Nothing else changes when you switch: budgets,
 totals and history stay as they are.
 
+**A key beside a subscription.** If your plan is set to subscription and your
+shell has `ANTHROPIC_API_KEY` set, Claude Code may bill that key and not your
+plan, and in a run with `claude -p` it always uses the key. Cost Guard says so
+once, as a session starts or in the reply to `/spend set plan subscription`, and
+not again while the key stays: many people keep one for other tools. It is said
+again if the key goes away and comes back, or the plan is changed to `api` and
+back. `/status` shows which is in use. Cost Guard looks only at whether the
+variable is set, never at what it holds, and it cannot tell which of the two a
+session is in fact billed to. In a run with no screen the notice cannot be seen.
+
 ### A task's share of the 5-hour limit
 
 On a subscription you can hold each task to a share of the 5-hour limit:

@@ -117,6 +117,16 @@ billed outside Claude Code differ.
 **Fix:** treat the invoice as correct. If you have a negotiated rate,
 `/spend set discount <percent>`.
 
+### "An API key is set in this shell"
+
+**Cause:** your plan is set to subscription and the variable `ANTHROPIC_API_KEY`
+is set where Claude Code was started. Claude Code may bill work to that key, and
+always does in a `claude -p` run.
+
+**Fix:** run `/status` to see which is in use. If you mean to use your plan,
+unset the variable in that shell. If you pay by key, run `/spend set plan api`.
+The notice is given once and not again while the key stays.
+
 ### Dollars show with ≈
 
 **Cause:** the cost basis is a subscription plan, where dollars are an

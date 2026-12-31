@@ -406,6 +406,16 @@ turn's first request. Each rule was broken in turn and a test seen to fail. Two
 earlier tests, of the daily budget and of a project's, now expect the pause one
 request sooner.
 
+For a key beside a subscription: nothing said with a key and API prices, or with
+a subscription and no key or a blank one; the notice given once across sessions
+and days; given again when the key goes away and comes back; given in the reply
+to `/spend set plan subscription`, and then not at the next session nor in a
+second reply, and given again once the plan has been changed to pay by key and
+back; nothing said where the shell's variables cannot be read; and the key's
+value in no reply, toast, question, notice, sent prompt, store entry or ledger
+line. Each rule was broken in turn and a test seen to fail. Whether the engine
+lets a mod read that variable in a real session has not been seen.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

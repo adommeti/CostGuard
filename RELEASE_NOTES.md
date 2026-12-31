@@ -184,6 +184,14 @@ Merged since 0.8.1 and not yet in a tagged version.
 - A budget stored as zero or less, which no command writes, is read as no
   budget, and a project left with none is not one whose spend is kept. Before,
   it paused every request.
+- Where the plan is set to subscription and the shell has `ANTHROPIC_API_KEY`
+  set, Cost Guard says so once: Claude Code may bill the key and not the plan.
+  It is said as a session starts, or in the reply to
+  `/spend set plan subscription`, and again only if the key goes away and comes
+  back, or the plan is changed and changed back. Only whether the variable is
+  set is looked at, never what it holds. In a run with no screen the notice
+  cannot be seen, and Cost Guard cannot tell which of the two a session is in
+  fact billed to.
 
 - Fixed: `/spend forget` run while `/spend learn` was still reading past chats
   was undone when the reading finished and saved what it had found. A reading

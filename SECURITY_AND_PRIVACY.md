@@ -188,6 +188,15 @@ Cost Guard writes no debug log of its own. It logs no keys, tokens or
 environment values. It reads three environment values: `USERPROFILE` or `HOME`,
 to locate its folder, and `OS`, to choose how to open the exported dashboard.
 
+Where the plan is set to a subscription it also looks at a fourth,
+`ANTHROPIC_API_KEY`, for one thing only: whether it is set. Claude Code may bill
+a key that is set in the shell, and the person be surprised by an invoice, so
+Cost Guard says once that a key is there. What the variable holds is not kept,
+shown, written to the store or the ledger, or sent to a model: the code turns it
+into yes or no where it is read, and the notice names the variable and nothing
+more. Where the plan is not a subscription the variable is not read at all. A
+test sets a key and looks for it in everything Cost Guard says and keeps.
+
 ## 11. Dependencies
 
 None at run time. The repository's only development dependency is Prettier,
@@ -210,18 +219,19 @@ employer names and other people's data.
 
 ## 13. Threat scenarios to test
 
-| Scenario                                       | Expected behaviour                                | Covered by a test          |
-| ---------------------------------------------- | ------------------------------------------------- | -------------------------- |
-| A prompt contains HTML or script               | Escaped in the dashboard                          | No                         |
-| A prompt begins with a formula                 | Kept as text in the CSV export                    | Yes                        |
-| `prices.json` is malformed                     | Set aside; built-in prices stand                  | Yes                        |
-| The small model returns free text              | Reply discarded; keyword result stands            | Partly: valid replies only |
-| The small model times out or errors            | Estimate proceeds without it                      | No                         |
-| A store or file write fails                    | The hook continues                                | No                         |
-| The store cannot be read                       | Nothing is written over what it holds             | Yes                        |
-| A ledger line is not a task                    | Passed over by every report, and left in the file | Yes                        |
-| `/spend forget` during a reading of past chats | The reading keeps nothing                         | Yes                        |
-| The pause question is dismissed                | The turn stops                                    | Yes                        |
-| `agent.spawn` hook throws                      | The subagent spawns unchanged                     | No                         |
+| Scenario                                       | Expected behaviour                                                   | Covered by a test          |
+| ---------------------------------------------- | -------------------------------------------------------------------- | -------------------------- |
+| A prompt contains HTML or script               | Escaped in the dashboard                                             | No                         |
+| A prompt begins with a formula                 | Kept as text in the CSV export                                       | Yes                        |
+| `prices.json` is malformed                     | Set aside; built-in prices stand                                     | Yes                        |
+| The small model returns free text              | Reply discarded; keyword result stands                               | Partly: valid replies only |
+| The small model times out or errors            | Estimate proceeds without it                                         | No                         |
+| A store or file write fails                    | The hook continues                                                   | No                         |
+| The store cannot be read                       | Nothing is written over what it holds                                | Yes                        |
+| A ledger line is not a task                    | Passed over by every report, and left in the file                    | Yes                        |
+| `/spend forget` during a reading of past chats | The reading keeps nothing                                            | Yes                        |
+| An API key is set in the shell                 | Its value appears in no notice, question, store entry or ledger line | Yes                        |
+| The pause question is dismissed                | The turn stops                                                       | Yes                        |
+| `agent.spawn` hook throws                      | The subagent spawns unchanged                                        | No                         |
 
 The untested rows are gaps, listed in `TEST_STRATEGY.md`.
