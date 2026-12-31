@@ -3420,7 +3420,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, steps, minutes, unattended, agent, agents, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, unattended, away, agent, agents, fanout, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
