@@ -80,6 +80,21 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   if (!Array.isArray(c.rules)) c.rules = [];
   if (!c.agentModels || typeof c.agentModels !== "object") c.agentModels = {};
   if (!c.projects || typeof c.projects !== "object") c.projects = {};
+  // A budget is an amount above nothing, or it is not set. One stored as zero or less,
+  // which no command writes, would be met before a cent was spent and pause everything.
+  const budgetOf = (n: unknown): number | null => (typeof n === "number" && n > 0 ? n : null);
+  c.dailyBudget = budgetOf(c.dailyBudget);
+  c.weekly = budgetOf(c.weekly);
+  c.monthly = budgetOf(c.monthly);
+  // A project left with neither budget has none: it is not a project whose spend is kept.
+  c.projects = Object.fromEntries(
+    Object.entries(c.projects)
+      .map(([path, b]): [string, ProjectBudgets] => [
+        path,
+        { ...b, weekly: budgetOf(b?.weekly), monthly: budgetOf(b?.monthly) },
+      ])
+      .filter(([, b]) => b.weekly !== null || b.monthly !== null),
+  );
   // Before profiles every setting was stored, so the limit everyone started with says
   // nothing of a choice. Any other limit, or none, was chosen.
   if (typeof stored.isTaskLimitSet !== "boolean")

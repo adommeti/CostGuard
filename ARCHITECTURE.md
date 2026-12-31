@@ -105,10 +105,19 @@ It applies to the main chat and to every subagent.
 
 - **Task:** spend so far plus the last request's cost (at least $0.005) reaches
   the task limit.
-- **Day:** today's spend reaches the daily budget.
-- **Period:** this week's spend reaches the weekly budget, or this month's the
-  monthly one. Each is checked by itself: carrying on past one for the day
-  leaves the other in force.
+- **Day:** today's spend plus the last request's cost (at least $0.005) reaches
+  the daily budget.
+- **Period:** this week's spend plus that cost reaches the weekly budget, or
+  this month's the monthly one. Each is checked by itself: carrying on past one
+  for the day leaves the other in force.
+
+A budget is so held to before it is passed, as a task's limit is. The question
+says which is so: that the next step would pass the budget, or, where a request
+cost more than the one before it, that the budget has been reached. Where a
+budget is set, the totals it is checked against are worked out again as each
+turn starts, so that what other sessions have spent is counted, and again before
+a check on a day they do not belong to, so that the first request after midnight
+is held to the week's and the month's budgets.
 
 On a subscription, and only there, a fourth check runs after the task's own:
 

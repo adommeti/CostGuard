@@ -51,9 +51,11 @@ differ from the invoice. Do not bill anyone from them.
 
 ### A limit can be overshot
 
-The check runs before each model request. The last request can take a task
-slightly over its limit, and requests already in flight in parallel subagents
-all complete. Use your provider's spend limits where a hard cap is required.
+The check runs before each model request, and takes the request to cost what the
+last one did. A request that costs more than the one before can take a task
+slightly over its limit, or spend over a budget, and requests already in flight
+in parallel subagents all complete. A task's first request is checked against
+half a cent. Use your provider's spend limits where a hard cap is required.
 
 ### A switch part-way is priced from the last request
 
@@ -166,6 +168,22 @@ Listed in `TEST_STRATEGY.md` section 4.
 ### Unreleased
 
 Merged since 0.8.1 and not yet in a tagged version.
+
+- A daily, weekly, monthly or project budget now pauses a task before the
+  request that would bring spend to it or past it, as a task's limit always has.
+  Before, a budget paused only once it had been passed, by the cost of one
+  request or more. **A task is paused one request earlier than in 0.8.1**, and
+  the question says "the next step would pass it". Where a request cost more
+  than the one before and the budget was passed all the same, the question says
+  the budget has been reached, as it did.
+- Where a budget is set, what other sessions have spent is counted as each
+  prompt starts, where before a session saw it only after its own next request.
+- Fixed: the first request after midnight was held to no budget, the weekly and
+  monthly ones included, since the totals it was checked against were
+  yesterday's.
+- A budget stored as zero or less, which no command writes, is read as no
+  budget, and a project left with none is not one whose spend is kept. Before,
+  it paused every request.
 
 - Fixed: `/spend forget` run while `/spend learn` was still reading past chats
   was undone when the reading finished and saved what it had found. A reading

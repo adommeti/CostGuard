@@ -142,6 +142,13 @@ task pauses at whichever is reached, and "Carry on today" lets it past that one
 and not the other. The pane shows pace for each: projected spend, and the day
 the budget runs out at the current rate.
 
+A budget is checked before each request is sent, and the request is taken to
+cost what the last one did. A task pauses before the request that would bring
+spend to a budget or past it, and the question says so: "the next step would
+pass it". A request that costs more than the one before can still take spend
+past a budget; the question then says the budget has been reached. What other
+sessions have spent is counted as each of your prompts starts.
+
 **A budget for one project.** Add `here` to give the project you are in a budget
 of its own: `/spend set weekly 50 here`, or `/spend set monthly 200 here`. It is
 checked beside the budget over everything: a task in that project pauses at

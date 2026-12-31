@@ -267,13 +267,13 @@ test("a daily budget pauses and asks, and the band shows the task", async ($, on
   w.store.config = { dailyBudget: 2, taskLimit: null, alertUsd: 1 };
   await $.turn.start({ turnId: "t1", text: "research the market" });
   await step($, 0); // today $1.20
-  await step($, 1); // today $2.40, over $2
-  expect(await step($, 2)).toContain("Cost Guard paused");
+  // Another request like that one would make $2.40, over $2: paused before it is sent.
+  expect(await step($, 1)).toContain("Cost Guard paused");
   expect(w.asked[0]).toContain("daily budget");
-  expect(w.modelCalls).toBe(2);
+  expect(w.modelCalls).toBe(1);
 
   const ui = await $.ui.mount({ ...BAND, surface: "terminal" });
-  expect(await ui.find({ type: "Text", text: /\$2\.40/ })).toBeTruthy();
+  expect(await ui.find({ type: "Text", text: /\$1\.20/ })).toBeTruthy();
   await ui.unmount();
 });
 
@@ -5269,10 +5269,11 @@ test("a budget set for a project pauses in that project and in no other", async 
   });
   w.store.config = { ...(w.store.config as object), taskLimit: null };
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
-  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe(""); // $3.60 in billing
-  expect(await step($, 3)).toContain("Cost Guard paused");
+  for (let i = 0; i < 2; i += 1) expect(await step($, i)).toBe(""); // $2.40 in billing
+  // A third request like those would make $3.60: paused before it is sent.
+  expect(await step($, 2)).toContain("Cost Guard paused");
   expect(w.asked[0]).toContain(
-    "spend this week in billing is about $3.60, at the $3.00 weekly budget for billing",
+    "spend this week in billing is about $2.40 of the $3.00 weekly budget for billing",
   );
   await finish($);
   // A session in another project spends past that amount without a word.
@@ -5286,7 +5287,7 @@ test("a budget set for a project pauses in that project and in no other", async 
   await $.command.run(spend(""));
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
   expect(
-    await ui.find({ type: "Text", text: /This week in billing \$3\.60 of \$3\.00/ }),
+    await ui.find({ type: "Text", text: /This week in billing \$2\.40 of \$3\.00/ }),
   ).toBeTruthy();
   await ui.unmount();
 });
@@ -6770,4 +6771,169 @@ test("a line of a past chat that is not an object does not end the reading", asy
   const h = w.store.history as any;
   expect(h?.samples.length).toBe(1);
   expect(h?.samples[0].usd).toBe(0.4);
+});
+
+// ---------------------------------------------------------------- after 0.8.1: budgets pause before they are passed
+
+test("a daily budget pauses before the request that would pass it", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // today $1.20 of $2.00
+  // Another request like the last would make $2.40.
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(1);
+  expect(w.asked[0]).toContain(
+    "today's spend is about $1.20 of the $2.00 daily budget, and the next step would pass it",
+  );
+  expect((w.store.spend as any).days["2025-11-24"]).toBe(1.2);
+});
+
+test("a task well inside every budget is asked nothing", async ($, on) => {
+  const w = world(on);
+  midWeek(w);
+  w.store.config = { dailyBudget: 40, weekly: 100, monthly: 400, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  // $19 today, $49 this week and $149 this month before it; $3.60 more by the end.
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(0);
+  expect(w.modelCalls).toBe(3);
+});
+
+test("a request that would land exactly on the daily budget is paused before it is sent", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 2.4, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $1.20, and $1.20 more would make $2.40 exactly
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(1);
+});
+
+test("a request that would land exactly on a budget is paused whatever a computer makes of the sum", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 1, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  w.stepUsd = 0.4;
+  expect(await step($, 0)).toBe(""); // $0.40
+  w.stepUsd = 0.3;
+  expect(await step($, 1)).toBe(""); // $0.70, the last request having cost $0.30
+  // $0.70 and $0.30 are $1.00, which a computer adds up to a hair less.
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(2);
+});
+
+test("a project whose only budget is stored as zero has no budget, and nothing is kept of its spend", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, projects: { [BILLING]: { weekly: 0, monthly: null } } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(0);
+  expect((w.store.spend as any).days["2025-11-24"]).toBe(3.6);
+  // No folder's path is recorded for a project with no budget.
+  expect((w.store.spend as any).projects).toBe(undefined);
+});
+
+test("the weekly budget pauses before the request that would pass it", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 52, monthly: 400 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $50.20 this week
+  expect(await step($, 1)).toBe(""); // $51.40, and the next would make $52.60
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(2);
+  expect(w.asked[0]).toContain(
+    "spend this week is about $51.40 of the $52.00 weekly budget, and the next step would pass it",
+  );
+});
+
+test("the monthly budget pauses before the request that would pass it", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 500, monthly: 152 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $150.20 this month
+  expect(await step($, 1)).toBe(""); // $151.40, and the next would make $152.60
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(2);
+  expect(w.asked[0]).toContain(
+    "spend this month is about $151.40 of the $152.00 monthly budget, and the next step would pass it",
+  );
+});
+
+test("a project's budget pauses before the request that would pass it", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  await $.command.run(spend("set weekly 3 here"));
+  w.store.config = { ...(w.store.config as object), taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $1.20 in billing
+  expect(await step($, 1)).toBe(""); // $2.40, and the next would make $3.60
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(2);
+  expect(w.asked[0]).toContain(
+    "spend this week in billing is about $2.40 of the $3.00 weekly budget for billing, and the next step would pass it",
+  );
+});
+
+test("a request dearer than the one before can still pass a budget, and the pause then says so", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 3, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $1.20
+  // The next is taken to cost $1.20 too, which fits. It costs $2.50.
+  w.stepUsd = 2.5;
+  expect(await step($, 1)).toBe(""); // $3.70 today
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(2);
+  expect(w.asked[0]).toContain("today's spend is about $3.70, at the $3.00 daily budget");
+});
+
+test('"Add $5 to today" before the budget is passed lets the request through', async ($, on) => {
+  const w = world(on, ["Add $5 to today"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(await step($, 1)).toBe(""); // asked, $5 added to today's $2, request sent
+  expect(w.asked.length).toBe(1);
+  expect(await step($, 2)).toBe(""); // $2.40 spent and $1.20 more is well inside $7
+  expect(w.asked.length).toBe(1);
+  expect(w.modelCalls).toBe(3);
+});
+
+test("a budget stored as zero is no budget, and pauses nothing", async ($, on) => {
+  const w = world(on);
+  w.store.config = { dailyBudget: 0, weekly: 0, monthly: 0, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("the first request after midnight is held to a weekly budget already passed", async ($, on) => {
+  const w = world(on, ["Carry on today", "Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 50 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $50.20 this week
+  expect(await step($, 1)).toBe(""); // asked, and carried on for the day
+  expect(w.asked.length).toBe(1);
+  // Midnight passes with the task still running. The answer was for yesterday.
+  w.now += DAY;
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(2);
+  expect(w.modelCalls).toBe(2);
+});
+
+test("what another session spent between turns is counted before the next turn's first request", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 5, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $1.20 today
+  await finish($);
+  // Another session spends $4.80 more today.
+  const s = w.store.spend as any;
+  w.put("spend", { ...s, days: { ...s.days, "2025-11-24": 6 }, sess: { ...s.sess, s2: 4.8 } });
+  await $.turn.start({ turnId: "t2", text: "add another helper" });
+  expect(await step($, 0, "t2")).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(1);
+  expect(w.asked[0]).toContain("today's spend is about $6.00, at the $5.00 daily budget");
 });

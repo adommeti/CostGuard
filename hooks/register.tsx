@@ -1354,7 +1354,9 @@ type Verdict =
   | { kind: "ok" }
   | { kind: "stopped" }
   | { kind: "task"; spent: number; limit: number }
-  | { kind: "day"; today: number; budget: number }
+  // `isReached`: spend is at the budget already. Otherwise it is short of it, and the
+  // next request, taken to cost what the last one did, would bring it there or past it.
+  | { kind: "day"; today: number; budget: number; isReached: boolean }
   | {
       kind: "period";
       which: "week" | "month";
@@ -1362,6 +1364,7 @@ type Verdict =
       project: string | null;
       total: number;
       budget: number;
+      isReached: boolean;
     }
   | {
       kind: "plan";
@@ -1375,6 +1378,14 @@ type Verdict =
   // `more` is what one further allowance adds: the setting as it now stands.
   | { kind: "steps"; used: number; more: number }
   | { kind: "minutes"; used: number; allow: number; more: number };
+
+/**
+ * Whether spend, with a request still to come, is at a budget or past it. Counted
+ * in hundredths of a cent, as spend is kept: $0.70 and a request of $0.30 are at
+ * a $1.00 budget, where a computer adds them up to a hair less.
+ */
+const isAt = (spent: number, next: number, budget: number): boolean =>
+  Math.round((spent + next) * 10_000) >= Math.round(budget * 10_000);
 
 /** Whether the next model request may go, and if not, which limit is in the way. `isMain`: the request is the main chat's. */
 async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promise<Verdict> {
@@ -1426,20 +1437,38 @@ async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promis
         };
     }
   }
-  const t = await read($, totals);
   const g = await gateOf($);
+  const project = await projectOf($);
+  const longer = budgetsOf(c, project);
+  let t = await read($, totals);
+  // Totals from another day say nothing of this one: the first request after midnight
+  // would be held to no budget at all. They are worked out again first, where there is
+  // a budget to hold it to.
+  if ((!t || t.day !== g.day) && (c.dailyBudget !== null || longer.length > 0))
+    t = await refreshTotals($, c).catch(() => null);
+  // A budget is held to as a task's limit is: the next request will cost about what the
+  // last one did, and is paused before it is sent if that would bring spend to the
+  // budget or past it. A dearer request than the last can still pass one.
+  const next = Math.max(a?.lastStep ?? 0, 0.005);
   if (t && t.day === g.day) {
-    if (c.dailyBudget !== null && !g.isDayIgnored && t.today >= c.dailyBudget + g.dayExtra) {
-      return { kind: "day", today: t.today, budget: c.dailyBudget + g.dayExtra };
-    }
+    const budget = c.dailyBudget === null ? null : c.dailyBudget + g.dayExtra;
+    if (budget !== null && !g.isDayIgnored && isAt(t.today, next, budget))
+      return { kind: "day", today: t.today, budget, isReached: isAt(t.today, 0, budget) };
     // Each longer budget is its own limit: carrying on past the week's leaves the month's.
     // The amount is the setting as it stands now, which another session may have changed
     // since the totals were last worked out; the spend is from those totals.
     // A project's budget stands beside the one over everything, and is asked about by itself.
-    for (const b of budgetsOf(c, await projectOf($))) {
+    for (const b of longer) {
       const spent = t.periods.find((p) => budgetKey(p) === budgetKey(b))?.spent;
-      if (spent !== undefined && !g.carriedOn.includes(budgetKey(b)) && spent >= b.usd)
-        return { kind: "period", which: b.kind, project: b.project, total: spent, budget: b.usd };
+      if (spent !== undefined && !g.carriedOn.includes(budgetKey(b)) && isAt(spent, next, b.usd))
+        return {
+          kind: "period",
+          which: b.kind,
+          project: b.project,
+          total: spent,
+          budget: b.usd,
+          isReached: isAt(spent, 0, b.usd),
+        };
     }
   }
   return { kind: "ok" };
@@ -1713,7 +1742,7 @@ async function resolveGate(
     const ans = await choose(
       $,
       c,
-      `Cost Guard: today's spend is about ${m(v.today)}, at the ${m(v.budget)} daily budget. What now? (Under Other, type a dollar amount to add for today.)`,
+      `Cost Guard: today's spend is about ${m(v.today)}${v.isReached ? `, at the ${m(v.budget)} daily budget` : ` of the ${m(v.budget)} daily budget, and the next step would pass it`}. What now? (Under Other, type a dollar amount to add for today.)`,
       [
         { id: "add5", label: "Add $5 to today" },
         { id: "ignore", label: "Ignore the budget today" },
@@ -1728,7 +1757,12 @@ async function resolveGate(
       // Enough to clear the budget even where today already ran past it.
       const extra = g.dayExtra + Math.max(add, v.today - v.budget + add);
       await update($, gate, () => ({ ...g, dayExtra: round2(extra) }));
-    } else return stop(`Cost Guard paused: the daily budget of ${m(v.budget)} is reached.`);
+    } else
+      return stop(
+        v.isReached
+          ? `Cost Guard paused: the daily budget of ${m(v.budget)} is reached.`
+          : `Cost Guard paused: the next step would pass the daily budget of ${m(v.budget)}.`,
+      );
     return "go";
   }
   if (v.kind === "period") {
@@ -1737,7 +1771,7 @@ async function resolveGate(
     const ans = await choose(
       $,
       c,
-      `Cost Guard: spend this ${v.which}${v.project ? ` in ${projectName(v.project)}` : ""} is about ${m(v.total)}, at the ${m(v.budget)} ${name} budget${v.project ? ` for ${projectName(v.project)}` : ""}. Carry on today? (Change the budget with /spend set ${name} <amount>${v.project ? " here" : ""}.)`,
+      `Cost Guard: spend this ${v.which}${v.project ? ` in ${projectName(v.project)}` : ""} is about ${m(v.total)}${v.isReached ? ", at" : " of"} the ${m(v.budget)} ${name} budget${v.project ? ` for ${projectName(v.project)}` : ""}${v.isReached ? "" : ", and the next step would pass it"}. Carry on today? (Change the budget with /spend set ${name} <amount>${v.project ? " here" : ""}.)`,
       [
         { id: "carry", label: "Carry on today" },
         { id: "stop", label: "Stop" },
@@ -1745,7 +1779,11 @@ async function resolveGate(
       "Budget",
     );
     if (ans?.id !== "carry")
-      return stop(`Cost Guard paused: the ${name} budget of ${m(v.budget)} is reached.`);
+      return stop(
+        v.isReached
+          ? `Cost Guard paused: the ${name} budget of ${m(v.budget)} is reached.`
+          : `Cost Guard paused: the next step would pass the ${name} budget of ${m(v.budget)}.`,
+      );
     const g = await gateOf($);
     await update($, gate, () => ({
       ...g,
@@ -3113,6 +3151,10 @@ export const register: Register = (on, options) => {
       if (still.length !== waiting.length) await update($, pending, () => still);
       // The profile is settled here, for the whole of the task.
       const place = await placeOf($);
+      // What other sessions have spent since this one last looked is counted before the
+      // task's first request, where there is a budget to hold it to.
+      if (c.dailyBudget !== null || budgetsOf(c, place.project ?? null).length > 0)
+        await refreshTotals($, c).catch(() => undefined);
       const profile = profileOf(c, place.project);
       const under = {
         profile,

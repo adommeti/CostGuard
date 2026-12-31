@@ -393,6 +393,19 @@ left in the file; and a line of a past chat that is no object not ending the
 reading. Each was checked by breaking the rule it guards and seeing the test
 fail.
 
+For budgets that pause before they are passed: the daily, weekly, monthly and
+project budgets each pausing before the request that would pass them, with the
+question saying so; a request that would land exactly on a budget paused, and
+paused too where a computer adds the sum up to a hair less; a task well inside
+every budget asked nothing; a request dearer than the last passing a budget, and
+the question then saying it is reached; "Add $5 to today" letting the request
+through; a budget stored as zero pausing nothing, and a project left with none
+having nothing kept of its spend; a weekly budget asked about again on the first
+request after midnight; and another session's spend counted before the next
+turn's first request. Each rule was broken in turn and a test seen to fail. Two
+earlier tests, of the daily budget and of a project's, now expect the pause one
+request sooner.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the

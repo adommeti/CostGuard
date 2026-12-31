@@ -81,15 +81,17 @@ unanswered. Cost Guard cannot take a question off the screen once it is asked.
 
 ### A task went over its limit
 
-**Cause:** the limit is checked before each model request, so the last request
-can pass it; parallel subagents already running all finish.
+**Cause:** a limit or a budget is checked before each model request, and the
+request is taken to cost what the last one did. One that costs more can pass it;
+parallel subagents already running all finish.
 
 **Fix:** expected behaviour. Set the limit a little below what you can accept.
 For a hard cap, use your provider's spend limits.
 
 ### This session is paused on every prompt
 
-**Cause:** the daily or longer budget is spent.
+**Cause:** the daily or longer budget is spent, or the next request would pass
+it.
 
 **Fix:** answer "Ignore the budget today" or "Carry on today" at the question,
 or raise the budget with `/spend set daily <amount>`.
