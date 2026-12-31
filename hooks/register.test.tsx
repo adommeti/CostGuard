@@ -63,6 +63,10 @@ function world(on: any, answers: string[] = []) {
     failSet: null as null | string,
     /** A store key that cannot be read. */
     failGet: null as null | string,
+    /** The session's cost cannot be read. */
+    failUsage: false,
+    /** What another session does just before a write of this one's lands. */
+    beforeSet: null as null | ((key: string) => void),
     /** Timers the mod has set, each with the time it falls due. */
     timers: [] as { at: number; fire: () => void }[],
     /** Moves the clock on, and lets every timer that has fallen due fire. */
@@ -137,14 +141,18 @@ function world(on: any, answers: string[] = []) {
       }),
   );
   on("session.id", () => ({ value: "s1" }));
-  on("session.usage", () => ({
+  on("session.usage", () => {
+    if (w.failUsage) throw new Error("the session's cost cannot be read");
+    return usageNow();
+  });
+  const usageNow = () => ({
     value: {
       startedAt: 0,
       context: { window: 1 },
       rateLimits: w.rateLimits as never,
       cost: { usd: w.usd },
     },
-  }));
+  });
   on("store.get", (_: unknown, e: any) => {
     if (e.key === w.failGet) throw new Error("the store cannot be read");
     if (!e.isVersioned) return { value: w.store[e.key] };
@@ -156,6 +164,7 @@ function world(on: any, answers: string[] = []) {
   });
   on("store.set", (_: unknown, e: any) => {
     if (e.key === w.failSet) throw new Error("the store cannot be written");
+    w.beforeSet?.(e.key);
     const at = versionOf(e.key);
     if (e.ifVersion !== undefined && e.ifVersion !== at)
       return { value: { isSet: false, version: at } };
@@ -258,13 +267,13 @@ test("a daily budget pauses and asks, and the band shows the task", async ($, on
   w.store.config = { dailyBudget: 2, taskLimit: null, alertUsd: 1 };
   await $.turn.start({ turnId: "t1", text: "research the market" });
   await step($, 0); // today $1.20
-  await step($, 1); // today $2.40, over $2
-  expect(await step($, 2)).toContain("Cost Guard paused");
+  // Another request like that one would make $2.40, over $2: paused before it is sent.
+  expect(await step($, 1)).toContain("Cost Guard paused");
   expect(w.asked[0]).toContain("daily budget");
-  expect(w.modelCalls).toBe(2);
+  expect(w.modelCalls).toBe(1);
 
   const ui = await $.ui.mount({ ...BAND, surface: "terminal" });
-  expect(await ui.find({ type: "Text", text: /\$2\.40/ })).toBeTruthy();
+  expect(await ui.find({ type: "Text", text: /\$1\.20/ })).toBeTruthy();
   await ui.unmount();
 });
 
@@ -5260,10 +5269,11 @@ test("a budget set for a project pauses in that project and in no other", async 
   });
   w.store.config = { ...(w.store.config as object), taskLimit: null };
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
-  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe(""); // $3.60 in billing
-  expect(await step($, 3)).toContain("Cost Guard paused");
+  for (let i = 0; i < 2; i += 1) expect(await step($, i)).toBe(""); // $2.40 in billing
+  // A third request like those would make $3.60: paused before it is sent.
+  expect(await step($, 2)).toContain("Cost Guard paused");
   expect(w.asked[0]).toContain(
-    "spend this week in billing is about $3.60, at the $3.00 weekly budget for billing",
+    "spend this week in billing is about $2.40 of the $3.00 weekly budget for billing",
   );
   await finish($);
   // A session in another project spends past that amount without a word.
@@ -5277,7 +5287,7 @@ test("a budget set for a project pauses in that project and in no other", async 
   await $.command.run(spend(""));
   const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
   expect(
-    await ui.find({ type: "Text", text: /This week in billing \$3\.60 of \$3\.00/ }),
+    await ui.find({ type: "Text", text: /This week in billing \$2\.40 of \$3\.00/ }),
   ).toBeTruthy();
   await ui.unmount();
 });
@@ -6525,4 +6535,538 @@ test("where not even one prompt can be sent for three cents, none is, and the ta
   await until(() => (w.store.config as any)?.profile === "research");
   expect(calls.length).toBe(0);
   expect((w.store.config as any).profileBy).toBe("calculated");
+});
+
+// ---------------------------------------------------------------- after 0.8.1: figures kept through a failed read
+
+test("a forget while past chats are being read leaves nothing learned from them", async ($, on) => {
+  const w = world(on);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  // The reading waits here, as it does on a disk with many chats.
+  on("fs.list", async () => {
+    await held;
+    return { value: [] };
+  });
+  await $.command.run(spend("learn"));
+  await settle();
+  expect((await $.command.run(spend("forget"))).text).toContain("is deleted");
+  release();
+  await until(() => w.store.history !== undefined);
+  // The reading finished after the forget, and kept nothing.
+  expect(w.store.history).toBe(undefined);
+  expect(w.store.consent).toBe("no");
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /Nothing from them was kept/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a forget that could not be put on record still stops a reading under way from being kept", async ($, on) => {
+  const w = world(on);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", async () => {
+    await held;
+    return { value: [] };
+  });
+  await $.command.run(spend("learn"));
+  await settle();
+  // The permission still reads as given: only that a forget was asked for says otherwise.
+  w.failSet = "consent";
+  expect((await $.command.run(spend("forget"))).text).toContain("could not");
+  w.failSet = null;
+  release();
+  await until(() => w.store.history !== undefined);
+  expect(w.store.consent).toBe("yes");
+  expect(w.store.history).toBe(undefined);
+});
+
+test("a forget in another session that lands as the reading is saved still leaves nothing kept", async ($, on) => {
+  const w = world(on);
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", () => ({ value: [] }));
+  // The other session takes the permission back and deletes, after this one has looked
+  // at the permission and before its save lands.
+  w.beforeSet = (key) => {
+    if (key !== "history") return;
+    w.beforeSet = null;
+    w.put("consent", "no");
+    delete w.store.history;
+  };
+  await $.command.run(spend("learn"));
+  await until(() => w.beforeSet === null);
+  await settle();
+  expect(w.store.history).toBe(undefined);
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /Nothing from them was kept/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("a reading that cannot check the permission when it ends keeps nothing, and does not call that a forget", async ($, on) => {
+  const w = world(on);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", async () => {
+    await held;
+    return { value: [] };
+  });
+  await $.command.run(spend("learn"));
+  await settle();
+  w.failGet = "consent";
+  release();
+  await until(() => w.store.history !== undefined);
+  w.failGet = null;
+  expect(w.store.history).toBe(undefined);
+  expect(w.store.consent).toBe("yes");
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /could not be checked/ })).toBeTruthy();
+  expect(await ui.find({ type: "Text", text: /asked Cost Guard to forget/ })).toBeFalsy();
+  await ui.unmount();
+});
+
+test("a forget in another session stops a reading under way here from being kept", async ($, on) => {
+  const w = world(on);
+  let release = () => {};
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", async () => {
+    await held;
+    return { value: [] };
+  });
+  await $.command.run(spend("learn"));
+  await settle();
+  // The other session's forget is seen here only as the permission it took back.
+  w.put("consent", "no");
+  release();
+  await until(() => w.store.history !== undefined);
+  expect(w.store.history).toBe(undefined);
+});
+
+test("spend that cannot be read for a moment is not written over", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.store.spend = { days: { "2025-11-23": 7, "2025-11-22": 3 }, sess: {}, unit: "list" };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  w.failGet = "spend";
+  await step($, 0); // $1.20, which cannot be counted while the store cannot be read
+  w.failGet = null;
+  await step($, 1); // both requests are counted now: $2.40
+  const days = (w.store.spend as any).days;
+  expect(days["2025-11-23"]).toBe(7);
+  expect(days["2025-11-22"]).toBe(3);
+  expect(days["2025-11-24"]).toBe(2.4);
+});
+
+test("a session whose cost cannot be read for a moment is not counted twice", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  // Kept as releases before 0.4.1 kept it: $1.20 counted for this session, and no unit.
+  w.usd = 1.2;
+  w.store.spend = { days: { "2025-11-24": 1.2 }, sess: { s1: 1.2 } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  w.failUsage = true;
+  await step($, 0); // the session stands at $2.40, which cannot be read
+  w.failUsage = false;
+  await step($, 1); // $3.60 in all: $2.40 more than was counted before
+  expect((w.store.spend as any).days["2025-11-24"]).toBe(3.6);
+});
+
+test("settings that cannot be read are not saved over with the defaults", async ($, on) => {
+  const w = world(on);
+  const kept = { taskLimit: null, weekly: 50, dailyBudget: 20 };
+  w.store.config = { ...kept };
+  w.failGet = "config";
+  const out = (await $.command.run(spend("set daily 25"))).text;
+  w.failGet = null;
+  expect(out).toContain("could not be saved");
+  expect(w.store.config).toEqual(kept);
+});
+
+test("what tasks have taught is not replaced when it cannot be read as a task finishes", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  w.store.config = { taskLimit: null };
+  const kept = [1, 2, 3].map((n) => ({
+    kind: "code",
+    usd: n,
+    day: `2025-11-2${n}`,
+    size: "small",
+  }));
+  w.store.samples = [...kept];
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  w.failGet = "samples";
+  await finish($);
+  w.failGet = null;
+  expect(w.store.samples).toEqual(kept);
+});
+
+test("a ledger line that is an object and no task is passed over by every report", async ($, on) => {
+  world(on);
+  const lines = ['{"note":"mine"}', logged({ actual: 2.4, tier: "opus" }), '{"note":"last"}'];
+  const f = folder(on, { [MONTH]: `${lines.join("\n")}\n` });
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /\$2\.40 over 1 tasks/ })).toBeTruthy();
+  await ui.unmount();
+  expect((await $.command.run(spend("why"))).text).toContain("tidy the parser");
+  expect((await $.command.run(spend("report text"))).text).toContain("$2.40 over 1 tasks");
+  await $.command.run(spend("export"));
+  expect(f[`${DATA}/dashboard.html`]).toContain("tidy the parser");
+  // The lines that are not tasks are somebody's, and are still there.
+  expect(f[MONTH]).toContain('{"note":"mine"}');
+});
+
+test("a line of a past chat that is not an object does not end the reading", async ($, on) => {
+  const w = world(on);
+  const at = (ms: number) => new Date(NOW - ms).toISOString();
+  // 100k input tokens on Opus 5.5 at $4 a million: $0.40.
+  const main = [
+    "null",
+    JSON.stringify({
+      type: "user",
+      timestamp: at(9000),
+      message: { content: "tidy the parser module" },
+    }),
+    "7",
+    JSON.stringify({
+      type: "assistant",
+      timestamp: at(8000),
+      message: { id: "m1", model: "claude-opus-5-5", usage: { input_tokens: 100_000 } },
+    }),
+  ].join("\n");
+  const entry = (kind: "file" | "dir", name: string, size = 0) => ({
+    kind,
+    name,
+    size,
+    mtimeMs: NOW,
+    isLink: false,
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.list", (_: unknown, e: any) => {
+    const p = String(e.path);
+    if (p.endsWith("/projects")) return { value: [entry("dir", "proj")] };
+    if (p.endsWith("/projects/proj")) return { value: [entry("file", "s1.jsonl", main.length)] };
+    return { value: [] };
+  });
+  on("fs.read", () => ({ value: main }));
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  const h = w.store.history as any;
+  expect(h?.samples.length).toBe(1);
+  expect(h?.samples[0].usd).toBe(0.4);
+});
+
+// ---------------------------------------------------------------- after 0.8.1: budgets pause before they are passed
+
+test("a daily budget pauses before the request that would pass it", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // today $1.20 of $2.00
+  // Another request like the last would make $2.40.
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(1);
+  expect(w.asked[0]).toContain(
+    "today's spend is about $1.20 of the $2.00 daily budget, and the next step would pass it",
+  );
+  expect((w.store.spend as any).days["2025-11-24"]).toBe(1.2);
+});
+
+test("a task well inside every budget is asked nothing", async ($, on) => {
+  const w = world(on);
+  midWeek(w);
+  w.store.config = { dailyBudget: 40, weekly: 100, monthly: 400, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  // $19 today, $49 this week and $149 this month before it; $3.60 more by the end.
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(0);
+  expect(w.modelCalls).toBe(3);
+});
+
+test("a request that would land exactly on the daily budget is paused before it is sent", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 2.4, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $1.20, and $1.20 more would make $2.40 exactly
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(1);
+});
+
+test("a request that would land exactly on a budget is paused whatever a computer makes of the sum", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 1, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  w.stepUsd = 0.4;
+  expect(await step($, 0)).toBe(""); // $0.40
+  w.stepUsd = 0.3;
+  expect(await step($, 1)).toBe(""); // $0.70, the last request having cost $0.30
+  // $0.70 and $0.30 are $1.00, which a computer adds up to a hair less.
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(2);
+});
+
+test("a project whose only budget is stored as zero has no budget, and nothing is kept of its spend", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, projects: { [BILLING]: { weekly: 0, monthly: null } } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(0);
+  expect((w.store.spend as any).days["2025-11-24"]).toBe(3.6);
+  // No folder's path is recorded for a project with no budget.
+  expect((w.store.spend as any).projects).toBe(undefined);
+});
+
+test("the weekly budget pauses before the request that would pass it", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 52, monthly: 400 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $50.20 this week
+  expect(await step($, 1)).toBe(""); // $51.40, and the next would make $52.60
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(2);
+  expect(w.asked[0]).toContain(
+    "spend this week is about $51.40 of the $52.00 weekly budget, and the next step would pass it",
+  );
+});
+
+test("the monthly budget pauses before the request that would pass it", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 500, monthly: 152 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $150.20 this month
+  expect(await step($, 1)).toBe(""); // $151.40, and the next would make $152.60
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(2);
+  expect(w.asked[0]).toContain(
+    "spend this month is about $151.40 of the $152.00 monthly budget, and the next step would pass it",
+  );
+});
+
+test("a project's budget pauses before the request that would pass it", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  await $.command.run(spend("set weekly 3 here"));
+  w.store.config = { ...(w.store.config as object), taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $1.20 in billing
+  expect(await step($, 1)).toBe(""); // $2.40, and the next would make $3.60
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(2);
+  expect(w.asked[0]).toContain(
+    "spend this week in billing is about $2.40 of the $3.00 weekly budget for billing, and the next step would pass it",
+  );
+});
+
+test("a request dearer than the one before can still pass a budget, and the pause then says so", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 3, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $1.20
+  // The next is taken to cost $1.20 too, which fits. It costs $2.50.
+  w.stepUsd = 2.5;
+  expect(await step($, 1)).toBe(""); // $3.70 today
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(2);
+  expect(w.asked[0]).toContain("today's spend is about $3.70, at the $3.00 daily budget");
+});
+
+test('"Add $5 to today" before the budget is passed lets the request through', async ($, on) => {
+  const w = world(on, ["Add $5 to today"]);
+  w.store.config = { dailyBudget: 2, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  expect(await step($, 1)).toBe(""); // asked, $5 added to today's $2, request sent
+  expect(w.asked.length).toBe(1);
+  expect(await step($, 2)).toBe(""); // $2.40 spent and $1.20 more is well inside $7
+  expect(w.asked.length).toBe(1);
+  expect(w.modelCalls).toBe(3);
+});
+
+test("a budget stored as zero is no budget, and pauses nothing", async ($, on) => {
+  const w = world(on);
+  w.store.config = { dailyBudget: 0, weekly: 0, monthly: 0, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 3; i += 1) expect(await step($, i)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("the first request after midnight is held to a weekly budget already passed", async ($, on) => {
+  const w = world(on, ["Carry on today", "Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 50 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $50.20 this week
+  expect(await step($, 1)).toBe(""); // asked, and carried on for the day
+  expect(w.asked.length).toBe(1);
+  // Midnight passes with the task still running. The answer was for yesterday.
+  w.now += DAY;
+  expect(await step($, 2)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(2);
+  expect(w.modelCalls).toBe(2);
+});
+
+test("what another session spent between turns is counted before the next turn's first request", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { dailyBudget: 5, taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $1.20 today
+  await finish($);
+  // Another session spends $4.80 more today.
+  const s = w.store.spend as any;
+  w.put("spend", { ...s, days: { ...s.days, "2025-11-24": 6 }, sess: { ...s.sess, s2: 4.8 } });
+  await $.turn.start({ turnId: "t2", text: "add another helper" });
+  expect(await step($, 0, "t2")).toContain("Cost Guard paused");
+  expect(w.modelCalls).toBe(1);
+  expect(w.asked[0]).toContain("today's spend is about $6.00, at the $5.00 daily budget");
+});
+
+// ---------------------------------------------------------------- after 0.8.1: a key beside a subscription
+
+/** A key as one might be set in a shell. Nothing Cost Guard says or keeps may hold it. */
+const KEY = "sk-ant-test-0123456789abcdef";
+
+/** The shell's variables by name: a home folder, and an API key while `key` is set. */
+function shell(on: any, key?: string) {
+  const sh = { key };
+  on("env.get", (_: unknown, e: any) => ({
+    value: e.name === "ANTHROPIC_API_KEY" ? sh.key : e.name === "HOME" ? "/Users/me" : undefined,
+  }));
+  return sh;
+}
+
+const keyNotes = (w: any) => w.toasts.filter((t: string) => t.includes("API key"));
+
+test("a key in the shell is not remarked on where costs are counted at API prices", async ($, on) => {
+  const w = world(on);
+  shell(on, KEY);
+  w.store.welcomed = true;
+  w.store.config = { basis: "list" };
+  await start($);
+  expect(keyNotes(w).length).toBe(0);
+  expect((await $.command.run(spend("set plan api"))).text).not.toContain("API key");
+});
+
+test("a subscription with no key in the shell is not remarked on", async ($, on) => {
+  const w = world(on);
+  const sh = shell(on);
+  w.store.welcomed = true;
+  w.store.config = { basis: "subscription" };
+  await start($);
+  // Nor is a variable that is set to nothing.
+  sh.key = "  ";
+  await start($);
+  expect(keyNotes(w).length).toBe(0);
+});
+
+test("a key in the shell beside a subscription is said once, in whichever session sees it", async ($, on) => {
+  const w = world(on);
+  shell(on, KEY);
+  w.store.welcomed = true;
+  w.store.config = { basis: "subscription" };
+  await start($);
+  expect(keyNotes(w)).toEqual([
+    "Cost Guard: your plan is set to subscription, but an API key is set in this shell (ANTHROPIC_API_KEY). Work here may be billed to that key, not your plan. /status shows which is in use; if you pay by key, run /spend set plan api.",
+  ]);
+  // A second session that day, or the next, finds it said.
+  await start($);
+  w.now += DAY;
+  await start($);
+  expect(keyNotes(w).length).toBe(1);
+});
+
+test("a key that goes away and comes back is said again", async ($, on) => {
+  const w = world(on);
+  const sh = shell(on, KEY);
+  w.store.welcomed = true;
+  w.store.config = { basis: "subscription" };
+  await start($);
+  sh.key = undefined;
+  await start($);
+  expect(keyNotes(w).length).toBe(1);
+  sh.key = KEY;
+  await start($);
+  expect(keyNotes(w).length).toBe(2);
+});
+
+test("/spend set plan subscription with a key in the shell says so in its reply, and it is not said again", async ($, on) => {
+  const w = world(on);
+  const sh = shell(on, KEY);
+  w.store.welcomed = true;
+  const out = (await $.command.run(spend("set plan subscription"))).text;
+  expect(out).toContain("Saved.");
+  expect(out).toContain("an API key is set in this shell (ANTHROPIC_API_KEY)");
+  await start($);
+  expect(keyNotes(w).length).toBe(0);
+  // Set again with the key still there, it has been said.
+  expect((await $.command.run(spend("set plan subscription"))).text).not.toContain("API key");
+  // A plan changed to pay by key and back again is a subscription beside a key anew.
+  await $.command.run(spend("set plan api"));
+  expect((await $.command.run(spend("set plan subscription"))).text).toContain(
+    "an API key is set in this shell",
+  );
+  // With no key there, the reply has nothing to add.
+  sh.key = undefined;
+  expect((await $.command.run(spend("set plan subscription"))).text).not.toContain("API key");
+});
+
+test("what the key holds is in nothing Cost Guard says or keeps", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  shell(on, KEY);
+  let written = "";
+  on("fs.exists", () => ({ value: false }));
+  on("fs.write", (_: unknown, e: any) => {
+    written += String(e.text ?? e.content ?? "");
+    return { value: undefined };
+  });
+  w.store.welcomed = true;
+  w.store.config = { basis: "subscription", dailyBudget: 2, taskLimit: null, notify: true };
+  await start($);
+  const said = (await $.command.run(spend("set plan subscription"))).text;
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // paused at the daily budget, with a question and a notice
+  await finish($);
+  expect(keyNotes(w).length).toBe(1);
+  expect(written).toContain('"actual":1.2');
+  const everything = [
+    said,
+    written,
+    JSON.stringify(w.store),
+    ...w.toasts,
+    ...w.asked,
+    ...w.notes,
+    ...w.submitted.map((p) => p.text),
+  ].join("\n");
+  expect(everything).not.toContain(KEY);
+  expect(everything).not.toContain("sk-ant");
+});
+
+test("where the shell's variables cannot be read, nothing is said of a key", async ($, on) => {
+  const w = world(on);
+  on("env.get", () => {
+    throw new Error("the shell cannot be read");
+  });
+  w.store.welcomed = true;
+  w.store.config = { basis: "subscription" };
+  await start($);
+  expect(keyNotes(w).length).toBe(0);
+  expect((await $.command.run(spend("set plan subscription"))).text).not.toContain("API key");
 });

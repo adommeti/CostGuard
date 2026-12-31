@@ -50,11 +50,24 @@ export const DEFAULTS: Config = {
 /** How settings stored before a weekly and a monthly budget could both be set held the one there was. */
 type OldPeriod = { period?: { kind?: unknown; usd?: unknown } | null };
 
+/**
+ * Marks settings that are the defaults for want of a read, not the person's own.
+ * A copy made by spreading carries the mark, so a change built on them is not
+ * saved over what the store still holds.
+ */
+const UNREAD = Symbol("settings that could not be read");
+type Marked = Config & { [UNREAD]?: true };
+
 export async function loadConfig($: EngineInterface): Promise<Config> {
-  const v = await $.store.get("config").catch(() => undefined);
+  let isUnread = false;
+  const v = await $.store.get("config").catch(() => {
+    isUnread = true;
+    return undefined;
+  });
   const { period, ...stored } = (v && typeof v === "object" ? v : {}) as Partial<Config> &
     OldPeriod;
-  const c = { ...DEFAULTS, ...stored };
+  const c: Marked = { ...DEFAULTS, ...stored };
+  if (isUnread) c[UNREAD] = true;
   // The one longer budget of earlier settings becomes the weekly or the monthly one.
   const usd = typeof period?.usd === "number" && period.usd > 0 ? period.usd : null;
   if (usd !== null && stored.weekly === undefined && stored.monthly === undefined) {
@@ -67,6 +80,21 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   if (!Array.isArray(c.rules)) c.rules = [];
   if (!c.agentModels || typeof c.agentModels !== "object") c.agentModels = {};
   if (!c.projects || typeof c.projects !== "object") c.projects = {};
+  // A budget is an amount above nothing, or it is not set. One stored as zero or less,
+  // which no command writes, would be met before a cent was spent and pause everything.
+  const budgetOf = (n: unknown): number | null => (typeof n === "number" && n > 0 ? n : null);
+  c.dailyBudget = budgetOf(c.dailyBudget);
+  c.weekly = budgetOf(c.weekly);
+  c.monthly = budgetOf(c.monthly);
+  // A project left with neither budget has none: it is not a project whose spend is kept.
+  c.projects = Object.fromEntries(
+    Object.entries(c.projects)
+      .map(([path, b]): [string, ProjectBudgets] => [
+        path,
+        { ...b, weekly: budgetOf(b?.weekly), monthly: budgetOf(b?.monthly) },
+      ])
+      .filter(([, b]) => b.weekly !== null || b.monthly !== null),
+  );
   // Before profiles every setting was stored, so the limit everyone started with says
   // nothing of a choice. Any other limit, or none, was chosen.
   if (typeof stored.isTaskLimitSet !== "boolean")
@@ -149,8 +177,13 @@ const nameOf = (path: string): string =>
     .filter(Boolean)
     .at(-1) ?? path;
 
-/** Saves the settings. False when they could not be saved: a failed write never throws into a hook. */
+/**
+ * Saves the settings. False when they could not be saved: a failed write never
+ * throws into a hook. Settings that could not be read are never saved: they are
+ * the defaults, and would replace the person's own.
+ */
 export function saveConfig($: EngineInterface, c: Config): Promise<boolean> {
+  if ((c as Marked)[UNREAD]) return Promise.resolve(false);
   return $.store.set("config", c).then(
     () => true,
     () => false,
@@ -283,9 +316,20 @@ export const SPEND_DAYS_KEPT = 120;
 
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 
-export async function loadSpend($: EngineInterface): Promise<Spend> {
-  const v = (await $.store.get("spend").catch(() => undefined)) as Spend | undefined;
+/** What is kept of spend, or null where the store could not be read: that is not the same as nothing kept. */
+async function readSpend($: EngineInterface): Promise<Spend | null> {
+  const got = await $.store.get("spend").then(
+    (v) => ({ v: v as Spend | undefined }),
+    () => null,
+  );
+  if (!got) return null;
+  const v = got.v;
   return v && typeof v.days === "object" && typeof v.sess === "object" ? v : { days: {}, sess: {} };
+}
+
+/** What is kept of spend, for a reader: one that cannot be had reads as none. */
+export async function loadSpend($: EngineInterface): Promise<Spend> {
+  return (await readSpend($)) ?? { days: {}, sess: {} };
 }
 
 let chain: Promise<unknown> = Promise.resolve();
@@ -307,14 +351,19 @@ export function flushSpend(
 }
 
 async function doFlush($: EngineInterface, c: Config, project: string | null): Promise<Spend> {
-  const s = await loadSpend($);
+  // Nothing is written on top of spend that could not be read, nor from a session's
+  // cost that could not be: either would be taken for nothing spent, and the days
+  // already counted, or what this session has cost, would be lost or counted again.
+  const s = await readSpend($);
+  if (!s) throw new Error("spend could not be read, so nothing was counted");
+  const usage = await $.session.usage();
   const id = (await $.session.id().catch(() => "")) || "unknown";
   const mult = multOf(c);
   // Before 0.4.1 session costs were kept in the cost basis: bring them back to list prices once.
   const isList = s.unit === "list";
   const old: Record<string, number> = {};
   for (const [k, n] of Object.entries(s.sess)) old[k] = isList || mult <= 0 ? n : n / mult;
-  const list = await listNow($);
+  const list = usage?.cost?.usd ?? 0;
   const seen = old[id] ?? 0;
   // A session whose cost fell (a /clear) starts counting again from zero.
   const delta = (list + 0.0001 < seen ? list : Math.max(0, list - seen)) * mult;
@@ -352,8 +401,8 @@ async function doFlush($: EngineInterface, c: Config, project: string | null): P
 /** Drops what was kept of a project's spend, when its last budget is taken away. */
 export function forgetProject($: EngineInterface, project: string): Promise<void> {
   const run = chain.then(async () => {
-    const s = await loadSpend($);
-    if (!s.projects?.[project]) return;
+    const s = await readSpend($);
+    if (!s?.projects?.[project]) return;
     const { [project]: _gone, ...rest } = s.projects;
     const { projects: _all, ...base } = s;
     await $.store.set("spend", Object.keys(rest).length > 0 ? { ...base, projects: rest } : base);

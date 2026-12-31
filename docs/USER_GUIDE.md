@@ -142,6 +142,13 @@ task pauses at whichever is reached, and "Carry on today" lets it past that one
 and not the other. The pane shows pace for each: projected spend, and the day
 the budget runs out at the current rate.
 
+A budget is checked before each request is sent, and the request is taken to
+cost what the last one did. A task pauses before the request that would bring
+spend to a budget or past it, and the question says so: "the next step would
+pass it". A request that costs more than the one before can still take spend
+past a budget; the question then says the budget has been reached. What other
+sessions have spent is counted as each of your prompts starts.
+
 **A budget for one project.** Add `here` to give the project you are in a budget
 of its own: `/spend set weekly 50 here`, or `/spend set monthly 200 here`. It is
 checked beside the budget over everything: a task in that project pauses at
@@ -251,6 +258,16 @@ Say which in `/spend setup`, or change it at any time:
 `api` covers Enterprise too. Nothing else changes when you switch: budgets,
 totals and history stay as they are.
 
+**A key beside a subscription.** If your plan is set to subscription and your
+shell has `ANTHROPIC_API_KEY` set, Claude Code may bill that key and not your
+plan, and in a run with `claude -p` it always uses the key. Cost Guard says so
+once, as a session starts or in the reply to `/spend set plan subscription`, and
+not again while the key stays: many people keep one for other tools. It is said
+again if the key goes away and comes back, or the plan is changed to `api` and
+back. `/status` shows which is in use. Cost Guard looks only at whether the
+variable is set, never at what it holds, and it cannot tell which of the two a
+session is in fact billed to. In a run with no screen the notice cannot be seen.
+
 ### A task's share of the 5-hour limit
 
 On a subscription you can hold each task to a share of the 5-hour limit:
@@ -321,7 +338,8 @@ comes from Claude Code. The report names any model that was priced as a guess.
 - **Past chats.** `/spend learn` asks permission, then reads your last 30 days
   of Claude Code chats on this computer to seed the history: at most 600 files,
   the most recently used first. `/spend forget` deletes what it learned from
-  them, and keeps what it learned from tasks it tracked itself.
+  them, and keeps what it learned from tasks it tracked itself. Run while that
+  reading is still going, it also means nothing from the reading is kept.
 - **Feedback.** When a task cost far more or less than estimated, or was paused,
   the band asks one question.
 

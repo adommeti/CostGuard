@@ -81,15 +81,17 @@ unanswered. Cost Guard cannot take a question off the screen once it is asked.
 
 ### A task went over its limit
 
-**Cause:** the limit is checked before each model request, so the last request
-can pass it; parallel subagents already running all finish.
+**Cause:** a limit or a budget is checked before each model request, and the
+request is taken to cost what the last one did. One that costs more can pass it;
+parallel subagents already running all finish.
 
 **Fix:** expected behaviour. Set the limit a little below what you can accept.
 For a hard cap, use your provider's spend limits.
 
 ### This session is paused on every prompt
 
-**Cause:** the daily or longer budget is spent.
+**Cause:** the daily or longer budget is spent, or the next request would pass
+it.
 
 **Fix:** answer "Ignore the budget today" or "Carry on today" at the question,
 or raise the budget with `/spend set daily <amount>`.
@@ -114,6 +116,16 @@ billed outside Claude Code differ.
 
 **Fix:** treat the invoice as correct. If you have a negotiated rate,
 `/spend set discount <percent>`.
+
+### "An API key is set in this shell"
+
+**Cause:** your plan is set to subscription and the variable `ANTHROPIC_API_KEY`
+is set where Claude Code was started. Claude Code may bill work to that key, and
+always does in a `claude -p` run.
+
+**Fix:** run `/status` to see which is in use. If you mean to use your plan,
+unset the variable in that shell. If you pay by key, run `/spend set plan api`.
+The notice is given once and not again while the key stays.
 
 ### Dollars show with ≈
 

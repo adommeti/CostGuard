@@ -44,9 +44,11 @@ theme's colours.
 ### Pause and ask before a limit
 
 Before each model request, Cost Guard checks the task limit, the daily budget
-and the weekly or monthly budget. If the request would pass one, the task pauses
-and asks: add $1, double the limit, finish on Sonnet, or stop. The task
-continues in place.
+and the weekly and monthly budgets. If a request like the last one would bring
+spend to one of them or past it, the task pauses and asks before the request is
+sent. At a task limit the choices are add $1, wrap up, finish on Sonnet, or
+stop; at a budget, add to it or carry on for today, or stop. The task continues
+in place.
 
 ### Four budgets
 
