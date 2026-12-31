@@ -9,8 +9,11 @@ map, and section 4 lists where code and documents disagree.
 section 4.1 and separates tracked samples from learned ones. Release 0.5.2 fixes
 #9, #12, #13, #14, #15 and #21, and the on/off settings of section 4.3 that took
 any word. Release 0.6.0 fixes #11, #16, #18, #19 and #22, the unwrapped writes
-of section 4.3, and the ledger rows of section 4.2 that were not checked.
-Sections 2 and 4 describe 0.4.0 and are kept as the record of what was found.
+of section 4.3, and the ledger rows of section 4.2 that were not checked. After
+0.8.0 two of the unused things in section 4.4 were removed, the `onProgress`
+parameter and the second export of `LedgerRow`, and with them `usdNow`, which
+section 2.1 names and nothing had called since 0.4.1. Sections 2 and 4 describe
+0.4.0 and are kept as the record of what was found.
 
 **How it was checked.** Every source file, test, workflow and document was read.
 On a clean copy of the repository, with Claude Code 2.1.348:
