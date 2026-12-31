@@ -206,7 +206,27 @@ With `notify` on, opening a pause question also sends one notice through Claude
 Code's notifications, for example "Cost Guard: a task is waiting at its $5.00
 limit." It holds amounts and the limit's name, never prompt text.
 
-### 4.1 The other questions
+### 4.2 Held while away: no question
+
+A session that reaches its away limit is held without a question, since nobody
+is there to answer one (ADR-017).
+
+- **The turn ends with:** "Cost Guard stopped this: nobody has typed since
+  22:14, and the session has since spent about $24.10 by itself, against an away
+  limit of $25.00. Type anything to carry on, or raise the limit first with
+  /spend away <amount>." Every request made while the session is held is
+  answered with the same text and sent nowhere.
+- **On return, one toast:** "While you were away: Cost Guard held this session
+  at 02:04, after it had spent about $24.10 by itself, across 6 turns that
+  started themselves. 4 more were stopped at no cost." It is given once, at the
+  first sign of a person.
+- **With `notify` on,** the first text is also sent as a notice, once, when the
+  hold begins.
+- The times are by the clock of the computer the session runs on.
+- A session that is not held shows nothing of the away limit: no band row and no
+  count. `/spend away` says what the limit is.
+
+### 4.3 The other questions
 
 - **Permission to read past chats.** The first time, the offer view carries a
   block asking for it, with "Yes, learn from my chats (y)" and "Not now (x)".
@@ -247,6 +267,8 @@ unless an option is picked.
 5. The welcome toast appears once per installation.
 6. The notice of last week's total appears once a week, on its first session,
    and not at all for a week with nothing spent.
+7. A person who is typing is never asked or told anything about the away limit.
+   It speaks only when a session is held, and once more when they are back.
 
 ## 7. Theme
 

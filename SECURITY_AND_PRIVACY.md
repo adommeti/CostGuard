@@ -23,6 +23,12 @@ its own.
 - It asks the engine for the session's project folder, and for the repository
   that folder belongs to, to log the project with each task. It reads nothing in
   the repository for this.
+- It reads where each prompt came from, as the engine names it (typed, Remote
+  Control, a schedule, a background task, another plugin), to tell a turn a
+  person started from one that started itself. Only the kind is looked at. It is
+  kept in the session's state as "a person was seen" and a time, and on a
+  finished task as one flag in the ledger, `self`. The prompt itself is passed
+  on unread and unchanged by that hook.
 - A project that is given a budget of its own has its folder's path kept in the
   settings, and its spend by day in the plugin store, for as long as it has one.
   `prompts off` does not change that: the path is what the budget is attached

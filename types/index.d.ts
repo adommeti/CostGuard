@@ -17,6 +17,8 @@ export type StopCause =
   | "minutes"
   /** Stopped part-way, before a request that would have written the chat to a lapsed cache again. */
   | "cache"
+  /** Stopped, with nothing asked, because the session had spent its away limit with nobody there. */
+  | "away"
   | "cancelled";
 
 /**
@@ -102,6 +104,12 @@ export type Config = {
   minuteLimit: number | null;
   /** How many minutes a question that holds a task waits for an answer before the task is stopped; null to wait without limit. */
   unattendedMin: number | null;
+  /**
+   * What a session may spend with nobody there, in turns that started themselves
+   * and in requests made outside any turn, before it is held until someone is
+   * seen again; null for no such limit.
+   */
+  awayLimit: number | null;
   /** The band shows for tasks estimated at or above this. */
   alertUsd: number;
   emoji: boolean;
@@ -162,6 +170,8 @@ export type Active = {
   stoppedBy: StopCause | null;
   /** Started with /spend, not tracked silently. */
   isExplicit: boolean;
+  /** The turn started itself: nobody had been seen since the turn before it began. */
+  isSelf: boolean;
   /** The ask-first check has run for this task: it runs once, before the first request. */
   isAsked: boolean;
   /** A model the rest of the task was handed to, or null. */
@@ -263,6 +273,8 @@ export type LedgerRow = {
   /** The turn was cut short, so its cost is not what the task would have cost. */
   isAborted?: boolean;
   isExplicit?: boolean;
+  /** The turn started itself: no person had typed, pressed or answered since the turn before it began. */
+  self?: true;
   size?: Size;
   tier?: string;
   effort?: string;
@@ -362,6 +374,41 @@ export type Pending = {
   model: string | null;
   /** A turn was running when it was started, so prompts sent before its own go first. */
   isBehind: boolean;
+};
+
+/**
+ * What a session has spent with nobody there, and whether it is held for it.
+ * A person is seen in a prompt they typed or sent from Remote Control, a
+ * `/spend` command, an answer to one of Cost Guard's questions, and a press of
+ * the button that starts a task.
+ */
+export type Away = {
+  /**
+   * A prompt has been seen coming in, with where it came from. Until one has,
+   * nothing says who starts a turn, and none is taken to have started itself.
+   */
+  isKnown: boolean;
+  /** A person has been seen since the main chat's last turn began, so the next turn is theirs. */
+  isSeen: boolean;
+  /** When a person was last seen, in milliseconds; where none has been, when this was first kept. */
+  since: number;
+  /** Spent with nobody there since then, at list prices. */
+  usd: number;
+  /** What the last request added to that, which the next is taken to cost. */
+  lastStep: number;
+  /**
+   * The session's cost when `usd` was last brought up to date. Null while
+   * nothing is being counted: a turn of the person's own is running, or they
+   * have just been seen and no turn has started or ended since.
+   */
+  mark: number | null;
+  /** This session's own limit, from `/spend away`: an amount, "off" for none, or null for the setting. */
+  own: number | "off" | null;
+  /** When the session was held, or null while it is not. */
+  heldAt: number | null;
+  /** Turns that started themselves and made a request, and those stopped before their first, since a person was last seen. */
+  turns: number;
+  stopped: number;
 };
 
 /**
@@ -497,6 +544,7 @@ declare module "claude-code" {
       pending: Shaped<Pending[] | null>;
       totals: Shaped<Totals | null>;
       gate: Shaped<Gate | null>;
+      away: Shaped<Away | null>;
       last: Shaped<Last | null>;
       nudge: Shaped<Nudge | null>;
       tip: Shaped<Tip | null>;

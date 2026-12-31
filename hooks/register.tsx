@@ -8,6 +8,7 @@ import type { EngineInterface, Register } from "claude-code";
 
 import type {
   Active,
+  Away,
   Config,
   DayCost,
   Gate,
@@ -119,7 +120,7 @@ import type { Hint } from "./history";
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
 const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-8" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-20" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-21" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
@@ -128,6 +129,7 @@ const last = atom({ plugin: "cost-guard", key: "last" } as const, null, { shape:
 const nudge = atom({ plugin: "cost-guard", key: "nudge" } as const, null, { shape: "nudge-3" });
 const totals = atom({ plugin: "cost-guard", key: "totals" } as const, null, { shape: "totals-5" });
 const gate = atom({ plugin: "cost-guard", key: "gate" } as const, null, { shape: "gate-3" });
+const away = atom({ plugin: "cost-guard", key: "away" } as const, null, { shape: "away-1" });
 
 const short = (s: string, n = 90) => (s.length > n ? `${s.slice(0, n - 1)}…` : s);
 const round2 = (n: number) => Math.round(n * 100) / 100;
@@ -145,10 +147,13 @@ const HELP = [
   "                            ask (dollars or off),",
   "                            steps, minutes (a count for one task, or off),",
   "                            unattended (minutes a question waits, or off),",
+  "                            away (dollars a session may spend by itself, or off),",
   "                            agent <kind> (haiku, sonnet or off), agents (how many at once, or off),",
   "                            alert (dollars), discount (percent),",
   "                            emoji, sizing, feedback, tips, notify, prompts (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
+  "  /spend away <amount>      what this session may spend with nobody typing before it is held (or off);",
+  "                            /spend set away <amount> does the same for every session",
   "  /spend why                where the last task's money went",
   "  /spend tips               each kind of tip, and: off <kind>, reset <kind>",
   "  /spend rules              what is done without asking, and: on <kind>, off <kind>",
@@ -1101,6 +1106,7 @@ function taskOf(
     isStopped: false,
     stoppedBy: null,
     isExplicit,
+    isSelf: false,
     isAsked: false,
     model: null,
     size: o.size,
@@ -1231,6 +1237,212 @@ async function tell($: EngineInterface, c: Config, text: string): Promise<void> 
   if (c.notify) await $.ui.notify(text, { title: TITLE, key: "cost-guard" }).catch(() => undefined);
 }
 
+// ---------------------------------------------------------------- away
+
+/** Where a prompt or a command comes from when a person is behind it. */
+const PEOPLE = ["composer", "bridge", "sdk", "slack-ping", "auto-continuation", "unclassified"];
+
+/**
+ * Whether a prompt or a command came from a person: typed at the prompt, sent
+ * from Remote Control or by the host of a run with no screen, or following on
+ * from something they did. One that says nothing of where it came from is the
+ * person's own, as the engine has it. A loop or a schedule firing, a
+ * background task reporting in, another session and another plugin are not a
+ * person, and neither is anything marked as not typed. What the engine cannot
+ * place is taken for a person: someone who could not be told from nobody
+ * would be held with no way to say they were there.
+ */
+function isPerson(origin: { kind: string } | undefined, isMeta?: boolean): boolean {
+  if (isMeta) return false;
+  return !origin || PEOPLE.includes(origin.kind);
+}
+
+/** What the session has spent with nobody there, as it stands; a session nobody has been seen in starts from here. */
+async function awayOf($: EngineInterface): Promise<Away> {
+  return (
+    (await read($, away)) ?? {
+      isKnown: false,
+      isSeen: false,
+      since: await $.clock.now(),
+      usd: 0,
+      lastStep: 0,
+      mark: null,
+      own: null,
+      heldAt: null,
+      turns: 0,
+      stopped: 0,
+    }
+  );
+}
+
+/** The away limit in force: this session's own, or else the setting; null for none. */
+const awayLimitOf = (c: Config, w: Away): number | null =>
+  w.own === "off" ? null : (w.own ?? c.awayLimit);
+
+/**
+ * The session's cost at list prices, or null where it cannot be read. A cost
+ * that cannot be read is not a cost of nothing: nothing is counted from it.
+ */
+const costNow = ($: EngineInterface): Promise<number | null> =>
+  $.session.usage().then(
+    (u) => (typeof u?.cost?.usd === "number" ? u.cost.usd : null),
+    () => null,
+  );
+
+/** The time of day, by the clock of the computer the session runs on. */
+function clockOf(ms: number): string {
+  const d = new Date(ms);
+  const p = (n: number) => String(n).padStart(2, "0");
+  return `${p(d.getHours())}:${p(d.getMinutes())}`;
+}
+
+/** What a request is answered with, in place of being sent, while the session is held. */
+function awayText(c: Config, w: Away): string {
+  const m = fmt(c);
+  const limit = awayLimitOf(c, w);
+  return `Cost Guard stopped this: nobody has typed since ${clockOf(w.since)}, and the session has since spent about ${m(w.usd * multOf(c))} by itself${limit === null ? "" : `, against an away limit of ${m(limit)}`}. Type anything to carry on, or raise the limit first with /spend away <amount>.`;
+}
+
+/**
+ * A person is there: they typed, ran /spend, answered a question or pressed
+ * the button that starts a task. What the session spent by itself is counted
+ * from nothing again, and a session that was held is let go, with one line
+ * saying what happened while they were away.
+ */
+async function personSeen($: EngineInterface): Promise<void> {
+  const w = await awayOf($);
+  const now = await $.clock.now();
+  // Counted again from here, and not from the next turn: subagents may be at work with
+  // no turn running. Nothing is counted while a turn of the person's own runs.
+  const a = await read($, active);
+  const cost = a !== null && !a.isSelf ? null : await costNow($);
+  await update($, away, (x) => ({
+    ...(x ?? w),
+    isSeen: true,
+    since: now,
+    usd: 0,
+    lastStep: 0,
+    mark: cost,
+    heldAt: null,
+    turns: 0,
+    stopped: 0,
+  }));
+  if (w.heldAt === null) return;
+  const c = await loadConfig($);
+  const turns =
+    w.turns > 0
+      ? `, across ${w.turns} turn${w.turns === 1 ? " that started itself" : "s that started themselves"}`
+      : "";
+  const more =
+    w.stopped > 0
+      ? ` ${w.stopped} more ${w.stopped === 1 ? "was" : "were"} stopped at no cost.`
+      : "";
+  $.ui.toast(
+    `While you were away: Cost Guard held this session at ${clockOf(w.heldAt)}, after it had spent about ${fmt(c)(w.usd * multOf(c))} by itself${turns}.${more}`,
+  );
+}
+
+/**
+ * The count brought up to date with the session's cost as it now is, and whether
+ * a request like the last would bring it to the limit or past it. Where nothing
+ * was being counted yet, counting starts from this cost.
+ */
+function awayAt(
+  x: Away,
+  cost: number,
+  mult: number,
+  limit: number,
+): { next: Away; isOver: boolean } {
+  const mark = x.mark ?? cost;
+  // What the session's cost has risen by since it was last looked at here.
+  const run = Math.max(0, cost - mark);
+  const usd = x.usd + run;
+  const lastStep = run > 0 ? run : x.lastStep;
+  return {
+    next: { ...x, usd, lastStep, mark: Math.max(mark, cost) },
+    isOver: isAt(usd * mult, Math.max(lastStep * mult, 0.005), limit),
+  };
+}
+
+/**
+ * Before a request, the main chat's or a subagent's: has the session spent its
+ * away limit with nobody there? What is spent in a turn that started itself,
+ * and outside any turn, is counted from the session's cost each time a request
+ * is about to go, and the request is held before it would bring that to the
+ * limit or past it, taking it to cost what the last one did. Nothing is asked:
+ * there is nobody to ask. Once held, every request is answered with why, and
+ * sent nowhere, until a person is seen.
+ *
+ * Returns what to answer the request with, or null to let it go. Where the
+ * session's cost cannot be read the request goes, and what was counted stays:
+ * the next request that can read it counts from where this one left off.
+ */
+async function awayCheck(
+  $: EngineInterface,
+  c: Config,
+  e: { turnId: string; agentId?: string },
+): Promise<string | null> {
+  const w = await read($, away);
+  if (!w || awayLimitOf(c, w) === null) return null;
+  const a = await read($, active);
+  // A turn of the person's own is running: nothing it spends, or its subagents, is counted.
+  if (a !== null && !a.isSelf) return null;
+  // The first request of a turn that started itself: the turn is counted here, as one
+  // that ran or as one that was stopped before it spent anything.
+  const isFirst =
+    e.agentId === undefined && a !== null && a.turnId === e.turnId && !a.isStopped && a.sent === 0;
+  const cost = await costNow($);
+  const at = await $.clock.now();
+  const mult = multOf(c);
+  let held = null as Away | null;
+  let isNew = false;
+  await update($, away, (x) => {
+    held = null;
+    isNew = false;
+    const limit = x ? awayLimitOf(c, x) : null;
+    if (!x || limit === null) return x;
+    if (x.heldAt !== null) {
+      held = { ...x, stopped: x.stopped + (isFirst ? 1 : 0) };
+      return held;
+    }
+    if (cost === null) return x;
+    const { next, isOver } = awayAt(x, cost, mult, limit);
+    if (!isOver) return { ...next, turns: x.turns + (isFirst ? 1 : 0) };
+    isNew = true;
+    held = { ...next, heldAt: at, stopped: x.stopped + (isFirst ? 1 : 0) };
+    return held;
+  });
+  const h = held as Away | null;
+  if (!h) return null;
+  // A turn that is running is stopped with the session, and logged as stopped for this.
+  await update($, active, (x) =>
+    x && !x.isStopped ? { ...x, isStopped: true, stoppedBy: "away" as const } : x,
+  );
+  const text = awayText(c, h);
+  if (isNew) void tell($, c, text);
+  return text;
+}
+
+/** "/spend away": the limit in force, or one for this session alone. */
+async function awayCommand($: EngineInterface, value: string | undefined): Promise<string> {
+  const c = await loadConfig($);
+  const m = fmt(c);
+  const w = await awayOf($);
+  const setting = c.awayLimit === null ? "off" : m(c.awayLimit);
+  if (value === undefined) {
+    const mine =
+      w.own === null
+        ? `Away limit ${setting}.`
+        : `${w.own === "off" ? "No away limit" : `Away limit ${m(w.own)}`} for this session. The setting for other sessions is ${setting}.`;
+    return `${mine} A session that spends that much with nobody typing is held until someone types. /spend away <amount or off> is for this session alone; /spend set away <amount or off> is for every session.`;
+  }
+  const amount = amountOf(value);
+  if (amount === undefined || (amount !== null && amount <= 0))
+    return 'Give an amount as a plain number, or "off", for example /spend away 50.';
+  await update($, away, (x) => ({ ...(x ?? w), own: amount === null ? ("off" as const) : amount }));
+  return `${amount === null ? "No away limit" : `Away limit ${m(amount)}`} for this session. The setting for other sessions stays ${setting}.`;
+}
+
 /**
  * Starts a task the person asked for with /spend. Its prompt is sent, and the
  * task waits for the turn that prompt starts: a turn that is running keeps its
@@ -1256,6 +1468,9 @@ async function startTask(
       Boolean((await read($, active))?.turnId) || ((await read($, pending)) ?? []).length > 0,
   };
   await update($, pending, (q) => [...(q ?? []), p]);
+  // The press that starts a task is a person's. The prompt sent for it below is the
+  // mod's own, and would not be taken for one.
+  await personSeen($);
   const days = await recentDays($, 7).catch(() => []);
   await update($, panel, (): Panel => ({ view: "home", days }));
   const sent = await $.prompt.submit({ text: o.text, asUser: true }).catch(() => null);
@@ -1347,6 +1562,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     actual,
     isStopped: a.isStopped,
     ...(a.isStopped && a.stoppedBy ? { stoppedBy: a.stoppedBy } : {}),
+    ...(a.isSelf ? { self: true as const } : {}),
     ...(a.isWrapped ? { wrapped: true } : {}),
     ...(isAborted ? { isAborted: true } : {}),
     isExplicit: a.isExplicit,
@@ -1687,6 +1903,8 @@ async function choose<K extends string>(
     await update($, active, (x) => (x && x.turnId === about ? { ...x, isClosed: true } : x));
     return null;
   }
+  // Someone answered, so someone is there.
+  await personSeen($);
   const hit = choices.find((x) => x.label === first.ans);
   return { id: hit?.id ?? null, typed: hit ? "" : first.ans };
 }
@@ -2712,6 +2930,7 @@ function settingsLine(c: Config, profile: ProfileName): string {
       .map(([kind, model]) => ` · ${kind} subagents on ${model}`)
       .join("") +
     (c.agentsAtOnce !== null ? ` · at most ${c.agentsAtOnce} subagents at once` : "") +
+    (c.awayLimit !== null ? ` · held after ${m(c.awayLimit)} by itself` : " · no away limit") +
     (c.rules.length > 0 ? ` · standing rules: ${c.rules.join(", ")}` : "") +
     (c.prompts ? "" : " · no prompt text is kept");
   // A limit that is the profile's and not the person's says whose it is.
@@ -3055,6 +3274,10 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       else c.unattendedMin = count;
       break;
     }
+    case "away":
+      if (amount === undefined) return need;
+      c.awayLimit = amount;
+      break;
     case "alert":
       if (amount === undefined || amount === null)
         return "Give an amount as a plain number, for example /spend set alert 1.";
@@ -3081,7 +3304,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, steps, minutes, unattended, agent, agents, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, unattended, away, agent, agents, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
@@ -3186,6 +3409,8 @@ export const register: Register = (on, options) => {
     const args = e.args.trim();
     const word = args.toLowerCase();
     const say = (text: string) => ({ text, isTextDisplayOnly: true as const });
+    // A command a person ran is a sign of them. One a schedule ran is not.
+    if (isPerson(e.origin)) await personSeen($);
     if (!args) {
       const c = await loadConfig($);
       await refreshTotals($, c).catch(() => undefined);
@@ -3257,6 +3482,9 @@ export const register: Register = (on, options) => {
     const lim = /^limit(?:\s+(\$?\d+(?:\.\d+)?\$?|off|none))?$/i.exec(args);
     if (lim) return say(await limitNow($, lim[1]));
     if (word === "why") return say(await whyLast($));
+    // "/spend away", or an amount or "off" for this session. Other words after "away" are a task.
+    const aw = /^away(?:\s+(\$?\d+(?:\.\d+)?\$?|off|none))?$/i.exec(args);
+    if (aw) return say(await awayCommand($, aw[1]));
     // "/spend reconcile 2026-11 412.50", or "off", or nothing. Other words after it are a task.
     const rec = /^reconcile(?:\s+(\S+)(?:\s+(\S+))?)?$/i.exec(args);
     if (rec && (!rec[1] || (/^off$/i.test(rec[1]) && !rec[2]) || /^\d{4}-\d\d$/.test(rec[1])))
@@ -3308,6 +3536,15 @@ export const register: Register = (on, options) => {
     );
   });
 
+  // Where each prompt comes from: a person, or something that fires by itself. Looked at
+  // before the prompt goes on, since the turn it starts may begin before `next` settles.
+  on("prompt.submit", async ($, e, next) => {
+    const w = await awayOf($);
+    if (!w.isKnown) await update($, away, (x) => ({ ...(x ?? w), isKnown: true }));
+    if (isPerson(e.origin, e.isMeta)) await personSeen($);
+    return next(e);
+  }).catch(($, e, next) => next(e));
+
   // Every main-chat turn is a task: one started with /spend, or tracked quietly.
   on("turn.start", async ($, e, next) => {
     if (e.agentId === undefined) {
@@ -3320,6 +3557,27 @@ export const register: Register = (on, options) => {
       // turn stays, as prompts sent before it go first.
       const still = waiting.filter((x, i) => (p ? i !== own : x.isBehind));
       if (still.length !== waiting.length) await update($, pending, () => still);
+      // Whose turn this is. It started itself where prompts have been seen coming in and
+      // none was a person's, nor any other sign of one, since the turn before this began.
+      // A task started with /spend is the person's whenever its turn comes.
+      const w = await awayOf($);
+      const isSelf = !p && w.isKnown && !w.isSeen;
+      // A turn whose first request will be stopped is to cost nothing, so nothing is
+      // spent on reading its prompt either: this is looked at before that starts.
+      let isToBeHeld = false;
+      if (isSelf) {
+        // Counted from here, unless what the session spends by itself is being counted already.
+        const cost = await costNow($);
+        const limit = awayLimitOf(c, w);
+        isToBeHeld =
+          limit !== null &&
+          (w.heldAt !== null || (cost !== null && awayAt(w, cost, multOf(c), limit).isOver));
+        await update($, away, (x) => ({ ...(x ?? w), mark: (x ?? w).mark ?? cost }));
+      } else {
+        // Where no prompt was seen coming in for it, the turn is itself the sign of a person.
+        if (!w.isSeen) await personSeen($);
+        await update($, away, (x) => ({ ...(x ?? w), isSeen: false, mark: null }));
+      }
       // The profile is settled here, for the whole of the task.
       const place = await placeOf($);
       // What other sessions have spent since this one last looked is counted before the
@@ -3351,6 +3609,7 @@ export const register: Register = (on, options) => {
         const task = {
           ...taskOf(o, limit, await listNow($), await $.clock.now(), e.turnId, false),
           isAutoLimit: c.autoLimit,
+          isSelf,
           ...place,
           ...under,
           ...(await planFields($, c)),
@@ -3358,7 +3617,7 @@ export const register: Register = (on, options) => {
         };
         await update($, active, () => task);
         // The small model's reading arrives a moment later and sharpens the estimate.
-        if (c.sizing && e.text)
+        if (c.sizing && e.text && !isToBeHeld)
           sizing.set(
             e.turnId,
             // Kept until the turn ends: more than one thing waits on it before the first request.
@@ -3372,6 +3631,20 @@ export const register: Register = (on, options) => {
   // Before every model request, main chat and subagents: is a limit in the way?
   on("turn.step", async function* ($, e, next) {
     const c = await loadConfig($);
+    // First of all: a session that has spent its away limit with nobody there sends nothing.
+    const heldFor = await awayCheck($, c, e).catch(() => null);
+    if (heldFor !== null) {
+      yield { kind: "text" as const, index: 0, text: heldFor };
+      yield { kind: "stop" as const, stopReason: "end_turn" as const, usage: null };
+      return {
+        turnId: e.turnId,
+        index: e.index,
+        answer: heldFor,
+        toolUses: [],
+        stopReason: "end_turn" as const,
+        usage: null,
+      };
+    }
     // A standing rule acts on what the small model says of the task, so with one on, the
     // first request waits for that reading. What the rule set is taken from the reading
     // itself: the task as read here is as it stood when this request began.
@@ -3484,9 +3757,11 @@ export const register: Register = (on, options) => {
       const msg =
         h?.stoppedBy === "cancelled"
           ? `Cost Guard did not start this task.${why} Send it again to start it, or use /spend <task> to see an estimate first.`
-          : h?.stoppedBy === "cache"
-            ? `Cost Guard stopped this task before a request that would have written the whole chat to the prompt cache again.${why} Run /compact, then send a message to carry on.`
-            : `Cost Guard paused this task at your limit.${why} Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.`;
+          : h?.stoppedBy === "away"
+            ? awayText(c, await awayOf($))
+            : h?.stoppedBy === "cache"
+              ? `Cost Guard stopped this task before a request that would have written the whole chat to the prompt cache again.${why} Run /compact, then send a message to carry on.`
+              : `Cost Guard paused this task at your limit.${why} Send a message to carry on (it starts with a fresh limit), or change limits with /spend setup.`;
       yield { kind: "text" as const, index: 0, text: msg };
       yield { kind: "stop" as const, stopReason: "end_turn" as const, usage: null };
       return {
@@ -3713,6 +3988,11 @@ export const register: Register = (on, options) => {
       sizing.delete(e.turnId);
       const a = await read($, active);
       if (a && a.turnId === e.turnId) await finishTask($, a, e.isAborted === true);
+      // From the end of a turn until a person is next seen, what the session spends is
+      // spent with nobody there: subagents still at work, and turns that start themselves.
+      const cost = await costNow($);
+      if (cost !== null)
+        await update($, away, (x) => (x && x.mark === null ? { ...x, mark: cost } : x));
     }
     return r;
   });
@@ -4109,17 +4389,19 @@ export const register: Register = (on, options) => {
       const verdict = d.isStopped
         ? d.stoppedBy === "cache"
           ? "Stopped to compact first."
-          : d.stoppedBy === "day"
-            ? "Paused at the daily budget."
-            : d.stoppedBy === "period"
-              ? "Paused at the weekly or monthly budget."
-              : d.stoppedBy === "plan"
-                ? "Paused at its share of the plan limit."
-                : d.stoppedBy === "steps"
-                  ? "Paused at the requests allowed for one task."
-                  : d.stoppedBy === "minutes"
-                    ? "Paused at the minutes allowed for one task."
-                    : `Paused at the ${m(d.limit ?? 0)} limit.`
+          : d.stoppedBy === "away"
+            ? "Held: the session had spent its away limit with nobody there."
+            : d.stoppedBy === "day"
+              ? "Paused at the daily budget."
+              : d.stoppedBy === "period"
+                ? "Paused at the weekly or monthly budget."
+                : d.stoppedBy === "plan"
+                  ? "Paused at its share of the plan limit."
+                  : d.stoppedBy === "steps"
+                    ? "Paused at the requests allowed for one task."
+                    : d.stoppedBy === "minutes"
+                      ? "Paused at the minutes allowed for one task."
+                      : `Paused at the ${m(d.limit ?? 0)} limit.`
         : isOver
           ? "Went over the estimate."
           : "Came in under the estimate.";

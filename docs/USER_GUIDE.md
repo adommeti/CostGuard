@@ -10,6 +10,8 @@ each command does, and how to read its figures.
 - [When a task reaches its limit](#when-a-task-reaches-its-limit)
 - [Pricing a task before it starts](#pricing-a-task-before-it-starts)
 - [Budgets](#budgets)
+- [A session left running](#a-session-left-running)
+
 - [How you pay](#how-you-pay)
 - [Estimates and how they learn](#estimates-and-how-they-learn)
 - [Tips](#tips)
@@ -201,6 +203,64 @@ back to one limit for every task.
 These limits are only as good as the estimates. With little history the
 estimates are starter figures, so look at the scorecard in `/spend report`
 before relying on them.
+
+## A session left running
+
+A task's limit is on one turn. A session can spend with nobody at the keyboard
+and never meet it: a `/loop` fires every half hour, a schedule wakes the chat, a
+background agent finishes and the chat carries on by itself. The away limit is
+for that.
+
+Cost Guard counts what a session spends **by itself**: in turns nobody typed,
+and in requests made after a turn has ended, such as subagents still at work. At
+$25 the session is held. The request that would pass the limit is not sent, and
+the turn ends with:
+
+```
+Cost Guard stopped this: nobody has typed since 22:14, and the session has
+since spent about $24.10 by itself, against an away limit of $25.00. Type
+anything to carry on, or raise the limit first with /spend away <amount>.
+```
+
+Nothing is asked, since nobody is there to answer. While the session is held,
+each turn that starts itself is stopped before its first request and costs
+nothing. When you next type, the session carries on, the count starts again from
+nothing, and one line says what happened:
+
+```
+While you were away: Cost Guard held this session at 02:04, after it had spent
+about $24.10 by itself, across 6 turns that started themselves. 4 more were
+stopped at no cost.
+```
+
+**What counts as you being there:** a prompt you type or send from Remote
+Control, any `/spend` command, an answer to one of Cost Guard's questions, and
+the button that starts a `/spend` task. A turn you started is yours however long
+it runs and whatever it spends: only the task limit and your budgets apply to
+it. A prompt typed while another turn is running makes the next turn yours too.
+
+**What does not:** a `/loop` or a schedule firing, a background task or agent
+reporting in, a message from another session or another plugin, and a question
+that was closed or left unanswered.
+
+**Leaving a job running on purpose:**
+
+```
+/spend away 100        this session may spend $100 by itself
+/spend away off        no away limit for this session
+/spend away            what the limit is
+/spend set away 50     the limit for every session
+/spend set away off    no away limit at all
+```
+
+Each session has its own count. Typing in one does not release another. With
+`notify` on, a notice is sent when a session is held.
+
+Two things to know. If you start a long job with background agents and walk
+away, the turns they wake count as nobody's, so a big job can be held: raise the
+limit for that session before you leave. And in a run with no screen
+(`claude -p`), the prompt the run was started with counts as you; turns that
+follow by themselves in the same run do not.
 
 ## How you pay
 
@@ -547,27 +607,28 @@ be shares of only part of the task.
 
 ## Commands
 
-| Command                             | What it does                                                                   |
-| ----------------------------------- | ------------------------------------------------------------------------------ |
-| `/spend`                            | Open the pane                                                                  |
-| `/spend <task>`                     | Estimate the task, then choose how to start it                                 |
-| `/spend $5 <task>`                  | Same, with a $5 limit                                                          |
-| `/spend limit <amount>`             | Change the limit of the task that is running; `off` removes it                 |
-| `/spend setup`                      | How you pay, default task limit, daily and longer budgets                      |
-| `/spend set <name> <value>`         | Change one setting                                                             |
-| `/spend why`                        | Where the last finished task's money went                                      |
-| `/spend tips`                       | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back        |
-| `/spend rules`                      | What is done without asking; `on <kind>` and `off <kind>` change it            |
-| `/spend profile`                    | The profile in force; a name changes it, `here` for this project alone         |
-| `/spend report`                     | The report in the pane; `/spend dashboard` does the same                       |
-| `/spend report text`                | The report as text, for a script or a log                                      |
-| `/spend export`                     | The report as an HTML page                                                     |
-| `/spend export json` / `csv`        | Tasks and daily totals as files for other tools                                |
-| `/spend learn` / `forget`           | Use, or stop using, your past chats for estimates                              |
-| `/spend prune <days>`               | Remove tasks older than that from the ledger, after asking                     |
-| `/spend reconcile <month> <amount>` | Set a month beside its invoice and correct by the difference; `off` removes it |
-| `/spend stop`                       | Stop watching the current task                                                 |
-| `/spend help`                       | List the commands, and say how old the prices and tips are                     |
+| Command                             | What it does                                                                      |
+| ----------------------------------- | --------------------------------------------------------------------------------- |
+| `/spend`                            | Open the pane                                                                     |
+| `/spend <task>`                     | Estimate the task, then choose how to start it                                    |
+| `/spend $5 <task>`                  | Same, with a $5 limit                                                             |
+| `/spend limit <amount>`             | Change the limit of the task that is running; `off` removes it                    |
+| `/spend away <amount>`              | What this session may spend with nobody typing; `off` removes it; alone, shows it |
+| `/spend setup`                      | How you pay, default task limit, daily and longer budgets                         |
+| `/spend set <name> <value>`         | Change one setting                                                                |
+| `/spend why`                        | Where the last finished task's money went                                         |
+| `/spend tips`                       | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back           |
+| `/spend rules`                      | What is done without asking; `on <kind>` and `off <kind>` change it               |
+| `/spend profile`                    | The profile in force; a name changes it, `here` for this project alone            |
+| `/spend report`                     | The report in the pane; `/spend dashboard` does the same                          |
+| `/spend report text`                | The report as text, for a script or a log                                         |
+| `/spend export`                     | The report as an HTML page                                                        |
+| `/spend export json` / `csv`        | Tasks and daily totals as files for other tools                                   |
+| `/spend learn` / `forget`           | Use, or stop using, your past chats for estimates                                 |
+| `/spend prune <days>`               | Remove tasks older than that from the ledger, after asking                        |
+| `/spend reconcile <month> <amount>` | Set a month beside its invoice and correct by the difference; `off` removes it    |
+| `/spend stop`                       | Stop watching the current task                                                    |
+| `/spend help`                       | List the commands, and say how old the prices and tips are                        |
 
 ## Settings
 
@@ -578,6 +639,7 @@ be shares of only part of the task.
 | `steps`              | a whole number or `off`                  | off     | The most model requests one task may make before it pauses and asks                                                                                                                     |
 | `minutes`            | a whole number or `off`                  | off     | The most minutes one task may run before it pauses and asks                                                                                                                             |
 | `unattended`         | a whole number or `off`                  | 60      | Minutes a pause question waits for an answer before the task is stopped; `off` waits without limit                                                                                      |
+| `away`               | dollars or `off`                         | 25      | What a session may spend by itself, in turns nobody typed, before it is held until someone types                                                                                        |
 | `agent <kind>`       | `haiku`, `sonnet` or `off`               | off     | A cheaper model for one kind of subagent, such as `Explore`. Never moves one to a dearer model                                                                                          |
 | `agents`             | a whole number or `off`                  | off     | The most subagents that may run at once                                                                                                                                                 |
 | `daily`              | dollars or `off`                         | off     | Daily budget                                                                                                                                                                            |
