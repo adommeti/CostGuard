@@ -58,7 +58,8 @@ Defined in `types/index.d.ts`.
   is known by its text.
 - `LedgerRow`: one finished task as logged.
 - `Totals`, `Gate`: today's and the period's spend; today's budget answers and
-  which notices have been shown.
+  which notices have been shown. The answers are kept twice: in the session's
+  state, and in the plugin store's `gate` for the other sessions.
 - `Nudge`, `Tip`: the pending feedback question and tip.
 - `Score`, `Digest`, `Report`: the scorecard, the weekly digest and the
   dashboard's figures.
@@ -121,6 +122,21 @@ budget is set, the totals it is checked against are worked out again as each
 turn starts, so that what other sessions have spent is counted, and again before
 a check on a day they do not belong to, so that the first request after midnight
 is held to the week's and the month's budgets.
+
+An answer at a budget holds in every session until midnight. Each request is
+checked against the answers in the session's own state, which cost nothing to
+read. Only where those would have it ask is the plugin store's `gate` read, and
+the two put together: what either was told holds. An answer is written there
+with a version check, as a notice is claimed, so two sessions answering together
+each keep the other's. An amount added to today is recorded as the budget the
+question gave plus the amount, and the larger of two such answers holds, so two
+sessions asked about one budget do not add twice. An answer is to the day its
+question was asked about: one given after midnight is recorded nowhere, and the
+checks go round again for the new day. Nor does a late answer replace a later
+day's answers already in the store. Another day's answers, and anything in a
+form that is not known, are read as none. Where the store cannot be read or
+written, the answer holds in the session's state alone. The two notes given once
+a day are claimed the same way.
 
 On a subscription, and only there, a fourth check runs after the task's own:
 
@@ -364,6 +380,7 @@ about a profile is written into logic.
 | Store                                                                                                            | Holds                                                                                                                                                                                                                                                                                                                                                                                                                                    | Lifetime                                                                                                    |
 | ---------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
 | Session state (`$.state`)                                                                                        | Pane view, active task, a `/spend` task waiting for its turn, totals, today's budget answers, last model and effort, pending question and tip                                                                                                                                                                                                                                                                                            | One session; survives mod reloads                                                                           |
+| Plugin store `gate`                                                                                              | Today's answers at a budget: an amount added to today, the daily budget ignored, and each longer budget carried on past, by its key, which for a project's holds the folder's path. Also which of the two once-a-day notes have been given                                                                                                                                                                                               | Across sessions; read as empty on any other day                                                             |
 | Plugin store `config`                                                                                            | Settings                                                                                                                                                                                                                                                                                                                                                                                                                                 | Across sessions                                                                                             |
 | Plugin store `spend`                                                                                             | Spend by day (120 days); what each recent session had cost when last counted (40 sessions); and spend by day for each project that has a budget                                                                                                                                                                                                                                                                                          | Across sessions                                                                                             |
 | Plugin store `history`                                                                                           | What the last scan of past chats found: kind, model family, cost and day of each task, and cost by day; no prompt text. Deleted by `/spend forget`                                                                                                                                                                                                                                                                                       | Across sessions                                                                                             |

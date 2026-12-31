@@ -145,9 +145,11 @@ about the right tasks. `/spend set ask off` turns it off, which is the default.
 Use `off` in place of an amount to remove a budget. A weekly and a monthly
 budget can both be set, so a month's amount can be held to so much a week. A
 task pauses at whichever is reached, and "Carry on today" lets it past that one
-and not the other. An answer at a budget holds for the session it was given in,
-until midnight: another session asks for itself. The pane shows pace for each:
-projected spend, and the day the budget runs out at the current rate.
+and not the other. An answer at a budget holds in every session until midnight:
+once one session has been told to add to a budget, ignore it or carry on, the
+others do not ask. A question already on screen in another session stays until
+it is answered. The pane shows pace for each: projected spend, and the day the
+budget runs out at the current rate.
 
 A budget is checked before each request is sent, and the request is taken to
 cost what the last one did. A task pauses before the request that would bring
@@ -369,14 +371,14 @@ any model that was priced as a guess.
 
 ## Tips
 
-| Tip                    | When                                                                                                                                       | Action                                                                                                                                                                             |
-| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Use Sonnet             | A routine task would run on Opus or Fable, and Sonnet would still be cheaper after reading the chat again                                  | One press switches this task                                                                                                                                                       |
-| Use medium effort      | A small task above medium effort                                                                                                           | One press switches this task                                                                                                                                                       |
-| Use high effort        | A mid-sized task above high effort                                                                                                         | One press switches this task                                                                                                                                                       |
-| Re-reading a long chat | 40% or more of a task's cost went on re-reading a chat of 150K tokens or more                                                              | Run `/compact`, or start a fresh chat                                                                                                                                              |
-| Cache had lapsed       | The chat has sat idle longer than its cache lasts, before a task or part-way through one, and the next request would cost $1 or more extra | Asked before it is sent, on a chat of 60,000 tokens or more: send it, or stop and run `/compact` first. Where nothing was asked, a note after the fact, once a day in each session |
-| Tighter prompt         | A `/spend` request is vague                                                                                                                | Use, edit or keep yours                                                                                                                                                            |
+| Tip                    | When                                                                                                                                       | Action                                                                                                                                                             |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Use Sonnet             | A routine task would run on Opus or Fable, and Sonnet would still be cheaper after reading the chat again                                  | One press switches this task                                                                                                                                       |
+| Use medium effort      | A small task above medium effort                                                                                                           | One press switches this task                                                                                                                                       |
+| Use high effort        | A mid-sized task above high effort                                                                                                         | One press switches this task                                                                                                                                       |
+| Re-reading a long chat | 40% or more of a task's cost went on re-reading a chat of 150K tokens or more                                                              | Run `/compact`, or start a fresh chat                                                                                                                              |
+| Cache had lapsed       | The chat has sat idle longer than its cache lasts, before a task or part-way through one, and the next request would cost $1 or more extra | Asked before it is sent, on a chat of 60,000 tokens or more: send it, or stop and run `/compact` first. Where nothing was asked, a note after the fact, once a day |
+| Tighter prompt         | A `/spend` request is vague                                                                                                                | Use, edit or keep yours                                                                                                                                            |
 
 For an ordinary prompt, the Sonnet and effort tips show only for a task
 estimated at the `alert` amount ($1) or more, and only with `sizing` on. A

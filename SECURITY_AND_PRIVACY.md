@@ -26,7 +26,9 @@ its own.
 - A project that is given a budget of its own has its folder's path kept in the
   settings, and its spend by day in the plugin store, for as long as it has one.
   `prompts off` does not change that: the path is what the budget is attached
-  to. A project with no budget has neither.
+  to. A project with no budget has neither. Carrying on past a project's budget
+  for the day keeps that path with the day's answers too, in the plugin store,
+  until an answer on a later day replaces them.
 - From 0.7.0 it reads one file in that folder, `.git/HEAD`, as each task starts,
   for the name of the branch checked out. In a worktree it first reads the
   `.git` file that says where the git folder is. It reads nothing else of the
