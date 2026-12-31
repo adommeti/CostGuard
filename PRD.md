@@ -328,6 +328,19 @@ Team reporting is out of scope (section 8).
 - FR-66: How many subagents a task started is logged with it, and `/spend why`
   says it.
 
+### 4.17 Will it fit (after 0.9.0)
+
+- FR-67: On a subscription, each task records how many points of the plan's
+  5-hour limit were used while it ran, where the limit was read at both ends and
+  did not reset between them.
+- FR-68: From the person's tasks of the last fourteen days, with at least five
+  tasks and ten points, Cost Guard works out what a point has cost, and
+  `/spend <task>` gives its estimate as a share of the limit too, with what is
+  left. `/spend why` says the share the last task used.
+- FR-69: A task whose 80% figure is more than what is left of the limit is asked
+  about before its first request: start it or cancel. A `/spend` task is not
+  asked. `/spend set fit off` turns the question off (ADR-019).
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent: the

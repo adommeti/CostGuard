@@ -131,6 +131,11 @@ export type Config = {
    * by the folder's own name.
    */
   prompts: boolean;
+  /**
+   * On a subscription: ask before a task whose estimate will not fit in what
+   * is left of the plan's 5-hour limit.
+   */
+  fit: boolean;
 };
 
 /** What the pre-start estimate says about a task. */
@@ -152,7 +157,15 @@ export type Offer = {
   rewrite?: string;
   askedLimit: number | null;
   suggestedLimit: number;
+  /** On a subscription, where it can be worked out: the estimate as a share of the plan's 5-hour limit. */
+  window?: WindowShare;
 };
+
+/**
+ * An estimate as points of the plan's 5-hour limit: the likely figure and the
+ * 80% one, and how many points are left. A point is one percent of the limit.
+ */
+export type WindowShare = { lo: number; hi: number; left: number };
 
 /** The task Cost Guard is watching right now. */
 export type Active = {
@@ -176,6 +189,12 @@ export type Active = {
   isExplicit: boolean;
   /** The turn started itself: nobody had been seen since the turn before it began. */
   isSelf: boolean;
+  /** On a subscription: where the plan's 5-hour limit stood, in percent, as the task started; null where it was not read. */
+  winStart: number | null;
+  /** When that limit was then due to reset, as the session gave it: a reading at the task's end is of the same window only if this still holds. */
+  winResets: string | null;
+  /** What a point of that limit has cost this person, in their dollars, as the task started; null with too little to go on. */
+  winRate: number | null;
   /** The ask-first check has run for this task: it runs once, before the first request. */
   isAsked: boolean;
   /** A model the rest of the task was handed to, or null. */
@@ -287,6 +306,8 @@ export type LedgerRow = {
   self?: true;
   /** How many subagents the task started, where it started any. */
   agents?: number;
+  /** On a subscription: the points of the plan's 5-hour limit used while the task ran, where both ends were read. */
+  win?: number;
   size?: Size;
   tier?: string;
   effort?: string;

@@ -314,6 +314,8 @@ export type Sample = {
   /** What the task spent reading the chat again, in dollars, and how many requests the main chat made. */
   reread?: number;
   steps?: number;
+  /** On a subscription: the points of the plan's 5-hour limit used while the task ran. */
+  win?: number;
 };
 
 /** The model family of a model id: haiku, sonnet, opus or fable. */
@@ -754,6 +756,29 @@ export function estimate(
   p50 = round2(Math.max(0.01, p50));
   p80 = round2(Math.max(p50, p80));
   return { text, kind, p50, p80, basis, size, askedLimit, suggestedLimit: suggestLimit(p80) };
+}
+
+// A plan's limits, and what counts against them, change: only recent tasks say what a
+// point is worth now. And a point is a whole percent, so one task says little.
+const WINDOW_DAYS = 14;
+const WINDOW_TASKS = 5;
+const WINDOW_POINTS = 10;
+
+/**
+ * What one point of the plan's 5-hour limit has cost this person, in their own
+ * dollars: what their recent tasks cost, over the points those tasks used. Null
+ * with too little to go on. A task that used under half a point still counts
+ * for its dollars, or the small tasks would be left out of the sum and a point
+ * would look cheaper than it is.
+ */
+export function windowRateOf(samples: readonly Sample[], nowMs: number): number | null {
+  const since = dayBefore(nowMs, WINDOW_DAYS - 1);
+  const used = samples.filter(
+    (s) => s.day >= since && typeof s.win === "number" && s.win >= 0 && s.usd > 0,
+  );
+  const points = used.reduce((sum, s) => sum + (s.win ?? 0), 0);
+  if (used.length < WINDOW_TASKS || points < WINDOW_POINTS) return null;
+  return used.reduce((sum, s) => sum + s.usd, 0) / points;
 }
 
 // ---------------------------------------------------------------- daily report

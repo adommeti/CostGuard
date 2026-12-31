@@ -201,6 +201,23 @@ buttons (section 3.1). Cancel, or dismissing the dialog, ends the turn with
 "Cost Guard did not start this task." and spends nothing. A task started with
 `/spend <task>` is not asked again.
 
+On a subscription, where what a percent of the 5-hour limit costs is known
+(ADR-019), the question adds: "That is some 5 to 14% of your 5-hour plan limit,
+and 5% is left." And a task that would not be asked about for its cost, but
+whose 80% figure is more than what is left of the limit, is asked this, under
+the header "Will it fit":
+
+```
+Cost Guard: this looks like a code task, likely some 5 to 14% of your 5-hour
+plan limit, and 5% is left. It may reach the limit before it is done. Start it?
+(Turn this question off with /spend set fit off.)
+```
+
+Options: Start it · Cancel. Cancel, or dismissing the dialog, ends the turn as
+above. The estimate from `/spend <task>` carries the share in its reply and as a
+line in the pane, under the likely cost: "Some 4 to 11% of your 5-hour plan
+limit; 31% is left."
+
 The plan-limit question is asked only on a subscription. Its header is "Plan
 limit"; it says how much of the 5-hour limit the task has used, how full the
 limit is now and when it resets. A typed number under Other is a percentage to

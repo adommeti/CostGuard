@@ -47,6 +47,7 @@ export const DEFAULTS: Config = {
   tips: true,
   notify: false,
   prompts: true,
+  fit: true,
 };
 
 /** How settings stored before a weekly and a monthly budget could both be set held the one there was. */
