@@ -582,12 +582,16 @@ asked about first not started, and saying why; the setting, its three values,
 one that is none of them, a stored one that is none of them, and help; and a
 summary that cannot be asked for ending in a stop and a note. Sixteen of the
 twenty were seen to fail before the code was written, and twenty-five rules were
-then broken in turn, each making a test fail. Two older tests of a question
-nobody answers were given `nobody stop`, under which they still describe what
-happens; one of them also expects the settings line's new wording. The test
-helper that stands for a disk with one ledger now ignores writes to other files,
-as its comment always said. Nothing here has been run with no screen: whether a
-summary can be asked for in `claude -p` is not known.
+then broken in turn, each making a test fail. Four more followed a review, each
+seen to fail first: a task that has made no request not moved to Sonnet and
+started; the note naming no project where a budget is a project's and `prompts`
+is off; and a stop chosen later not put down to a question nobody answered
+earlier, after a move to Sonnet and after a task was shut to more subagents. Two
+older tests of a question nobody answers were given `nobody stop`, under which
+they still describe what happens; one of them also expects the settings line's
+new wording. The test helper that stands for a disk with one ledger now ignores
+writes to other files, as its comment always said. Nothing here has been run
+with no screen: whether a summary can be asked for in `claude -p` is not known.
 
 ## 4. Known gaps in automated coverage
 

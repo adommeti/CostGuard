@@ -2140,6 +2140,13 @@ function sayAlone($: EngineInterface, c: Config, text: string): void {
 }
 
 /**
+ * The task carries on, so the question nobody answered has had its answer. The
+ * mark it left is taken off: a stop that comes later is not to be put down to it.
+ */
+const answeredAlone = ($: EngineInterface, isSame: (x: Active | null) => x is Active) =>
+  update($, active, (x) => (isSame(x) ? { ...x, unanswered: null } : x));
+
+/**
  * Does what the person chose in advance for a limit met with nobody there
  * (`nobody`): the task carries on on Sonnet, or is asked to wrap up, or neither.
  * Says so in one line, and leaves a note where the task goes no further.
@@ -2147,11 +2154,6 @@ function sayAlone($: EngineInterface, c: Config, text: string): void {
  */
 async function actAlone($: EngineInterface, c: Config, at: Alone): Promise<"go" | "stop"> {
   const so = aloneSo(at.waited);
-  if (c.nobody === "sonnet" && at.sonnet) {
-    await at.sonnet.go();
-    sayAlone($, c, `Cost Guard: ${so}, so the task carries on on Sonnet, with ${at.sonnet.more}.`);
-    return "go";
-  }
   // The task as it stands now, which an update is given and a read may not be.
   let now = null as Active | null;
   await update($, active, (x) => {
@@ -2159,9 +2161,17 @@ async function actAlone($: EngineInterface, c: Config, at: Alone): Promise<"go" 
     return x;
   });
   const a = now as Active | null;
-  // A task that has made no request has nowhere it got to: there is nothing to wrap up.
+  // A task that has made no request has nowhere it got to: there is nothing to wrap
+  // up, and it is not given room to start in.
+  const isUnderWay = a !== null && a.sent > 0;
+  if (c.nobody === "sonnet" && at.sonnet && isUnderWay) {
+    await at.sonnet.go();
+    await answeredAlone($, at.isSame);
+    sayAlone($, c, `Cost Guard: ${so}, so the task carries on on Sonnet, with ${at.sonnet.more}.`);
+    return "go";
+  }
   const isWrapping =
-    c.nobody !== "stop" && a !== null && a.sent > 0 && (await wrapUp($, at.stoppedBy, at.isSame));
+    c.nobody !== "stop" && isUnderWay && (await wrapUp($, at.stoppedBy, at.isSame));
   const did = `${so}, so the task was ${isWrapping ? "asked to wrap up" : "stopped"}`;
   const note = a && at.isSame(a) ? await handOff($, c, a, at.limit, did) : null;
   sayAlone($, c, `Cost Guard: ${did}.${note ? ` A note is in ${note}.` : ""}`);
@@ -2411,10 +2421,11 @@ async function resolveGate(
       "Budget",
       "tell",
     );
-    const left = await alone(
-      ans,
-      `the ${m(v.budget)} ${name} budget${v.project ? ` for ${projectName(v.project)}` : ""}`,
-    );
+    // With `prompts` off the note names no folder, and so not the one a budget is for.
+    const whose = !v.project
+      ? ""
+      : ` for ${(await keepsPrompts($)) ? projectName(v.project) : "this project"}`;
+    const left = await alone(ans, `the ${m(v.budget)} ${name} budget${whose}`);
     if (left) return left;
     if (ans?.id !== "carry")
       return stop(
@@ -2735,7 +2746,7 @@ async function fanOutOne($: EngineInterface): Promise<FanOut> {
         : { isCounted: false, turnId: a.turnId };
     if (a.isFanOutShut)
       return {
-        deny: `Cost Guard: this task may start no more subagents. It has started ${n}, and ${a.unanswered != null ? "there was nobody to ask whether it may start more" : "the person chose to allow no more for this task"}. Carry on with those already started, or do the work in the main chat.`,
+        deny: `Cost Guard: this task may start no more subagents. It has started ${n}, and no more are allowed for this task. Carry on with those already started, or do the work in the main chat.`,
       };
     const isSame = (x: Active | null): x is Active => x !== null && x.turnId === a.turnId;
     const c = await loadConfig($);
@@ -2768,7 +2779,9 @@ async function fanOutOne($: EngineInterface): Promise<FanOut> {
           isSame(x) && !x.isStopped ? { ...x, isStopped: true, stoppedBy: "agents" as const } : x,
         );
       } else {
-        await update($, active, (x) => (isSame(x) ? { ...x, isFanOutShut: true } : x));
+        await update($, active, (x) =>
+          isSame(x) ? { ...x, isFanOutShut: true, unanswered: null } : x,
+        );
         sayAlone(
           $,
           c,
