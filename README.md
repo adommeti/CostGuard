@@ -53,9 +53,27 @@ stop; at a budget, add to it or carry on for today, or stop. The task continues
 in place. An answer at a budget holds in every open session until midnight, so
 the others do not ask again.
 
-A question nobody answers for an hour stops the task, so a session you have
-walked away from is not held for good. "Wrap up" lets a task at its limit say
-where it got to before it stops.
+"Wrap up" lets a task at its limit say where it got to before it stops. A
+question nobody answers for an hour is answered that way for you, so a session
+you have walked away from is not held for good, and a note is left saying where
+the task stopped and how to carry on.
+
+### Scripts, CI and other runs with no screen
+
+In `claude -p` nobody can be asked anything. At a limit Cost Guard asks no
+question and does what you chose in advance:
+
+- `/spend set nobody wrapup` (the default): the task is asked to summarise what
+  is done and what is left, and then stops. That takes up to two more requests.
+- `/spend set nobody sonnet`: a task on Opus or Fable carries on on Sonnet,
+  once, with half its limit again. Otherwise as `wrapup`.
+- `/spend set nobody stop`: the task stops where it stands.
+
+A note goes to `~/.claude/cost-guard/handoff.md` with the limit, what was spent
+and the command to resume. The task limit is $5 unless you change it: set the
+one you want first with `/spend set task <amount>`, or `off`. Claude Code's own
+`--max-budget-usd` is separate, and ends the run when it is reached whatever
+Cost Guard is doing.
 
 ### Hold a session that spends with nobody there
 
@@ -241,8 +259,9 @@ it starts tracking with your next prompt. See
   where the engine says a prompt came from. A prompt sent by a program through a
   channel the engine takes for the keyboard counts as you.
 - **It does not wait in a run with no screen.** In `claude -p` nobody can answer
-  a question, so a task stops at its limit: $5 unless changed. For scripts, set
-  the limit you want first with `/spend set task <amount>`, or `off`.
+  a question, so at a limit a task is asked to wrap up and then stops: at $5
+  unless changed. For scripts, set the limit you want first with
+  `/spend set task <amount>`, or `off`, and see `/spend set nobody`.
 - **It does not follow a moved Claude folder.** Its records and your past chats
   are looked for under `~/.claude`; `CLAUDE_CONFIG_DIR` is not honoured.
 - **It does not share data with a team.** Totals are personal and per machine.

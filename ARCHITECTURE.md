@@ -224,9 +224,21 @@ One more count is held to outside `turn.step`, in the `agent.spawn` hook
 
 When a check fails, the hook awaits a question (`$.ui.ask`). The wait is raced
 against a timer (`$.clock.after`) of `unattendedMin` minutes; if the timer wins,
-the task is stopped as for a dismissed question and marked as unanswered, so the
-turn's last message can say the question no longer does anything (ADR-011). A
-hook's time budget stands still while its question is open.
+the task is marked as unanswered, so the turn's last message can say the
+question no longer does anything (ADR-011). Before asking, `canAsk` reads
+`$.session.surfaces()`: where the session draws on none, as in `claude -p`, the
+question is not asked and the task is marked as unanswered for no minutes.
+
+In both cases `choose` tells a caller that asked to be told, and `actAlone` does
+what `nobody` says (ADR-021): the task carries on on Sonnet where the limit
+offers that and the chat is not on it, or is asked to wrap up where it has made
+a request, or neither, and the caller then stops it. `handOff` writes
+`handoff.md` beside the ledger where the task goes no further. The count of
+subagents is the one limit that cannot ask for a summary, since
+`$.prompt.submit` is refused while a start is being decided: there the task is
+shut to more subagents and carries on. A caller that did not ask to be told, as
+before a task starts, is given null as for a closed question. A hook's time
+budget stands still while its question is open.
 
 "Wrap up" (ADR-012) submits an instruction into the running turn
 (`$.prompt.submit` with `wait: false`), marks the task stopped at its limit, and
@@ -476,6 +488,7 @@ about a profile is written into logic.
 | Plugin store `calib`, `tally`, `tips`, `consent`, `welcomed`, `profilesSaid`, `digestSaid`, `daySaid`, `noticed` | Calibration ratios; feedback counts; tips accepted and declined; consent; welcome shown; the notice that profiles exist shown; the day yesterday's cost was last said on; the week whose notice was last shown; the budget period and plan windows an 80% notice was given for, the day the daily budget's notice was last given, the day last called unusual, whether a key in the shell beside a subscription has been remarked on, and the names of the last twenty models with no price that have been remarked on | Across sessions                                                                                             |
 | `~/.claude/cost-guard/ledger-<year>-<month>.jsonl`                                                               | One row per task, with the first 160 characters of the prompt, in the file for its month. `ledger.jsonl` and `ledger.jsonl.old` are what releases before the monthly files left, and are still read                                                                                                                                                                                                                                                                                                                    | Until the person prunes or deletes it; a month's file past 3 MB is set aside under the month and the moment |
 | `~/.claude/cost-guard/dashboard.html`                                                                            | Last exported dashboard                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                | Overwritten on export                                                                                       |
+| `~/.claude/cost-guard/handoff.md`                                                                                | The last task that met a limit with nobody there: what it was, the limit, what it had spent, what was done and how to carry on. No prompt text or folder with `prompts` off                                                                                                                                                                                                                                                                                                                                            | Until the next such task replaces it                                                                        |
 | `~/.claude/cost-guard/export.json`, `tasks.csv`, `days.csv`                                                      | Last export                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            | Overwritten on export                                                                                       |
 | `~/.claude/cost-guard/prices.json`                                                                               | The person's own prices; written by the person, only read by Cost Guard                                                                                                                                                                                                                                                                                                                                                                                                                                                | Until they delete it                                                                                        |
 

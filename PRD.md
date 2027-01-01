@@ -82,7 +82,7 @@ Team reporting is out of scope (section 8).
   Rows already written are not changed, and the reply says so. A project with a
   budget or a profile of its own keeps its path in the settings.
 - FR-42: A question that holds a task waits 60 minutes for its answer by
-  default. After that the task is stopped as if the question had been dismissed,
+  default. After that what was chosen for when nobody is there is done (FR-76),
   and the person is told. `/spend set unattended <minutes>` changes the wait and
   `off` waits without limit (ADR-011).
 - FR-41: A task can be limited by how many model requests it makes
@@ -368,6 +368,29 @@ Team reporting is out of scope (section 8).
 - FR-75: A model with no known price is remarked on once for each model, and
   `/spend prices` shows the day the list was checked, the prices in use, how
   long this chat's cache is kept, and the models priced by guess.
+
+### 4.19 Nobody there to ask (after 0.9.0)
+
+- FR-76: What is done at a limit when nobody can answer is chosen in advance:
+  `/spend set nobody wrapup` (the default), `sonnet` or `stop`. It covers the
+  task limit, a task's share of the plan limit, the requests and minutes a task
+  may use, and every budget (ADR-021).
+- FR-77: It applies where the session draws on no surface, at once and with no
+  question asked, and where a question has waited `unattended` minutes. A
+  question someone closes is a stop.
+- FR-78: `wrapup` asks the task to say where it got to and then stops it.
+  `sonnet` lets a task whose chat is on Opus or Fable carry on on Sonnet with
+  the room the question would have offered, at the task limit and the plan
+  share, and is `wrapup` otherwise. `stop` stops the task as it stands. A task
+  that has made no request is not started. At the count of subagents, `wrapup`
+  and `sonnet` start no more and let the task carry on.
+- FR-79: Where the task goes no further, a note is written to
+  `~/.claude/cost-guard/handoff.md`: the task, the limit, what was spent, what
+  was done and how to carry on. With `prompts` off it holds no prompt text and
+  no folder.
+- FR-80: With no screen, the question about a lapsed cache is not asked and the
+  request is sent; a task that would be asked about before it starts is not
+  started, and says nobody could be asked.
 
 ## 5. Non-functional requirements
 

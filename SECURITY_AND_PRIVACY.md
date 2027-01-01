@@ -48,6 +48,8 @@ its own.
 - The name of a model with no known price is kept in the plugin store once it
   has been remarked on, the last twenty of them, so that it is said once. A
   model's name is what the provider calls it.
+- It asks the engine which surfaces the session draws on, to tell a run with no
+  screen from one where someone can be asked. Only whether there is one is used.
 - It writes only to its own folder and the plugin store.
 - It runs one process: the operating system's opener for the exported dashboard.
 - It makes no HTTP requests. `plugin.json` declares no network hosts.
@@ -104,12 +106,13 @@ One other call sends prompt text, and it sends old prompts a second time:
 
 ## 5. Data stored locally
 
-| Data                                                       | Location                                                                      | Contains prompt text                         |
-| ---------------------------------------------------------- | ----------------------------------------------------------------------------- | -------------------------------------------- |
-| Settings, totals, history, counters                        | Claude Code's plugin store                                                    | No                                           |
-| Ledger                                                     | `~/.claude/cost-guard/ledger-<year>-<month>.jsonl`, one file a month          | Yes: the first 160 characters of each prompt |
-| Ledgers from before the monthly files, and files set aside | `ledger.jsonl`, `ledger.jsonl.old`, `ledger-<time>.jsonl`, in the same folder | Yes: the same                                |
-| Dashboard                                                  | `~/.claude/cost-guard/dashboard.html`                                         | Yes: the same openings, for recent tasks     |
+| Data                                                       | Location                                                                      | Contains prompt text                                                                                    |
+| ---------------------------------------------------------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Settings, totals, history, counters                        | Claude Code's plugin store                                                    | No                                                                                                      |
+| Ledger                                                     | `~/.claude/cost-guard/ledger-<year>-<month>.jsonl`, one file a month          | Yes: the first 160 characters of each prompt                                                            |
+| Ledgers from before the monthly files, and files set aside | `ledger.jsonl`, `ledger.jsonl.old`, `ledger-<time>.jsonl`, in the same folder | Yes: the same                                                                                           |
+| Dashboard                                                  | `~/.claude/cost-guard/dashboard.html`                                         | Yes: the same openings, for recent tasks                                                                |
+| A note on a task left with nobody there                    | `~/.claude/cost-guard/handoff.md`, replaced each time                         | Yes: the first 160 characters of that task's prompt, and its project folder. Neither with `prompts off` |
 
 The exports (`export.json`, `tasks.csv`) hold the same rows as the ledger. From
 0.5.0 each row also holds the full path of the project folder, which can name a

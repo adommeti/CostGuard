@@ -177,11 +177,15 @@ double a limit, type the amount under Other.
 
 Dismissing the dialog is the same as Stop, and the message that ends the turn
 then says the question was closed without an answer, so that it cannot be
-mistaken for a stop that was chosen. So is leaving it unanswered for the time
-set by `unattended`, 60 minutes by default: a toast says nobody answered, and
-the message that ends the turn says the question went unanswered and that, if it
-is still on the screen, it no longer does anything (ADR-011). Subagents that
-reach a limit together share one question.
+mistaken for a stop that was chosen. Leaving it unanswered for the time set by
+`unattended`, 60 minutes by default, is not: what `nobody` says is then done
+(ADR-021). One toast says it, "Cost Guard: nobody answered for 60 minutes, so
+the task was asked to wrap up. A note is in ...", and the message that ends the
+turn says the question went unanswered and that, if it is still on the screen,
+it no longer does anything (ADR-011). In a run with no screen no question is
+asked: the toast begins "nobody can be asked in this run", and the message that
+ends the turn says "Nobody could be asked: this run has no screen." Subagents
+that reach a limit together share one question.
 
 With `task auto` the limit named in the task question is the task's own, taken
 from its estimate. The question and its options are the same.
