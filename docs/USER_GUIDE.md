@@ -396,6 +396,36 @@ It is rough, and why:
 - The limit is read only once a session has made a request, so a session's first
   task is not asked about.
 
+### Why is my limit going so fast today?
+
+The same readings answer another question. For each day, Cost Guard knows how
+many points of the 5-hour limit your tasks used for each dollar of work. When
+today's figure is half as much again as the middle of your last two weeks, or
+more, `/spend why` and `/spend report` say so:
+
+```
+Today each dollar of work has used about 2.0 times as much of your 5-hour plan
+limit as usual: 2.0 points a dollar against 1.0 over the last two weeks. What
+differs in today's tasks: 50% of the input was new to the prompt cache, against
+a usual 10%; subagents were 60% of the cost, against a usual 10%. These are
+rough figures, from readings in whole percent.
+```
+
+It looks at four things, in this order: how much of the input was new to the
+prompt cache (a lapsed cache, or many fresh chats), how much of the cost was
+subagents', how much went on re-reading long chats, and how much ran on Opus or
+Fable. One is named when its share of today's work is 15 points above its usual
+share.
+
+Where none of them differs, it says so, and that work in another session or on
+another device, or a change in what your plan counts, would look the same. It
+cannot see either of those.
+
+It stays quiet unless there is enough to go by: three tasks and ten points
+today, and five earlier days in the last fourteen that each used five points or
+more. Silence means "not enough on record, or nothing unusual", not "all is
+well".
+
 ### How long a task may run
 
 On a subscription a dollar limit means little, and a task stuck in a loop is

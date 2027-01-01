@@ -781,6 +781,141 @@ export function windowRateOf(samples: readonly Sample[], nowMs: number): number 
   return used.reduce((sum, s) => sum + s.usd, 0) / points;
 }
 
+// ---------------------------------------------------------------- why the plan limit is going fast
+
+// A false alarm is worse than silence, and the limit is read in whole percent: today needs
+// this much on record, and so does each earlier day, before anything is said.
+const DRAIN_DAYS = 14;
+const DRAIN_DAYS_NEEDED = 5;
+const DRAIN_DAY_POINTS = 5;
+const DRAIN_TODAY_POINTS = 10;
+const DRAIN_TODAY_TASKS = 3;
+/** Today is going fast from this many times the usual points for a dollar. */
+const DRAIN_TIMES = 1.5;
+/** A share of today's work that is this much more than usual is named as what differs. */
+const DRAIN_SHARE = 0.15;
+
+/** What a set of tasks used of the plan limit, and what is known of how they were run. */
+type Use = {
+  usd: number;
+  points: number;
+  tasks: number;
+  read: number;
+  fresh: number;
+  /** Dollars of tasks that recorded a breakdown, and of those the part subagents spent. */
+  shared: number;
+  bySubagents: number;
+  reread: number;
+  /** Dollars of tasks that recorded a model, and of those the part on Opus or Fable. */
+  tiered: number;
+  onLargest: number;
+};
+
+function useOf(rows: readonly LedgerRow[]): Use {
+  const u: Use = {
+    usd: 0,
+    points: 0,
+    tasks: 0,
+    read: 0,
+    fresh: 0,
+    shared: 0,
+    bySubagents: 0,
+    reread: 0,
+    tiered: 0,
+    onLargest: 0,
+  };
+  for (const r of rows) {
+    // Only tasks that recorded the limit say anything of it.
+    if (typeof r.win !== "number" || r.win < 0 || !(r.actual > 0)) continue;
+    u.usd += r.actual;
+    u.points += r.win;
+    u.tasks += 1;
+    u.read += r.cacheRead ?? 0;
+    u.fresh += (r.cacheWrite ?? 0) + (r.fresh ?? 0);
+    if (r.subShare !== undefined) {
+      u.shared += r.actual;
+      u.bySubagents += r.actual * r.subShare;
+    }
+    u.reread += r.reread ?? 0;
+    if (r.tier) {
+      u.tiered += r.actual;
+      if (modelOf(r) === "opus" || modelOf(r) === "fable") u.onLargest += r.actual;
+    }
+  }
+  return u;
+}
+
+/**
+ * Why the plan's 5-hour limit is going faster than usual today, in a paragraph;
+ * null where it is not, or where too little is on record to say.
+ *
+ * Today's points of the limit for each dollar of work are set beside the middle
+ * of the same figure over the earlier days of the last two weeks. Where today's
+ * is well above, what differs in today's tasks is named, in the order it most
+ * often explains it: input new to the prompt cache, subagents, re-reading long
+ * chats, and the largest models. Where nothing differs, that is said too: what
+ * happens outside this computer's sessions cannot be seen from here.
+ */
+export function drainOf(rows: readonly LedgerRow[], nowMs: number): string | null {
+  const today = dayOf(nowMs);
+  const now = useOf(rows.filter((r) => r.day === today));
+  if (now.tasks < DRAIN_TODAY_TASKS || now.points < DRAIN_TODAY_POINTS) return null;
+  const earlier = Array.from({ length: DRAIN_DAYS }, (_, i) => dayBefore(nowMs, i + 1));
+  const days = earlier
+    .map((day) => useOf(rows.filter((r) => r.day === day)))
+    .filter((u) => u.points >= DRAIN_DAY_POINTS);
+  if (days.length < DRAIN_DAYS_NEEDED) return null;
+  const rates = days.map((u) => u.points / u.usd).sort((a, b) => a - b);
+  const usual = quantile(rates, 0.5);
+  const rate = now.points / now.usd;
+  // Held to as it stands, and not as it is said to a tenth: 1.47 times is not 1.5. The
+  // hair allowed is for what a computer makes of a sum that is exactly at the mark.
+  const NEAR = 1e-9;
+  if (!(usual > 0) || rate / usual < DRAIN_TIMES - NEAR) return null;
+  const times = rate / usual;
+
+  // What is usual for each share is taken over the same days as the usual rate, all
+  // together: a day too thin to count towards one does not count towards the other.
+  const before = days.reduce((sum, u) => {
+    const all = { ...sum };
+    for (const k of Object.keys(u) as (keyof Use)[]) all[k] += u[k];
+    return all;
+  }, useOf([]));
+  const pct = (n: number) => `${Math.round(n * 100)}%`;
+  const share = (part: number, whole: number) => (whole > 0 ? part / whole : null);
+  const differs = (a: number | null, b: number | null, what: string): string[] =>
+    a !== null && b !== null && a - b >= DRAIN_SHARE - NEAR
+      ? [`${what.replace("{}", pct(a))}, against a usual ${pct(b)}`]
+      : [];
+  const causes = [
+    ...differs(
+      share(now.fresh, now.read + now.fresh),
+      share(before.fresh, before.read + before.fresh),
+      "{} of the input was new to the prompt cache",
+    ),
+    ...differs(
+      share(now.bySubagents, now.shared),
+      share(before.bySubagents, before.shared),
+      "subagents were {} of the cost",
+    ),
+    ...differs(
+      share(now.reread, now.usd),
+      share(before.reread, before.usd),
+      "re-reading long chats was {} of the cost",
+    ),
+    ...differs(
+      share(now.onLargest, now.tiered),
+      share(before.onLargest, before.tiered),
+      "{} of the cost was on Opus or Fable",
+    ),
+  ];
+  const why =
+    causes.length > 0
+      ? `What differs in today's tasks: ${causes.join("; ")}.`
+      : "Nothing in today's tasks explains it: their use of the prompt cache, subagents, chat length and models are much as usual. Work in another session or on another device, or a change in what your plan counts, would look like this.";
+  return `Today each dollar of work has used about ${times.toFixed(1)} times as much of your 5-hour plan limit as usual: ${rate.toFixed(1)} points a dollar against ${usual.toFixed(1)} over the last two weeks. ${why} These are rough figures, from readings in whole percent.`;
+}
+
 // ---------------------------------------------------------------- daily report
 
 export function lastDays(days: Record<string, number>, todayMs: number, count: number): DayCost[] {
@@ -886,6 +1021,8 @@ export function digestOf(
 ): Digest {
   const from = dayBefore(nowMs, 6);
   const to = dayOf(nowMs);
+  // Set beside the two weeks before, so it is worked out from every row given, not the week's alone.
+  const drain = drainOf(rows, nowMs);
   const week = rows.filter((r) => r.day >= from && r.day <= to && r.actual > 0);
   const sum = (list: readonly LedgerRow[]) => list.reduce((s, r) => s + r.actual, 0);
   const total = sum(week);
@@ -1022,5 +1159,6 @@ export function digestOf(
       .sort((a, b) => rank(a.kind) - rank(b.kind) || b.saves - a.saves)
       .slice(0, 3)
       .map((h) => ({ text: h.text, saves: round2(h.saves) })),
+    ...(drain ? { drain } : {}),
   };
 }

@@ -110,6 +110,16 @@ the 5-hour limit, going by what your recent tasks used.
 was probably working while your recent tasks ran; it settles as newer tasks
 replace them.
 
+### "Today each dollar of work has used about N times as much of your 5-hour plan limit"
+
+**Cause:** today's tasks used more of the plan limit, for the same amount of
+work, than your last two weeks' did.
+
+**Fix:** what follows the figures names what differs in today's tasks, and each
+has its remedy: `/compact` or a fresh chat for a long one, fewer or narrower
+subagents, a smaller model for routine work. If it says nothing in the tasks
+explains it, look for another session or device at work, and at `/usage`.
+
 ### This session is paused on every prompt
 
 **Cause:** the daily or longer budget is spent, or the next request would pass

@@ -510,7 +510,21 @@ fits asked nothing; nothing asked off a subscription, with `fit` off, or of a
 moved to a dearer model than it was estimated for still asked about; nothing
 kept where the two readings are of different windows, with a reset time read a
 few seconds apart taken as the same; and a task counted three times over for its
-cost kept as one reading. Eight of the eleven were seen to fail first. The first
+cost kept as one reading.
+
+For a limit that is going fast: a day at the usual rate, and one at 1.4 times
+it, said nothing of; one at 2.0 and at 1.5 times said so with both figures;
+nothing said with two tasks or nine points today, four earlier days, a fifth day
+of four points, days more than two weeks back, or tasks that recorded nothing;
+the usual taken as the middle day; each of the four things that can differ
+named, in order, and one named alone; nothing in the tasks explaining it said
+so; the paragraph in `/spend why`, the report as text and the pane; and the
+points in the last column of the exported tasks. Five of the eight were seen to
+fail first; nine thresholds were then broken in turn and each made a test fail.
+Four more followed a review, each seen to fail first: 1.47 times not rounded up
+to 1.5; the usual shares taken over the days the usual rate is taken over; a
+share exactly fifteen points above its usual named; and nothing said of a plan
+limit off a subscription. Eight of the eleven were seen to fail first. The first
 look before the question repeats tests the question then makes, so breaking it
 alone changes only whether a request waits for the small model, which no test
 here sees. No real subscription's readings have been used. The prompt's origin

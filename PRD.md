@@ -340,6 +340,12 @@ Team reporting is out of scope (section 8).
 - FR-69: A task whose 80% figure is more than what is left of the limit is asked
   about before its first request: start it or cancel. A `/spend` task is not
   asked. `/spend set fit off` turns the question off (ADR-019).
+- FR-70: On a day when each dollar of work has used half as much again of the
+  5-hour limit as the middle of the last two weeks, or more, `/spend why` and
+  the report say so, with the two figures, and name what differs in the day's
+  tasks: input new to the prompt cache, subagents, re-reading long chats, the
+  largest models. Where nothing differs they say that. Nothing is said without
+  three tasks and ten points today and five earlier days of five points or more.
 
 ## 5. Non-functional requirements
 
