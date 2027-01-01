@@ -19,7 +19,7 @@ import {
   SMALL_TASK_EFFORT,
   SUBAGENT_SHARE,
 } from "./guidance";
-import { costOf, isKnown, ratioOf, type RawUsage } from "./pricing";
+import { costOf, guessNameOf, isKnown, ratioOf, type RawUsage } from "./pricing";
 
 // ---------------------------------------------------------------- paths
 
@@ -562,7 +562,9 @@ export async function scanTranscripts(
         if (id) seen.add(id);
         const model = row.message.model ?? "";
         const usd = costOf(model, row.message.usage);
-        if (usd > 0 && model && !isKnown(model)) unknown.add(model);
+        // A guess either way: a model with no price here, or fast mode on one with no fast price.
+        const isFast = row.message.usage.speed === "fast";
+        if (usd > 0 && model && !isKnown(model, isFast)) unknown.add(guessNameOf(model, isFast));
         const day = dayOf(ms);
         days[day] = (days[day] ?? 0) + usd;
         // A subagent's request belongs to the task that was running when it was made.
@@ -642,6 +644,10 @@ export type Hint = {
   since?: string;
   /** The profile in force, which says which mid-sized tasks are routine. */
   profile?: ProfileName;
+  /** What the session pays to write to its prompt cache, as a multiple of the input price. */
+  write?: number;
+  /** A change of effort leaves the chat's prompt cache in use on the chat's model. */
+  isEffortFree?: boolean;
 };
 
 // A person's work and prices change. Estimates draw on this many days of tasks

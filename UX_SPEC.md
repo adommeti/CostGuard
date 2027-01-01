@@ -4,12 +4,12 @@
 
 Cost Guard draws in four places. Each has one job.
 
-| Surface                 | Job                                                                                                       | When it shows                                                                                                                                                                                                                                                   |
-| ----------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Band (above the prompt) | Live status, the feedback question, tips                                                                  | Only when there is something to say                                                                                                                                                                                                                             |
-| Pane (side panel)       | Estimates, reports, settings summary                                                                      | On `/spend` commands                                                                                                                                                                                                                                            |
-| Question dialog         | Pause-and-ask at a limit; before an expensive task; a lapsed cache; setup; a profile; prune and reconcile | When a limit is in the way; before a task where `ask` is set; on `/spend setup`, `learn`, `prune` and `reconcile`                                                                                                                                               |
-| Toast                   | One-line notices                                                                                          | Welcome, that profiles exist, an API key beside a subscription, a notice share of a budget, 80% of a plan window, an unusual day, a finished costly task, last week's total or yesterday's, a `prices.json` that cannot be read, a line that could not be saved |
+| Surface                 | Job                                                                                                       | When it shows                                                                                                                                                                                                                                                                                |
+| ----------------------- | --------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Band (above the prompt) | Live status, the feedback question, tips                                                                  | Only when there is something to say                                                                                                                                                                                                                                                          |
+| Pane (side panel)       | Estimates, reports, settings summary                                                                      | On `/spend` commands                                                                                                                                                                                                                                                                         |
+| Question dialog         | Pause-and-ask at a limit; before an expensive task; a lapsed cache; setup; a profile; prune and reconcile | When a limit is in the way; before a task where `ask` is set; on `/spend setup`, `learn`, `prune` and `reconcile`                                                                                                                                                                            |
+| Toast                   | One-line notices                                                                                          | Welcome, that profiles exist, an API key beside a subscription, a notice share of a budget, 80% of a plan window, an unusual day, a finished costly task, last week's total or yesterday's, a `prices.json` that cannot be read, a model with no known price, a line that could not be saved |
 
 ## 2. The band
 
@@ -272,6 +272,19 @@ is there to answer one (ADR-017).
 Each of these is dismissed without change: nothing is removed, corrected or set
 unless an option is picked.
 
+### 4.4 `/spend prices`: text, no question
+
+A reply of plain lines, in the chat and nowhere else: the day the list was
+checked; one line for the current model of each family, cheapest first, as "Opus
+5.6: $4 in, $20 out, $0.20 read from the cache. In fast mode: $8, $40, $0.40.";
+what a write to the cache costs; "This chat's prompt cache is kept for an hour
+after each request, as Claude Code reports it." where it does; "Priced by guess,
+as Sonnet 5.6: ..." and "Priced at the standard rate, with no fast-mode price
+known: ...", each where there is one to name, or "No model seen so far is priced
+by guess."; a line on the person's own `prices.json` where there is one; and how
+to add a price. Prices here are list prices, written without the two decimals of
+section 5 where they are whole dollars.
+
 ## 5. Wording
 
 - Money is always `$0.00`, two decimals. On a subscription basis it is `≈$0.00`,
@@ -295,6 +308,12 @@ unless an option is picked.
    and not at all for a week with nothing spent.
 7. A person who is typing is never asked or told anything about the away limit.
    It speaks only when a session is held, and once more when they are back.
+8. A model with no known price is remarked on once for each model, on the
+   machine and not once a session: "Cost Guard has no price for <model>, so what
+   it costs is priced as Sonnet 5.6: a guess. /spend prices shows the prices in
+   use and how to add one."
+9. The question about a lapsed cache is not asked while Claude Code reports the
+   cache as warm, nor where it gives no count of what would be written again.
 
 ## 7. Theme
 

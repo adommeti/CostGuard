@@ -347,6 +347,28 @@ Team reporting is out of scope (section 8).
   largest models. Where nothing differs they say that. Nothing is said without
   three tasks and ten points today and five earlier days of five points or more.
 
+### 4.18 Prices that follow the session (after 0.9.0)
+
+- FR-71: The question about a lapsed prompt cache (FR-46) goes by Claude Code's
+  own reading of the main chat's cache where the session gives one: nothing is
+  asked while it is warm or where no count of what would be written again is
+  given, and the count is priced at the lifetime the reading names. Where the
+  session gives none, Cost Guard goes by its own count (ADR-020).
+- FR-72: A write to the prompt cache is priced at the lifetime it was written
+  for, a quarter over the input price for five minutes and twice it for an hour:
+  in the note after a lapse, in what a task's cache writes cost, and in what
+  carrying a chat on under another model costs.
+- FR-73: On Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5 and later, a change of
+  effort is taken to cost nothing of the cache, and the lower-effort tip and
+  rule are not held back by the length of the chat.
+- FR-74: A request a transcript marks as made in fast mode is priced at the
+  model's fast-mode rate. Where that version of the model has none here, it is
+  priced at its standard rate and named as a guess, apart from the models that
+  have no price at all.
+- FR-75: A model with no known price is remarked on once for each model, and
+  `/spend prices` shows the day the list was checked, the prices in use, how
+  long this chat's cache is kept, and the models priced by guess.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent: the

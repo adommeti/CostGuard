@@ -41,6 +41,13 @@ its own.
   repository and runs no `git` command. With `prompts` off it reads neither, nor
   where that setting cannot be read. A file at either name that is larger than a
   line of text should be is not read.
+- It reads the session's own reading of the main chat's prompt cache, from the
+  same call that gives the session's cost: whether it is warm, how long it is
+  kept and how many tokens the next request would write again. Numbers only;
+  nothing of the chat.
+- The name of a model with no known price is kept in the plugin store once it
+  has been remarked on, the last twenty of them, so that it is said once. A
+  model's name is what the provider calls it.
 - It writes only to its own folder and the plugin store.
 - It runs one process: the operating system's opener for the exported dashboard.
 - It makes no HTTP requests. `plugin.json` declares no network hosts.
@@ -89,9 +96,11 @@ One other call sends prompt text, and it sends old prompts a second time:
   tracked itself is kept; it holds no prompt text.
 - Scope: transcripts modified in the last 30 days, at most 600 files (the chats
   used most recently, with their subagents' files), the last 4 MB of each.
-- Kept: the kind, model family, cost and day of each task. Prompt text is used
-  in memory to classify the task, and to propose a profile if that is asked for
-  (section 3), and is not stored.
+- Read from each response in them: its model, its token counts and whether it
+  was made in fast mode, to price it.
+- Kept: the kind, model family, cost and day of each task, and the names of
+  models priced by guess. Prompt text is used in memory to classify the task,
+  and to propose a profile if that is asked for (section 3), and is not stored.
 
 ## 5. Data stored locally
 

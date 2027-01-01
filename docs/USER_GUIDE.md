@@ -453,12 +453,34 @@ If you have negotiated rates, or use a model newer than this release, put a
 ```
 
 Figures are dollars per million tokens. A name matches any model id that
-contains it. The file is read when a session starts. It affects everything Cost
+contains it, in fast mode as at standard speed. The file is read when a session
+starts, and again each time you run `/spend prices`. It affects everything Cost
 Guard prices itself: past chats, the chat-length part of an estimate, cache
 figures, the Sonnet and effort tips, the cache question and the shares in
 `/spend why`. Live cost still comes from Claude Code. The file is looked for
-under your home folder: `CLAUDE_CONFIG_DIR` is not honoured. The report names
-any model that was priced as a guess.
+under your home folder: `CLAUDE_CONFIG_DIR` is not honoured.
+
+### The prices in use
+
+`/spend prices` shows what Cost Guard prices with:
+
+- the day its price list was last checked against the vendor's;
+- the current model of each family: input, output and a read from the prompt
+  cache, with fast mode and the price for a long prompt where a model has them;
+- what a write to the cache costs: 1.25 times the input price where it is kept
+  five minutes, twice where it is kept an hour;
+- how long this chat's cache is kept, as Claude Code reports it. That is an hour
+  on a subscription within your plan's usage, and five minutes on usage credits
+  past it, an API key or a cloud provider, unless you have set it;
+- every model priced by guess, in this session or in your past chats;
+- your own `prices.json`, where there is one, and whether it could be read.
+
+A model the list does not have is priced as Sonnet 5.6, which is a guess. The
+first time such a model answers, one line says so. It is said once for each
+model, and the report and `/spend prices` go on naming it. Add the model to
+`prices.json` and the guess is gone. Fast mode on a model with no fast price
+here is priced at that model's standard rate. The report names it as "model in
+fast mode", and `/spend prices` lists it on a line of its own.
 
 ## Estimates and how they learn
 
@@ -508,6 +530,17 @@ any model that was priced as a guess.
 For an ordinary prompt, the Sonnet and effort tips show only for a task
 estimated at the `alert` amount ($1) or more, and only with `sizing` on. A
 `/spend <task>` offers Sonnet whatever the estimate.
+
+The effort tips cost nothing to take on Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku
+5.5 and later: the new level applies from the next message and the chat is still
+read from the prompt cache. On an earlier model each effort level has a cache of
+its own, so a change writes the whole chat again, and there the tip is made only
+where that would be a small part of the task.
+
+The question about a lapsed cache goes by Claude Code's own reading of the
+chat's cache: whether it is still warm, how long it is kept, and how much the
+next message would write again. Nothing is asked after `/compact`, when the chat
+that would be written is a new and shorter one.
 
 A kind of tip you decline three times and never accept stops appearing.
 `/spend tips` lists the kinds (`model`, `effort`, `rewrite`, and the two notes
@@ -682,6 +715,7 @@ be shares of only part of the task.
 | `/spend setup`                      | How you pay, default task limit, daily and longer budgets                         |
 | `/spend set <name> <value>`         | Change one setting                                                                |
 | `/spend why`                        | Where the last finished task's money went                                         |
+| `/spend prices`                     | The prices in use, this chat's cache lifetime, and any model priced by guess      |
 | `/spend tips`                       | Each kind of tip; `off <kind>` stops one, `reset <kind>` brings it back           |
 | `/spend rules`                      | What is done without asking; `on <kind>` and `off <kind>` change it               |
 | `/spend profile`                    | The profile in force; a name changes it, `here` for this project alone            |
@@ -777,14 +811,16 @@ in the version you have.
   reply, so a chat left there pays for that on every small turn.
 - **A long chat.** Every request reads the whole chat again. Read from the
   prompt cache that is cheap, but it is paid at every step. After a pause longer
-  than the cache lasts, five minutes by default, the chat is written to the
-  cache again at more than the full input price. `/compact`, or a fresh chat for
-  a new topic, cuts both.
+  than the cache lasts, the chat is written to the cache again at more than the
+  full input price. The cache lasts an hour on a subscription within your plan's
+  usage and five minutes otherwise; `/spend prices` says which this chat has.
+  `/compact`, or a fresh chat for a new topic, cuts both.
 - **Switching part-way.** A change of model makes the new model read the whole
-  chat afresh, and a change of effort can cost the cache in the same way. On a
-  short chat that is small change. On a long one it can cost more than the
-  cheaper setting saves, which is why Cost Guard prices a switch before it
-  suggests one. The cheapest moment to change either is the start of a chat.
+  chat afresh. So does turning fast mode on or off, and, on models before Fable
+  5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5, a change of effort. On a short chat
+  that is small change. On a long one it can cost more than the cheaper setting
+  saves, which is why Cost Guard prices a switch before it suggests one. The
+  cheapest moment to change either is the start of a chat.
 - **Subagents.** Each subagent starts with nothing cached and builds a context
   of its own, so a few of them can cost more than the main chat. `/spend why`
   gives their share of a task. Cost Guard keeps them off the largest models

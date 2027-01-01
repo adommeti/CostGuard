@@ -182,6 +182,46 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 Merged since 0.9.0 and not yet in a tagged version.
 
+- **Changed: the question about a lapsed cache goes by Claude Code's own
+  clock.** Claude Code now reports whether the chat's prompt cache is warm, how
+  long it is kept and how much the next request would write to it again, and
+  Cost Guard asks from that. **On a subscription, where the cache is kept an
+  hour, the question now comes after an hour and not after five minutes**, and
+  gives the dearer hour-long figure. A cache that something renewed while you
+  were away is not asked about, and nor is a chat that was compacted meanwhile.
+  Where Claude Code reports nothing, Cost Guard counts for itself as before
+  (ADR-020).
+
+- **Changed: the lower-effort tip is made on long chats on the current models.**
+  From Fable 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5 on, a change of effort
+  keeps the prompt cache, so the tip and the standing rule for effort are no
+  longer held back by the length of the chat. On earlier models they are held
+  back as before.
+
+- **New: `/spend prices`, and a model with no known price is said once.** The
+  command shows the day the price list was last checked, the current models'
+  prices with fast mode, what a write to the cache costs, how long this chat's
+  cache is kept, and every model priced by guess. The first time a model with no
+  price answers, one line says it is priced as Sonnet 5.6 and points there. It
+  is said once for each model, not once a session.
+
+- **Changed: fast mode is priced at its own rates in past chats.** Fable 5.2,
+  Opus 5.6, Opus 5.5 and Opus 5 in fast mode cost twice their standard prices,
+  and a request a transcript marks as fast is now priced so. `/spend learn`
+  reads past chats again. Live spend was already right. Fast mode on another
+  model is priced at the standard rate and listed as a guess.
+
+- **Changed: a write to the cache is priced at the lifetime it was written
+  for.** The note after a lapse, "writing it cost" in the report, and what a
+  move to Sonnet is said to cost each assumed the five-minute rate, a quarter
+  over the input price. A write kept an hour costs twice the input price and is
+  now counted so. On a session that caches for an hour, Sonnet is therefore
+  offered on shorter chats than before. Earlier tasks in the ledger keep the
+  figure they were logged with.
+
+- The price list was checked against the vendor's page on 2027-01-01 and is
+  unchanged.
+
 - **New, on a subscription: why the limit is going fast today.** When each
   dollar of work has used half as much again of the 5-hour limit as it usually
   does, `/spend why` and the report say so, and name what differs in today's

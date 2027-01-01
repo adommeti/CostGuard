@@ -4,7 +4,7 @@
 // and draws a themed band and dashboard. Every figure is a local estimate.
 
 import { atom, read, update } from "claude-code";
-import type { EngineInterface, Register } from "claude-code";
+import type { EngineInterface, Register, SessionPromptCache } from "claude-code";
 
 import type {
   Active,
@@ -13,6 +13,7 @@ import type {
   Config,
   DayCost,
   Gate,
+  Last,
   LedgerRow,
   Nudge,
   Offer,
@@ -109,15 +110,25 @@ import { drainOf } from "./history";
 import { digestOf, isRoutine, projectName } from "./history";
 import {
   costOf,
+  currentPrices,
+  effortKeepsCache,
+  FALLBACK_NAME,
   familyPriceOf,
+  guessModelOf,
   isCustom,
+  isFastGuess,
   isKnown,
+  isStillGuess,
   loadPrices,
+  ownNames,
   priceOf,
   ratioOf,
   switchCostOf,
   TABLE_DATE,
+  WRITE_1H,
+  WRITE_5M,
 } from "./pricing";
+import type { Price } from "./pricing";
 import type { Hint } from "./history";
 
 const PANE = "cost-guard";
@@ -159,6 +170,7 @@ const HELP = [
   "  /spend away <amount>      what this session may spend with nobody typing before it is held (or off);",
   "                            /spend set away <amount> does the same for every session",
   "  /spend why                where the last task's money went",
+  "  /spend prices             the prices in use, and any model priced by guess",
   "  /spend tips               each kind of tip, and: off <kind>, reset <kind>",
   "  /spend rules              what is done without asking, and: on <kind>, off <kind>",
   "  /spend profile            the profile in force and what it sets, and: daily, developer,",
@@ -724,6 +736,14 @@ async function tipsCommand($: EngineInterface, verb?: string, name?: string): Pr
     : `Tips of the kind "${found.kind}" (${found.what}) will be shown again, with their counts cleared.`;
 }
 
+/**
+ * What this session pays to write a token to its prompt cache, as a multiple of
+ * the input price: by the lifetimes its last writes named, which follow how the
+ * session is billed, and at the five-minute rate where none has named one.
+ */
+const writeOf = (l: Last | null | undefined): number =>
+  l?.fiveShare == null ? WRITE_5M : l.fiveShare * WRITE_5M + (1 - l.fiveShare) * WRITE_1H;
+
 /** Sonnet's likely cost for a routine task that would run on Opus or Fable; null when there is no case for it. */
 function cheaperFor(
   o: Pick<Offer, "kind" | "size" | "p50">,
@@ -731,12 +751,14 @@ function cheaperFor(
   ctx = 0,
   mult = 1,
   profile: ProfileName = "daily",
+  write = WRITE_5M,
 ): { model: string; p50: number; reread: number } | null {
   const ratio = tier === "opus" || tier === "fable" ? ratioOf(tier, "sonnet") : 1;
   if (ratio <= 1 || !tier || !isRoutine(o.kind, o.size, profile)) return null;
-  // A chat already under way is read again in full by the new model, once. On a
-  // long chat that can cost more than the cheaper model saves.
-  const reread = round2(switchCostOf(ctx, tier, "sonnet") * mult);
+  // A chat already under way is read again in full by the new model, once, and written
+  // to its cache for as long as this session keeps one. On a long chat that can cost
+  // more than the cheaper model saves.
+  const reread = round2(switchCostOf(ctx, tier, "sonnet", write) * mult);
   const p50 = Math.max(0.01, round2(o.p50 / ratio + reread));
   return p50 < o.p50 ? { model: "sonnet", p50, reread } : null;
 }
@@ -761,8 +783,9 @@ async function recheckTip(
   const t = await read($, tip);
   if (!t || t.isInfo || t.turnId !== task.turnId) return;
   const tier = tierOf(model);
+  const l = await read($, last);
   if (t.kind === "model") {
-    const alt = cheaperFor(task, tier, chat, multOf(c), task.profile);
+    const alt = cheaperFor(task, tier, chat, multOf(c), task.profile, writeOf(l));
     await update($, tip, (x) =>
       x && x.turnId === task.turnId && x.kind === "model"
         ? alt
@@ -770,8 +793,8 @@ async function recheckTip(
           : null
         : x,
     );
-  } else if (t.kind === "effort" && tier) {
-    const rewrite = switchCostOf(chat, tier, tier) * multOf(c);
+  } else if (t.kind === "effort" && tier && !effortKeepsCache(l?.priced ?? model)) {
+    const rewrite = switchCostOf(chat, tier, tier, writeOf(l)) * multOf(c);
     if (rewrite > task.p50 * EFFORT_SWITCH_SHARE)
       await update($, tip, (x) =>
         x && x.turnId === task.turnId && x.kind === "effort" ? null : x,
@@ -871,6 +894,8 @@ async function hintOf($: EngineInterface): Promise<Hint> {
     ctx: l?.ctx ?? 0,
     mult: multOf(c),
     reread: l ? rereadOf(l.model, l.ctx, c) : 0,
+    write: writeOf(l),
+    isEffortFree: effortKeepsCache(l?.priced ?? model),
     since: recentSince(await $.clock.now()),
     profile: await profileNow($, c),
   };
@@ -940,7 +965,9 @@ async function reoffer($: EngineInterface, o: Offer): Promise<Offer> {
     kind: o.kind,
     size: o.size,
   });
-  const alt = o.alt ? cheaperFor(again, hint.tier, hint.ctx, hint.mult, hint.profile) : null;
+  const alt = o.alt
+    ? cheaperFor(again, hint.tier, hint.ctx, hint.mult, hint.profile, hint.write)
+    : null;
   const share = await windowShareOf(
     $,
     await loadConfig($),
@@ -1002,11 +1029,15 @@ async function resize(
   const c = await loadConfig($);
   if (!c.tips) return sized;
   const m = fmt(c);
-  const alt = cheaperFor(o, hint.tier, hint.ctx, multOf(c), hint.profile);
+  const alt = cheaperFor(o, hint.tier, hint.ctx, multOf(c), hint.profile, hint.write);
   const lower = lowerEffortFor(o.size, hint.effort);
-  // A change of effort can cost the prompt cache, and the chat is then written to it again.
-  // It is suggested only where that would be a small part of the task.
-  const rewrite = hint.tier ? switchCostOf(hint.ctx ?? 0, hint.tier, hint.tier) * multOf(c) : 0;
+  // On a model with a cache for each effort level, a change of effort costs the prompt
+  // cache, and the chat is then written to it again. It is suggested only where that
+  // would be a small part of the task. On a model that keeps its cache, it costs nothing.
+  const rewrite =
+    hint.tier && !hint.isEffortFree
+      ? switchCostOf(hint.ctx ?? 0, hint.tier, hint.tier, hint.write) * multOf(c)
+      : 0;
   const isLowerWorthIt = lower !== null && rewrite <= o.p50 * EFFORT_SWITCH_SHARE;
 
   // A standing rule acts where the tip would have been offered, on an ordinary prompt
@@ -2232,6 +2263,37 @@ async function resolveGate(
 const LAPSE_CTX = 60_000;
 
 /**
+ * How much of the chat the next request would write to the prompt cache again,
+ * in tokens kept five minutes and tokens kept an hour; null where the cache is
+ * still good, or there is too little to write to be worth a question.
+ *
+ * Claude Code's own reading of the cache decides where there is one: it knows
+ * how long this session's cache is kept, which follows how the session is
+ * billed, and of anything that renewed or emptied it unseen. Where it gives
+ * none, Cost Guard goes by the time since the last request and the lifetimes
+ * that request's writes named.
+ */
+function lapsedOf(
+  l: Last,
+  cache: SessionPromptCache | undefined,
+  idle: number,
+): { five: number; hour: number } | null {
+  if (cache) {
+    // With no count, the chat has been made shorter since the last request: what
+    // that request read and wrote says nothing of what the next would.
+    const tokens = cache.recacheTokens;
+    if (cache.isWarm || tokens === undefined || tokens < LAPSE_CTX) return null;
+    return cache.ttl === "1h" ? { five: 0, hour: tokens } : { five: tokens, hour: 0 };
+  }
+  if (l.fiveShare === null || l.ctx < LAPSE_CTX) return null;
+  // A session can cache part of a chat for five minutes and part for an hour. Each part
+  // lapses in its own time, and is taken to be the share the last writes had of each.
+  const five = idle > 5 * 60_000 ? l.cached * l.fiveShare : 0;
+  const hour = idle > 60 * 60_000 ? l.cached * (1 - l.fiveShare) : 0;
+  return five + hour > 0 ? { five, hour } : null;
+}
+
+/**
  * Before a request from the main chat: if the chat's prompt cache has lapsed
  * since the last one came back, this one pays to write the chat to it again.
  * Where that comes to the band's amount or more, the person is asked first,
@@ -2249,18 +2311,17 @@ async function lapseCheck(
   // A task that is wrapping up has its last requests whatever they cost: they were asked for.
   if (!c.tips || !a || a.turnId !== turnId || a.isStopped || a.wrapUp > 0) return "go";
   const l = await read($, last);
-  if (!l || l.at === null || l.fiveShare === null || !l.priced || l.ctx < LAPSE_CTX) return "go";
+  if (!l || l.at === null || !l.priced || !isKnown(l.priced)) return "go";
   const idle = (await $.clock.now()) - l.at;
-  if (!isKnown(l.priced)) return "go";
-  // A session can cache part of a chat for five minutes and part for an hour. Each part
-  // lapses in its own time, and is taken to be the share the last writes had of each.
-  const five = idle > 5 * 60_000 ? l.cached * l.fiveShare : 0;
-  const hour = idle > 60 * 60_000 ? l.cached * (1 - l.fiveShare) : 0;
+  const lost = lapsedOf(l, (await $.session.usage().catch(() => undefined))?.promptCache, idle);
+  if (!lost) return "go";
+  const { five, hour } = lost;
   // Written again where it would have been read: at a quarter over the input price for
   // the five-minute cache, and at twice it for the hour-long one.
   const rate = priceOf(l.priced, l.ctx);
   const extra =
-    ((five * (rate.input * 1.25 - rate.cacheRead) + hour * (rate.input * 2 - rate.cacheRead)) *
+    ((five * (rate.input * WRITE_5M - rate.cacheRead) +
+      hour * (rate.input * WRITE_1H - rate.cacheRead)) *
       multOf(c)) /
     1_000_000;
   if (extra < c.alertUsd || (await isMuted($, "cache"))) return "go";
@@ -2383,7 +2444,7 @@ async function askFirst(
   const alt =
     // A standing rule has already put the task on Sonnet: there is nothing cheaper to offer.
     c.tips && !handed && !(await isMuted($, "model"))
-      ? cheaperFor(a, tierOf(model), chat, multOf(c), a.profile)
+      ? cheaperFor(a, tierOf(model), chat, multOf(c), a.profile, writeOf(await read($, last)))
       : null;
   // The question makes the Sonnet offer itself: the band must not make it a second time.
   // A note that a rule has acted is not an offer, and stays, with its way back.
@@ -2569,6 +2630,8 @@ type Noticed = {
   unusual?: string;
   /** A key in the shell beside a subscription has been remarked on, and is still there. */
   key?: true;
+  /** The models with no known price that have been remarked on, latest last. */
+  models?: string[];
 };
 
 /** The highest of the chosen shares a budget has reached, while it is still short of the budget; 0 for none. */
@@ -2609,6 +2672,83 @@ async function claimNotice(
     if (kept.isSet) return true;
   }
   return false;
+}
+
+/** How many models priced by guess are remembered as remarked on. */
+const GUESSES_KEPT = 20;
+
+/**
+ * A model with no price here is priced as another, which is a guess. That is
+ * said once for each such model, in whichever session meets it first.
+ */
+async function guessNote($: EngineInterface, model: string): Promise<void> {
+  const name = model.slice(0, 80);
+  const isNew = await claimNotice(
+    $,
+    (seen) => !(seen.models ?? []).includes(name),
+    (seen) => ({ ...seen, models: [...(seen.models ?? []), name].slice(-GUESSES_KEPT) }),
+  );
+  if (isNew)
+    $.ui.toast(
+      `Cost Guard has no price for ${name}, so what it costs is priced as ${FALLBACK_NAME}: a guess. /spend prices shows the prices in use and how to add one.`,
+    );
+}
+
+/** A price in dollars: "$4", "$0.20", and to a tenth of a cent where it has one. */
+const rateText = (n: number): string =>
+  Number.isInteger(n)
+    ? `$${n}`
+    : `$${n.toFixed(Math.abs(n * 100 - Math.round(n * 100)) < 1e-9 ? 2 : 3)}`;
+
+/** "/spend prices": the prices in use, how long this chat's cache is kept, and what is priced by guess. */
+async function pricesCommand($: EngineInterface): Promise<string> {
+  const dir = await dataDir($).catch(() => null);
+  // Read afresh: a file changed since the session began is the one in use from here on.
+  const file = dir
+    ? await loadPrices($, `${dir}/prices.json`).catch(() => "none" as const)
+    : "none";
+  const three = (p: Price) =>
+    `${rateText(p.input)}, ${rateText(p.output)}, ${rateText(p.cacheRead)}`;
+  const rows = currentPrices().map(
+    (r) =>
+      `  ${r.name}: ${rateText(r.price.input)} in, ${rateText(r.price.output)} out, ${rateText(r.price.cacheRead)} read from the cache.` +
+      (r.fast ? ` In fast mode: ${three(r.fast)}.` : "") +
+      (r.long
+        ? ` For a prompt over ${Math.round(r.long.over / 1000)}k tokens: ${three(r.long.price)}.`
+        : ""),
+  );
+  const ttl = (await $.session.usage().catch(() => undefined))?.promptCache?.ttl;
+  const seen = (await $.store.get("noticed").catch(() => undefined)) as Noticed | undefined;
+  const past = (await consentOf($)) === "yes" ? ((await loadHistory($))?.unknown ?? []) : [];
+  // A model given a price since it was listed is a guess no longer.
+  const guessed = [...new Set([...(seen?.models ?? []), ...past])].filter(isStillGuess);
+  const unknown = guessed.filter((m) => !isFastGuess(m));
+  const fast = guessed.filter(isFastGuess);
+  return [
+    `Cost Guard's prices for the current models, in US dollars per million tokens, as checked on ${TABLE_DATE}. Earlier models are priced too.`,
+    ...rows,
+    `Writing to the prompt cache costs ${WRITE_5M} times the input price where it is kept five minutes, and ${WRITE_1H} times where it is kept an hour.`,
+    ...(ttl
+      ? [
+          `This chat's prompt cache is kept for ${ttl === "1h" ? "an hour" : "five minutes"} after each request, as Claude Code reports it.`,
+        ]
+      : []),
+    ...(guessed.length === 0 ? ["No model seen so far is priced by guess."] : []),
+    // Two kinds of guess: a model with no price at all, and one with none for fast mode.
+    ...(unknown.length > 0 ? [`Priced by guess, as ${FALLBACK_NAME}: ${unknown.join(", ")}.`] : []),
+    ...(fast.length > 0
+      ? [
+          `Priced at the standard rate, with no fast-mode price known: ${fast.map(guessModelOf).join(", ")}.`,
+        ]
+      : []),
+    ...(file === "bad"
+      ? ["Your prices.json could not be read, so the built-in prices are used."]
+      : isCustom()
+        ? [`Your prices.json sets the price of: ${ownNames().join(", ")}.`]
+        : []),
+    `To correct a price or add a model, put a prices.json in ${dir ?? "Cost Guard's folder"}: { "models": { "opus-5-6": { "input": 4, "output": 20, "cacheRead": 0.2 } } }. A name matches any model id that holds it, at either speed.`,
+    "All figures are estimates; your bill is the authority.",
+  ].join("\n");
 }
 
 /** What is said where the plan is a subscription and the shell has an API key set. It names the variable, and never what it holds. */
@@ -2759,7 +2899,8 @@ async function buildReport($: EngineInterface, given?: Config): Promise<Report> 
   const usage = await $.session.usage().catch(() => undefined);
   const project = await projectOf($);
   const unpriced = [
-    ...((hasConsent ? (await loadHistory($))?.unknown : undefined) ?? []),
+    // A model given a price since it was listed is a guess no longer.
+    ...((hasConsent ? (await loadHistory($))?.unknown : undefined) ?? []).filter(isStillGuess),
     ...(usage?.cost?.hasUnknownPrice ? ["a model used in this session"] : []),
   ];
   return {
@@ -3743,6 +3884,8 @@ export const register: Register = (on, options) => {
     // "/spend prune 90". More words after "prune" are a task.
     const prune = /^prune(?:\s+(\S+))?$/i.exec(args);
     if (prune) return say(await pruneCommand($, prune[1]));
+    // "/spend prices". More words after "prices" are a task.
+    if (/^prices$/i.test(args)) return say(await pricesCommand($));
     // "/spend rules", or one turned on or off. Other words after "rules" are a task.
     const rules = /^rules(?:\s+(on|off)\s+(model|effort))?$/i.exec(args);
     if (rules) return say(await rulesCommand($, rules[1]?.toLowerCase(), rules[2]?.toLowerCase()));
@@ -3774,7 +3917,7 @@ export const register: Register = (on, options) => {
     });
     offer = { ...offer, isVague: sized?.isVague ?? false };
     if (c.tips) {
-      const alt = cheaperFor(offer, hint.tier, hint.ctx, multOf(c), hint.profile);
+      const alt = cheaperFor(offer, hint.tier, hint.ctx, multOf(c), hint.profile, hint.write);
       if (alt && !(await isMuted($, "model"))) offer = { ...offer, alt };
       if (sized?.isVague && !(await isMuted($, "rewrite"))) {
         const rewrite = await rewriteOf($, text);
@@ -4151,6 +4294,14 @@ export const register: Register = (on, options) => {
       // A switch that has not been taken yet is priced again for the chat as it now is.
       if (a && !a.model && !a.effortTo) await recheckTip($, c, a, e.model, chat);
     }
+    // A reply that names no model, or that nothing was spent on, was priced as nothing.
+    if (
+      result.usage &&
+      result.usage.model &&
+      !isKnown(result.usage.model) &&
+      costOf(result.usage.model, result.usage) > 0
+    )
+      await guessNote($, result.usage.model);
     const task = a;
     if (task) {
       const after = await spentOf($, c, task);
@@ -4177,8 +4328,13 @@ export const register: Register = (on, options) => {
       const read = all?.cache_read_input_tokens ?? 0;
       const written = all?.cache_creation_input_tokens ?? 0;
       const saved = known ? read * Math.max(0, known.input - known.cacheRead) * each : 0;
-      // A cache write costs a quarter more than plain input at the usual five-minute lifetime.
-      const premium = known ? written * known.input * 0.25 * each : 0;
+      // What a write to the cache costs over plain input: a quarter of the input price
+      // where it is kept five minutes, and the whole of it again where it is kept an hour.
+      // A write that names no lifetime is counted as five minutes, as /cost counts it.
+      const anHour = Math.min(written, all?.ephemeral_1h_input_tokens ?? 0);
+      const premium = known
+        ? ((written - anHour) * (WRITE_5M - 1) + anHour * (WRITE_1H - 1)) * known.input * each
+        : 0;
       // What this request would cost by its tokens. Only ever used as a share of the task.
       const rough = all ? costOf(all.model, all) : 0;
       const isSub = e.agentId !== undefined;
@@ -4234,12 +4390,20 @@ export const register: Register = (on, options) => {
         lapse !== "asked" &&
         !task.model &&
         e.messageCount > 6 &&
-        ctx >= 60_000 &&
+        ctx >= LAPSE_CTX &&
         u.cache_creation_input_tokens >= ctx * 0.6
       ) {
         if (!(await isMuted($, "cache")) && (await claimNote($, "cache"))) {
+          // Each part at what it was written for: five minutes, or an hour.
+          const forAnHour = Math.min(
+            u.cache_creation_input_tokens,
+            u.ephemeral_1h_input_tokens ?? 0,
+          );
           const extra =
-            (u.cache_creation_input_tokens * (rate.input * 1.25 - rate.cacheRead) * multOf(c)) /
+            (((u.cache_creation_input_tokens - forAnHour) *
+              (rate.input * WRITE_5M - rate.cacheRead) +
+              forAnHour * (rate.input * WRITE_1H - rate.cacheRead)) *
+              multOf(c)) /
             1_000_000;
           await update($, tip, (): Tip => ({
             kind: "cache",
