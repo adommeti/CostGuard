@@ -105,6 +105,7 @@ import {
   tierOf,
   windowRateOf,
 } from "./history";
+import { drainOf } from "./history";
 import { digestOf, isRoutine, projectName } from "./history";
 import {
   costOf,
@@ -2740,6 +2741,13 @@ async function warn($: EngineInterface, c: Config, t: Totals): Promise<void> {
 // ---------------------------------------------------------------- report
 
 /** `c` is given by a caller that goes on to write the report's figures, so both use one reading of the settings. */
+/** A digest with what it says of the plan limit left out off a subscription: readings kept from one say nothing once the plan is paid for another way. */
+function onPlanOnly(d: Report["digest"], c: Config): Report["digest"] {
+  if (c.basis === "subscription") return d;
+  const { drain: _drain, ...rest } = d;
+  return rest;
+}
+
 async function buildReport($: EngineInterface, given?: Config): Promise<Report> {
   const now = await $.clock.now();
   const c = given ?? (await loadConfig($));
@@ -2762,7 +2770,7 @@ async function buildReport($: EngineInterface, given?: Config): Promise<Report> 
     source: `Cost Guard's own tracking${hasConsent ? " and your past chats" : ""}, counted at ${basisLabel(c)}${isCustom() ? ", with your own prices file" : ""}`,
     tasks,
     score: scoreOf(rows),
-    digest: digestOf(rows, now, fmt(c), project, profileOf(c, project)),
+    digest: onPlanOnly(digestOf(rows, now, fmt(c), project, profileOf(c, project)), c),
     cache: cacheOf(rows, now),
     unpriced,
   };
@@ -2987,15 +2995,22 @@ async function reconcileCommand(
 
 /** Where the last finished task's money went, in a few lines. */
 async function whyLast($: EngineInterface): Promise<string> {
-  const m = fmt(await loadConfig($));
-  const r = (await readLedger<LedgerRow>($)).at(-1);
+  const c = await loadConfig($);
+  const m = fmt(c);
+  const rows = await readLedger<LedgerRow>($);
+  const r = rows.at(-1);
   if (!r) return "No finished task to explain yet.";
   const lines = [`Last task: ${short(r.text, 80)}`];
+  // On a subscription: where the plan limit is going faster today than it usually does,
+  // that is said after the task's own figures, whichever way those are given.
+  // Readings kept from a subscription say nothing once the plan is paid for another way.
+  const drain = c.basis === "subscription" ? drainOf(rows, await $.clock.now()) : null;
+  const ended = (all: string[]) => [...all, ...(drain ? ["", drain] : [])].join("\n");
   if (!r.steps) {
     lines.push(
       `${m(r.actual)}, estimated at ${m(r.p50)}. It was logged before 0.6.0, so no breakdown was recorded.`,
     );
-    return lines.join("\n");
+    return ended(lines);
   }
   const pct = (n: number) => `${Math.round(n * 100)}%`;
   const subs = r.subSteps
@@ -3023,7 +3038,7 @@ async function whyLast($: EngineInterface): Promise<string> {
     lines.push(
       "Shares are rough, priced from token counts. The total comes from Claude Code's figure, at your cost basis.",
     );
-  return lines.join("\n");
+  return ended(lines);
 }
 
 // ---------------------------------------------------------------- settings
@@ -4782,6 +4797,7 @@ export const register: Register = (on, options) => {
                 </Text>
               ))}
               {r.digest.habits.length === 0 && <Text dimColor>No costly habits stood out.</Text>}
+              {r.digest.drain && <Text>{`Plan limit: ${r.digest.drain}`}</Text>}
             </Box>
           )}
           {r.cache.read + r.cache.write + r.cache.fresh > 0 && (

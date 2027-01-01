@@ -523,6 +523,8 @@ export type Digest = {
   project: string | null;
   top: { text: string; usd: number; project?: string }[];
   habits: { text: string; saves: number }[];
+  /** On a subscription: why the plan's 5-hour limit is going faster than usual today, where it is. */
+  drain?: string;
 };
 
 /** How good the estimates have been. */

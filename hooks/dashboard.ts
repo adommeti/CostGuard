@@ -107,6 +107,7 @@ export function reportText(r: Report, usd: Money): string {
           ...d.habits.map(
             (h) => `Habit: ${h.text}${h.saves > 0 ? ` About ${usd(h.saves)} a week.` : ""}`,
           ),
+          ...(d.drain ? [`Plan limit: ${d.drain}`] : []),
         ]
       : ["No tasks recorded in the last seven days."]),
     ...(input > 0
@@ -187,7 +188,7 @@ ${r.digest.byBranch.length ? `<p style="margin:0 0 8px">By branch in ${esc(r.dig
 <p style="margin:0 0 4px"><b>Costliest tasks</b></p><ul style="margin:0 0 8px;padding-left:20px">${r.digest.top.map((t) => `<li>${usd(t.usd)}: ${esc(t.text)}${t.project ? ` <span style="color:var(--dim)">(${esc(t.project)})</span>` : ""}</li>`).join("")}</ul>
 ${r.digest.habits.length ? `<p style="margin:0 0 4px"><b>Habits that would save the most</b> (rough figures)</p><ul style="margin:0;padding-left:20px">${r.digest.habits.map((h) => `<li>${esc(h.text)}${h.saves > 0 ? ` Could save about ${usd(h.saves)} a week.` : ""}</li>`).join("")}</ul>` : '<p style="margin:0">No costly habits stood out this week.</p>'}`
     : '<p style="margin:0">No tasks recorded in the last seven days.</p>'
-}</div>
+}${r.digest.drain ? `<p style="margin:8px 0 0"><b>Plan limit.</b> ${esc(r.digest.drain)}</p>` : ""}</div>
 <div class="card" style="margin-top:12px"><h2 style="font-size:16px;margin:0 0 8px">Prompt cache, last seven days</h2>
 ${cacheHtml(r, usd)}</div>
 <div class="card" style="margin-top:12px"><h2 style="font-size:16px;margin:0 0 8px">Estimate accuracy</h2>

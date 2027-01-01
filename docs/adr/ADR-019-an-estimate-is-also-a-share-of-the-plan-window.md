@@ -67,6 +67,24 @@ asked about before it starts, on by default.
   nothing and the question's own estimate, made for that model, does.
 - `/spend set fit off` turns the question off. The share is still shown.
 
+### 5. A day on which the limit goes faster than usual is said so
+
+- Today's points of the limit for each dollar of work are set beside the middle
+  of the same figure over the earlier days of the last fourteen. From 1.5 times,
+  `/spend why` and the report say so, with both figures.
+- They name what differs in today's tasks, in the order it most often explains
+  it: input new to the prompt cache, subagents, re-reading long chats, the
+  largest models. A share is named when it is 15 points above its usual.
+- Where nothing differs they say that, and that work elsewhere or a change in
+  what the plan counts would look the same. Neither can be seen from a session,
+  and neither is claimed.
+- Nothing is said without three tasks and ten points today and five earlier days
+  of five points or more. A false alarm is worse than silence.
+- What is usual, for the rate and for each share, is taken over those same
+  earlier days and no others.
+- It is said only on a subscription. Readings kept from one say nothing of a
+  plan limit once the plan is paid for another way.
+
 ## Consequences
 
 - A subscriber sees before starting whether a task is likely to reach the limit

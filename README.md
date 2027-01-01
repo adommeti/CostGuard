@@ -169,6 +169,11 @@ Once a few of your tasks are on record, an estimate also says what share of the
 is left". A task that looks too big for what is left is asked about before it
 starts. `/spend set fit off` turns that question off.
 
+And when the limit is going faster today than it usually does for the same
+amount of work, `/spend why` and the report say so, and name what differs in
+today's tasks: more input new to the prompt cache, more done by subagents,
+longer chats, or larger models. Where nothing differs, they say that too.
+
 If your plan is set to subscription and an API key is set in your shell, Cost
 Guard says so once: Claude Code may bill the key and not the plan. It looks only
 at whether the key is set, never at what it holds.

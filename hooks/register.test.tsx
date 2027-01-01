@@ -1,7 +1,7 @@
 import { expect, test } from "claude-code/testing";
 
 import { PROFILES } from "./guidance";
-import { windowRateOf } from "./history";
+import { dayBefore, drainOf, windowRateOf } from "./history";
 
 const PANE = {
   plugin: "cost-guard",
@@ -7711,8 +7711,8 @@ test("a task stopped while away is named as that in the exported tasks", async (
   await $.command.run(spend("export csv"));
   const csv = Object.entries(f).find(([path]) => path.endsWith("tasks.csv"))?.[1] ?? "";
   expect(csv).toContain("held while away");
-  // Whether a task started itself is the last column, after those that were there before.
-  expect(csv.split("\n")[0]).toMatch(/,branch,self$/);
+  // Whether a task started itself comes after the columns that were there before it.
+  expect(csv.split("\n")[0]).toMatch(/,branch,self,/);
 });
 
 test("help and the settings line name the away limit", async ($, on) => {
@@ -8344,4 +8344,183 @@ test("a task counted three times over for its cost is one reading of the plan li
   expect(samples.filter((s) => s.win === 24).length).toBe(1);
   // Three tasks of the five needed do not make a rate, whatever was pressed.
   expect((await $.command.run(spend("fix the failing login test"))).text).not.toContain("5-hour");
+});
+
+// ---------------------------------------------------------------- after 0.9.0: why the plan limit is going fast
+
+/** A logged task that recorded how many points of the 5-hour limit it used, so many days ago. */
+const used = (daysAgo: number, actual: number, win: number, more: object = {}) =>
+  JSON.parse(logged({ day: dayBefore(NOW, daysAgo), actual, win, ...more }));
+
+/** Five earlier days on which $10 of work used 10 points of the limit: a point a dollar. */
+const usualDays = (more: object = {}) => [1, 2, 3, 4, 5].map((ago) => used(ago, 10, 10, more));
+
+test("a day that uses the plan limit no faster than usual is said nothing of", () => {
+  // Today: $15 of work and 15 points, a point a dollar as on the days before.
+  const today = [used(0, 5, 5), used(0, 5, 5), used(0, 5, 5)];
+  expect(drainOf([...usualDays(), ...today], NOW)).toBe(null);
+  // 21 points for the $15 is 1.4 times the usual: still not enough to say.
+  expect(drainOf([...usualDays(), used(0, 5, 7), used(0, 5, 7), used(0, 5, 7)], NOW)).toBe(null);
+});
+
+test("a day that uses the plan limit half as fast again as usual is said so, with the figures", () => {
+  // $15 of work and 30 points: two points a dollar where one is usual.
+  const today = [used(0, 5, 10), used(0, 5, 10), used(0, 5, 10)];
+  const said = drainOf([...usualDays(), ...today], NOW);
+  expect(said).toContain("about 2.0 times as much of your 5-hour plan limit as usual");
+  expect(said).toContain("2.0 points a dollar against 1.0");
+  // The tasks recorded nothing that differs, so nothing in them explains it.
+  expect(said).toContain("Nothing in today's tasks explains it");
+  // 1.5 times is where it starts: 22.5 points for $15 cannot be had in whole points, so $10 and 15.
+  const atIt = [used(0, 4, 5), used(0, 3, 5), used(0, 3, 5)];
+  expect(drainOf([...usualDays(), ...atIt], NOW)).toContain("about 1.5 times");
+});
+
+test("too little today, or too few days before, says nothing however fast the limit is going", () => {
+  const fast = [used(0, 5, 10), used(0, 5, 10), used(0, 5, 10)];
+  // Two tasks today, and nine points today.
+  expect(drainOf([...usualDays(), ...fast.slice(0, 2)], NOW)).toBe(null);
+  expect(drainOf([...usualDays(), used(0, 1, 3), used(0, 1, 3), used(0, 1, 3)], NOW)).toBe(null);
+  // Four days to go by, and a fifth that used too few points to say what is usual.
+  expect(drainOf([...usualDays().slice(0, 4), ...fast], NOW)).toBe(null);
+  expect(drainOf([...usualDays().slice(0, 4), used(5, 4, 4), ...fast], NOW)).toBe(null);
+  // Days more than two weeks back, and tasks that recorded nothing of the limit, are not gone by.
+  const old = [15, 16, 17, 18, 19].map((ago) => used(ago, 10, 10));
+  expect(drainOf([...old, ...fast], NOW)).toBe(null);
+  const blind = usualDays().map(({ win: _win, ...row }: any) => row);
+  expect(drainOf([...blind, ...fast], NOW)).toBe(null);
+});
+
+test("what is usual is the middle day, so one odd day does not move it", () => {
+  // Four days at a point a dollar and one at five: the middle is still one.
+  const days = [...usualDays().slice(0, 4), used(5, 10, 50)];
+  const said = drainOf([...days, used(0, 5, 10), used(0, 5, 10), used(0, 5, 10)], NOW);
+  expect(said).toContain("2.0 points a dollar against 1.0");
+});
+
+test("what differs in today's tasks is named, in order: the cache, subagents, chat length, models", () => {
+  // Usually a tenth of the input is new to the cache, subagents are a tenth of the cost,
+  // re-reading a tenth, and the work is on Sonnet.
+  const usual = usualDays({
+    cacheRead: 900_000,
+    cacheWrite: 50_000,
+    fresh: 50_000,
+    subShare: 0.1,
+    reread: 1,
+    tier: "sonnet",
+  });
+  // Today half is new to the cache, subagents are 60% of the cost, re-reading is $2 of
+  // each $5, and the work is on Opus.
+  const odd = {
+    cacheRead: 500_000,
+    cacheWrite: 400_000,
+    fresh: 100_000,
+    subShare: 0.6,
+    reread: 2,
+    tier: "opus",
+  };
+  const said = drainOf([...usual, ...[0, 0, 0].map(() => used(0, 5, 10, odd))], NOW) ?? "";
+  expect(said).toContain("50% of the input was new to the prompt cache, against a usual 10%");
+  expect(said).toContain("subagents were 60% of the cost, against a usual 10%");
+  expect(said).toContain("re-reading long chats was 40% of the cost, against a usual 10%");
+  expect(said).toContain("100% of the cost was on Opus or Fable, against a usual 0%");
+  const at = (text: string) => said.indexOf(text);
+  expect(at("prompt cache") < at("subagents were")).toBe(true);
+  expect(at("subagents were") < at("re-reading long chats")).toBe(true);
+  expect(at("re-reading long chats") < at("Opus or Fable")).toBe(true);
+  expect(said).not.toContain("Nothing in today's tasks explains it");
+  // One that differs alone is named alone.
+  const cache = {
+    ...usual[0],
+    day: dayBefore(NOW, 0),
+    actual: 5,
+    win: 10,
+    cacheRead: 500_000,
+    cacheWrite: 400_000,
+    fresh: 100_000,
+  };
+  const one = drainOf([...usual, cache, cache, cache], NOW) ?? "";
+  expect(one).toContain("new to the prompt cache");
+  expect(one).not.toContain("subagents were");
+});
+
+test("/spend why and the report say when the plan limit is going fast today", async ($, on) => {
+  const w = world(on);
+  const rows = [...usualDays(), ...[0, 0, 0].map(() => used(0, 5, 10, { steps: 3 }))].map((r) =>
+    JSON.stringify(r),
+  );
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${rows.join("\n")}\n` });
+  w.store.config = { basis: "subscription" };
+  const why = (await $.command.run(spend("why"))).text;
+  expect(why).toContain("about 2.0 times as much of your 5-hour plan limit as usual");
+  const report = (await $.command.run(spend("report text"))).text;
+  expect(report).toContain("about 2.0 times as much of your 5-hour plan limit as usual");
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({ type: "Text", text: /2\.0 times as much of your 5-hour plan limit/ }),
+  ).toBeTruthy();
+  await ui.unmount();
+});
+
+test("nothing is said of the plan limit where the day is as usual", async ($, on) => {
+  const w = world(on);
+  const rows = [...usualDays(), ...[0, 0, 0].map(() => used(0, 5, 5, { steps: 3 }))].map((r) =>
+    JSON.stringify(r),
+  );
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${rows.join("\n")}\n` });
+  w.store.config = { basis: "subscription" };
+  expect((await $.command.run(spend("why"))).text).not.toContain("5-hour plan limit as usual");
+  expect((await $.command.run(spend("report text"))).text).not.toContain("as usual");
+});
+
+test("the exported tasks carry the points of the plan limit each used, in the last column", async ($, on) => {
+  world(on);
+  const f = folder(on, {
+    [`${DATA}/ledger.jsonl`]: `${JSON.stringify(used(0, 5, 7))}\n${logged({ actual: 1 })}\n`,
+  });
+  await $.command.run(spend("export csv"));
+  const csv = (f[`${DATA}/tasks.csv`] ?? "").split("\n");
+  expect(csv[0]).toMatch(/,branch,self,win$/);
+  expect(csv[1]).toMatch(/,7$/);
+  expect(csv[2]).toMatch(/,$/);
+});
+
+test("a day short of half as fast again is not rounded up to it", () => {
+  // 22 points for $15 is 1.47 times the usual point a dollar.
+  const today = [used(0, 5, 8), used(0, 5, 7), used(0, 5, 7)];
+  expect(drainOf([...usualDays(), ...today], NOW)).toBe(null);
+});
+
+test("what is usual for each share is taken over the days the usual rate is taken over", () => {
+  const usual = usualDays({ cacheRead: 900_000, cacheWrite: 50_000, fresh: 50_000 });
+  // A sixth day used too few points to count towards the usual rate. All of its input,
+  // and there was a great deal of it, was new to the cache: it says nothing of what is usual.
+  const thin = used(6, 100, 2, { cacheRead: 0, cacheWrite: 0, fresh: 50_000_000 });
+  const odd = { cacheRead: 500_000, cacheWrite: 400_000, fresh: 100_000 };
+  const said = drainOf([...usual, thin, ...[0, 0, 0].map(() => used(0, 5, 10, odd))], NOW) ?? "";
+  expect(said).toContain("50% of the input was new to the prompt cache, against a usual 10%");
+});
+
+test("a share exactly fifteen points above its usual is named", () => {
+  // A fifth of the input new to the cache as a rule, and 35% today.
+  const usual = usualDays({ cacheRead: 800_000, cacheWrite: 0, fresh: 200_000 });
+  const odd = { cacheRead: 650_000, cacheWrite: 0, fresh: 350_000 };
+  const said = drainOf([...usual, ...[0, 0, 0].map(() => used(0, 5, 10, odd))], NOW) ?? "";
+  expect(said).toContain("35% of the input was new to the prompt cache, against a usual 20%");
+});
+
+test("off a subscription nothing is said of a plan limit, whatever the ledger holds", async ($, on) => {
+  const w = world(on);
+  const rows = [...usualDays(), ...[0, 0, 0].map(() => used(0, 5, 10, { steps: 3 }))].map((r) =>
+    JSON.stringify(r),
+  );
+  folder(on, { [`${DATA}/ledger.jsonl`]: `${rows.join("\n")}\n` });
+  // Recorded on a subscription, and the plan has since been changed to pay by key.
+  w.store.config = { basis: "list" };
+  // What the last task itself used is a fact of that task, and is still given.
+  const why = (await $.command.run(spend("why"))).text;
+  expect(why).toContain("It used about 10% of your 5-hour plan limit.");
+  expect(why).not.toContain("as usual");
+  expect((await $.command.run(spend("report text"))).text).not.toContain("Plan limit");
 });

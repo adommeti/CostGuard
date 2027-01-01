@@ -182,6 +182,15 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 Merged since 0.9.0 and not yet in a tagged version.
 
+- **New, on a subscription: why the limit is going fast today.** When each
+  dollar of work has used half as much again of the 5-hour limit as it usually
+  does, `/spend why` and the report say so, and name what differs in today's
+  tasks: more input new to the prompt cache, more done by subagents, longer
+  chats, or larger models. Where nothing differs they say that, and that work
+  elsewhere or a change in what the plan counts would look the same. It stays
+  quiet without three tasks and ten points today and five earlier days to set
+  them beside. Exported tasks gain a last column, `win`.
+
 - **New, on a subscription: an estimate as a share of the 5-hour limit.** Each
   task records how far the plan's 5-hour limit moved while it ran. From your
   last fourteen days Cost Guard works out what a percent of it has cost you, and

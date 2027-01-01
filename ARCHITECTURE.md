@@ -199,6 +199,13 @@ Where the first request goes out on another model family than the task was
 estimated for, the first look is passed over and the question's own estimate
 decides.
 
+`drainOf` reads the same `win` from the ledger. It sets today's points for a
+dollar beside the middle of that figure over the earlier days of the last
+fourteen, and where today's is 1.5 times that or more it returns a paragraph for
+`/spend why` and for the digest (`Digest.drain`), naming the shares of today's
+work that are 15 points above their usual: input new to the cache, subagents,
+re-reading, the largest models.
+
 One more count is held to outside `turn.step`, in the `agent.spawn` hook
 (ADR-018):
 
@@ -297,7 +304,8 @@ lifetime.
 `/spend export csv` writes `tasks.csv` and `days.csv`. The ledger row
 (`LedgerRow` in `types/index.d.ts`) is a supported format: a field is only ever
 added as optional, and `schema` rises if one changes meaning or goes away
-(ADR-005).
+(ADR-005). A column added to `tasks.csv` goes last: `branch`, then `self`, then
+`win`.
 
 ## 9. Estimator
 
