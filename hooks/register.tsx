@@ -161,6 +161,7 @@ const HELP = [
   "                            ask (dollars or off),",
   "                            steps, minutes (a count for one task, or off),",
   "                            unattended (minutes a question waits, or off),",
+  "                            nobody (wrapup, sonnet or stop: what is done at a limit with nobody to answer),",
   "                            away (dollars a session may spend by itself, or off),",
   "                            agent <kind> (haiku, sonnet or off), agents (how many at once, or off),",
   "                            fanout (how many subagents a task may start before it is asked, or off),",
@@ -1978,10 +1979,27 @@ async function wrapUp(
 type Choice<K extends string> = { id: K; label: string };
 
 /**
+ * Whether anyone can be asked a question. A run with no screen draws on no
+ * surface, and a question asked there is refused at once. Where that cannot be
+ * told, someone is taken to be there, and the question is asked.
+ */
+async function canAsk($: EngineInterface): Promise<boolean> {
+  try {
+    return (await $.session.surfaces()).length > 0;
+  } catch {
+    return true;
+  }
+}
+
+/**
  * Asks, and says which answer was picked by what it means, never by how it is
  * worded. `typed` is what the person wrote under Other. Null when the question
  * was dismissed, or there was nobody to ask, or nobody answered in the time a
  * question may hold a task (`unattendedMin`).
+ *
+ * A caller with something to do where nobody can answer passes "tell". It is
+ * then given `alone` in place of null: the minutes the question waited, and 0
+ * where it was not asked because nobody could be. Nothing is said for it.
  *
  * A question cannot be taken back once it is asked. When the time is up the
  * wait is given up and the task is marked, so that what is said next can tell
@@ -1993,8 +2011,16 @@ async function choose<K extends string>(
   question: string,
   choices: Choice<K>[],
   header: string,
-): Promise<{ id: K | null; typed: string } | null> {
+  whenAlone: "stop" | "tell" = "stop",
+): Promise<{ id: K | null; typed: string; alone?: number } | null> {
   const about = (await read($, active))?.turnId;
+  // The task is marked, so that what is said when it stops can say this is why.
+  const unanswered = (waited: number) =>
+    update($, active, (x) => (x && x.turnId === about ? { ...x, unanswered: waited } : x));
+  if (!(await canAsk($))) {
+    await unanswered(0);
+    return whenAlone === "tell" ? { id: null, typed: "", alone: 0 } : null;
+  }
   // Settles either way: an answer that comes after the wait was given up goes nowhere.
   const asked = $.ui.ask(question, { options: choices.map((x) => x.label), header }).then(
     (ans) => ({ ans }),
@@ -2014,7 +2040,8 @@ async function choose<K extends string>(
   timer?.cancel();
   if (first === isLate) {
     const waited = c.unattendedMin ?? 0;
-    await update($, active, (x) => (x && x.turnId === about ? { ...x, unanswered: waited } : x));
+    await unanswered(waited);
+    if (whenAlone === "tell") return { id: null, typed: "", alone: waited };
     const text = `Cost Guard: nobody answered for ${waited} minutes, so the task was stopped.`;
     $.ui.toast(text);
     void tell($, c, text);
@@ -2042,6 +2069,115 @@ const typedAmount = (s: string): number | null => {
   return n > 0 ? n : null;
 };
 
+/** The one file a task left with nobody there is described in. It is replaced each time. */
+const HANDOFF = "handoff.md";
+
+/**
+ * Leaves a note beside the ledger about a task that met a limit with nobody
+ * there: what it was, which limit, what it had spent, what was done, and how to
+ * carry on. With `prompts` off it holds no prompt text and no folder, as the
+ * ledger then holds none. Gives the note's path, or null where it could not be
+ * written.
+ */
+async function handOff(
+  $: EngineInterface,
+  c: Config,
+  a: Active,
+  limit: string,
+  did: string,
+): Promise<string | null> {
+  try {
+    const path = `${await dataDir($)}/${HANDOFF}`;
+    const keeps = await keepsPrompts($);
+    const project = keeps ? await projectOf($) : null;
+    const session = await $.session.id().catch(() => "");
+    const task = keeps
+      ? short(a.text.replace(/\s+/g, " ").trim(), 160)
+      : `${a.size ? `${a.size} ` : ""}${a.kind} task`;
+    const lines = [
+      "# Cost Guard: a task was left with nobody there",
+      "",
+      `- When: ${new Date(await $.clock.now()).toISOString()}`,
+      `- Task: ${task}`,
+      ...(project ? [`- Project: ${project}`] : []),
+      `- Limit: ${limit}`,
+      `- Spent: about ${fmt(c)(a.spent)}`,
+      `- What happened: ${did}`,
+      ...(session ? [`- Session: ${session}`] : []),
+      "",
+      ...(session ? [`To carry on where it stopped: claude --resume ${session}`] : []),
+      "To give a task more room: /spend set task <amount>, or /spend setup for the other limits.",
+      "To change what is done when nobody is there: /spend set nobody wrapup, sonnet or stop.",
+      "",
+    ];
+    await $.fs.write(path, lines.join("\n"));
+    return path;
+  } catch {
+    return null;
+  }
+}
+
+/** A limit that was met with nobody there to be asked about it. */
+type Alone = {
+  stoppedBy: StopCause;
+  /** The limit, as the note names it: "its $5.00 task limit". */
+  limit: string;
+  isSame: (x: Active | null) => x is Active;
+  /** The minutes a question waited unanswered, or 0 where nobody could be asked. */
+  waited: number;
+  /** Carrying on on Sonnet, where the limit allows it and the chat is not on it: what to change, and what that gives the task. */
+  sonnet?: { go: () => Promise<unknown>; more: string };
+};
+
+/** Why there was nobody: "nobody can be asked in this run", or how long a question waited. */
+const aloneSo = (waited: number): string =>
+  waited === 0 ? "nobody can be asked in this run" : `nobody answered for ${waited} minutes`;
+
+/** Says what was done with nobody there, on the screen and, with `notify` on, outside it. */
+function sayAlone($: EngineInterface, c: Config, text: string): void {
+  $.ui.toast(text);
+  void tell($, c, text);
+}
+
+/**
+ * The task carries on, so the question nobody answered has had its answer. The
+ * mark it left is taken off: a stop that comes later is not to be put down to it.
+ */
+const answeredAlone = ($: EngineInterface, isSame: (x: Active | null) => x is Active) =>
+  update($, active, (x) => (isSame(x) ? { ...x, unanswered: null } : x));
+
+/**
+ * Does what the person chose in advance for a limit met with nobody there
+ * (`nobody`): the task carries on on Sonnet, or is asked to wrap up, or neither.
+ * Says so in one line, and leaves a note where the task goes no further.
+ * 'stop' means nothing was done for it, and the caller stops it as it stands.
+ */
+async function actAlone($: EngineInterface, c: Config, at: Alone): Promise<"go" | "stop"> {
+  const so = aloneSo(at.waited);
+  // The task as it stands now, which an update is given and a read may not be.
+  let now = null as Active | null;
+  await update($, active, (x) => {
+    now = x;
+    return x;
+  });
+  const a = now as Active | null;
+  // A task that has made no request has nowhere it got to: there is nothing to wrap
+  // up, and it is not given room to start in.
+  const isUnderWay = a !== null && a.sent > 0;
+  if (c.nobody === "sonnet" && at.sonnet && isUnderWay) {
+    await at.sonnet.go();
+    await answeredAlone($, at.isSame);
+    sayAlone($, c, `Cost Guard: ${so}, so the task carries on on Sonnet, with ${at.sonnet.more}.`);
+    return "go";
+  }
+  const isWrapping =
+    c.nobody !== "stop" && isUnderWay && (await wrapUp($, at.stoppedBy, at.isSame));
+  const did = `${so}, so the task was ${isWrapping ? "asked to wrap up" : "stopped"}`;
+  const note = a && at.isSame(a) ? await handOff($, c, a, at.limit, did) : null;
+  sayAlone($, c, `Cost Guard: ${did}.${note ? ` A note is in ${note}.` : ""}`);
+  return isWrapping ? "go" : "stop";
+}
+
 /**
  * Whether the main chat is already on Sonnet or Haiku, so "Finish on Sonnet"
  * would save nothing or move it up. A hand-off changes the main chat only, so
@@ -2067,12 +2203,23 @@ async function resolveGate(
   const asked = (await read($, active))?.turnId;
   const isSame = (x: Active | null): x is Active => x !== null && x.turnId === asked;
   const stoppedBy: StopCause = v.kind === "ok" || v.kind === "stopped" ? "task" : v.kind;
-  const stop = async (why: string) => {
+  // `why` is null where what happened has been said already.
+  const stop = async (why: string | null) => {
     await update($, active, (x) => (isSame(x) ? { ...x, isStopped: true, stoppedBy } : x));
     // Stopped for want of an answer, that has been said already.
     const now = await read($, active);
-    if (!isSame(now) || now.unanswered == null) $.ui.toast(why);
+    if (why !== null && (!isSame(now) || now.unanswered == null)) $.ui.toast(why);
     return "stop" as const;
+  };
+  // Nobody could answer: what was chosen in advance for that is done. Null where someone did.
+  const alone = async (
+    ans: { alone?: number } | null,
+    limit: string,
+    sonnet?: Alone["sonnet"],
+  ): Promise<"go" | "stop" | null> => {
+    if (ans?.alone === undefined) return null;
+    const at = { stoppedBy, limit, isSame, waited: ans.alone, ...(sonnet ? { sonnet } : {}) };
+    return (await actAlone($, c, at)) === "go" ? "go" : stop(null);
   };
   if (v.kind === "task") {
     // The person is about to be shown this limit. From here it no longer follows
@@ -2094,7 +2241,18 @@ async function resolveGate(
         { id: "stop", label: "Stop the task" },
       ],
       "Cost limit",
+      "tell",
     );
+    const toSonnet = () =>
+      update($, active, (x) =>
+        isSame(x) ? { ...x, limit: round2((x.limit ?? v.limit) + bump), model: "sonnet" } : x,
+      );
+    const left = await alone(
+      ans,
+      `its ${m(v.limit)} task limit`,
+      isCheap ? undefined : { go: toSonnet, more: `${m(bump)} more` },
+    );
+    if (left) return left;
     const add =
       ans?.id === "add1"
         ? 1
@@ -2106,9 +2264,7 @@ async function resolveGate(
     if (ans?.id === "wrap") {
       if (!(await wrapUp($, stoppedBy, isSame))) return stop(NO_WRAP_UP);
     } else if (ans?.id === "sonnet") {
-      await update($, active, (x) =>
-        isSame(x) ? { ...x, limit: round2((x.limit ?? v.limit) + bump), model: "sonnet" } : x,
-      );
+      await toSonnet();
     } else if (add !== null) {
       await update($, active, (x) =>
         isSame(x) ? { ...x, limit: round2((x.limit ?? v.limit) + add) } : x,
@@ -2140,16 +2296,25 @@ async function resolveGate(
         { id: "stop" as const, label: "Stop the task" },
       ],
       "Plan limit",
+      "tell",
     );
+    // A hand-off with no headroom would pause again at once.
+    const room = Math.max(1, Math.round(step / 2));
+    const toSonnet = () =>
+      update($, active, (x) =>
+        isSame(x) ? { ...x, planAllow: v.allow + room, model: "sonnet" } : x,
+      );
+    const left = await alone(
+      ans,
+      `${v.allow}% of the 5-hour plan limit, the most allowed for one task`,
+      isCheap ? undefined : { go: toSonnet, more: `${room}% more of the plan limit` },
+    );
+    if (left) return left;
     const add = ans?.id === "more" ? step : ans?.id === null ? typedAmount(ans.typed) : null;
     if (ans?.id === "wrap") {
       if (!(await wrapUp($, stoppedBy, isSame))) return stop(NO_WRAP_UP);
     } else if (ans?.id === "sonnet") {
-      // A hand-off with no headroom would pause again at once.
-      const room = Math.max(1, Math.round(step / 2));
-      await update($, active, (x) =>
-        isSame(x) ? { ...x, planAllow: v.allow + room, model: "sonnet" } : x,
-      );
+      await toSonnet();
     } else if (add !== null) {
       await update($, active, (x) => (isSame(x) ? { ...x, planAllow: v.allow + add } : x));
     } else {
@@ -2176,7 +2341,15 @@ async function resolveGate(
         { id: "stop", label: "Stop the task" },
       ],
       isSteps ? "Request limit" : "Time limit",
+      "tell",
     );
+    const left = await alone(
+      ans,
+      isSteps
+        ? `${v.used} model requests, the most allowed for one task`
+        : `${v.allow} minutes, the most allowed for one task`,
+    );
+    if (left) return left;
     if (ans?.id === "wrap") return (await wrapUp($, stoppedBy, isSame)) ? "go" : stop(NO_WRAP_UP);
     const typed = ans?.id === null ? typedAmount(ans.typed) : null;
     const add =
@@ -2210,7 +2383,10 @@ async function resolveGate(
         { id: "stop", label: "Stop" },
       ],
       "Daily budget",
+      "tell",
     );
+    const left = await alone(ans, `the ${m(v.budget)} daily budget`);
+    if (left) return left;
     const add = ans?.id === "add5" ? 5 : ans?.id === null ? typedAmount(ans.typed) : null;
     // An answer is to the day that was asked about. One that comes after midnight is
     // recorded nowhere, and the budgets are then looked at again for the new day.
@@ -2243,7 +2419,14 @@ async function resolveGate(
         { id: "stop", label: "Stop" },
       ],
       "Budget",
+      "tell",
     );
+    // With `prompts` off the note names no folder, and so not the one a budget is for.
+    const whose = !v.project
+      ? ""
+      : ` for ${(await keepsPrompts($)) ? projectName(v.project) : "this project"}`;
+    const left = await alone(ans, `the ${m(v.budget)} ${name} budget${whose}`);
+    if (left) return left;
     if (ans?.id !== "carry")
       return stop(
         v.isReached
@@ -2325,6 +2508,9 @@ async function lapseCheck(
       multOf(c)) /
     1_000_000;
   if (extra < c.alertUsd || (await isMuted($, "cache"))) return "go";
+  // Where nobody can be asked, nobody can compact the chat first either: the request is
+  // sent, and the note after it says what the lapse cost.
+  if (!(await canAsk($))) return "go";
   const lasts = hour > 0 ? 60 : 5;
   const m = fmt(c);
   void tell($, c, "Cost Guard: a message is waiting, as the chat's prompt cache has lapsed.");
@@ -2560,7 +2746,7 @@ async function fanOutOne($: EngineInterface): Promise<FanOut> {
         : { isCounted: false, turnId: a.turnId };
     if (a.isFanOutShut)
       return {
-        deny: `Cost Guard: this task may start no more subagents. It has started ${n}, and the person chose to allow no more for this task. Carry on with those already started, or do the work in the main chat.`,
+        deny: `Cost Guard: this task may start no more subagents. It has started ${n}, and no more are allowed for this task. Carry on with those already started, or do the work in the main chat.`,
       };
     const isSame = (x: Active | null): x is Active => x !== null && x.turnId === a.turnId;
     const c = await loadConfig($);
@@ -2579,7 +2765,31 @@ async function fanOutOne($: EngineInterface): Promise<FanOut> {
         { id: "stop", label: "Stop the task" },
       ],
       "Subagents",
+      "tell",
     );
+    if (ans?.alone !== undefined) {
+      // Nobody could answer. A summary cannot be asked for from here: the turn is waiting
+      // on this very start. So the gentler answer this question has is taken in its place,
+      // no more subagents, and the task carries on with those it has. Where the choice is
+      // to stop, it is stopped. Either way it is looked at again, and this start refused.
+      if (c.nobody === "stop") {
+        const limit = `${n} subagents, the most a task may start without asking`;
+        await actAlone($, c, { stoppedBy: "agents", limit, isSame, waited: ans.alone });
+        await update($, active, (x) =>
+          isSame(x) && !x.isStopped ? { ...x, isStopped: true, stoppedBy: "agents" as const } : x,
+        );
+      } else {
+        await update($, active, (x) =>
+          isSame(x) ? { ...x, isFanOutShut: true, unanswered: null } : x,
+        );
+        sayAlone(
+          $,
+          c,
+          `Cost Guard: ${aloneSo(ans.alone)}, so the task may start no more subagents, and carries on with those it has.`,
+        );
+      }
+      continue;
+    }
     const typed = ans?.id === null ? typedCount(ans.typed) : null;
     const allow = ans?.id === "twice" ? twice : typed === null ? null : n + typed;
     if (allow !== null)
@@ -3307,8 +3517,9 @@ function settingsLine(c: Config, profile: ProfileName): string {
     (c.stepLimit !== null ? ` · ${c.stepLimit} requests a task` : "") +
     (c.minuteLimit !== null ? ` · ${c.minuteLimit} minutes a task` : "") +
     (c.unattendedMin !== null
-      ? ` · an unanswered question stops a task after ${c.unattendedMin} minutes`
+      ? ` · a question waits ${c.unattendedMin} minutes for an answer`
       : "") +
+    ` · with nobody to answer, a task at a limit ${c.nobody === "sonnet" ? "finishes on Sonnet" : c.nobody === "stop" ? "is stopped" : "is asked to wrap up"}` +
     Object.entries(c.agentModels)
       .map(([kind, model]) => ` · ${kind} subagents on ${model}`)
       .join("") +
@@ -3663,6 +3874,18 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       else c.unattendedMin = count;
       break;
     }
+    case "nobody": {
+      const typed = value.trim().toLowerCase();
+      const pick = /^wrap(-?up)?$/.test(typed)
+        ? ("wrapup" as const)
+        : typed === "sonnet" || typed === "stop"
+          ? typed
+          : null;
+      if (!pick)
+        return "Give wrapup, sonnet or stop, for example /spend set nobody wrapup. It is what is done at a limit when nobody can answer: in a run with no screen, or when a question has waited its time out.";
+      c.nobody = pick;
+      break;
+    }
     case "away":
       if (amount === undefined) return need;
       c.awayLimit = amount;
@@ -3694,7 +3917,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, steps, minutes, unattended, away, agent, agents, fanout, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts, fit. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, unattended, nobody, away, agent, agents, fanout, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts, fit. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
@@ -4165,11 +4388,13 @@ export const register: Register = (on, options) => {
       // Why it stopped, where that was not an answer the person picked. A question cannot be
       // taken off the screen, so one that went unanswered may still be showing.
       const why =
-        h?.unanswered != null
-          ? ` Its question went unanswered for ${h.unanswered} minutes. If that question is still on the screen, it no longer does anything.`
-          : h?.isClosed
-            ? " Its question was closed without an answer, which counts as stop."
-            : "";
+        h?.unanswered === 0
+          ? " Nobody could be asked: this run has no screen."
+          : h?.unanswered != null
+            ? ` Its question went unanswered for ${h.unanswered} minutes. If that question is still on the screen, it no longer does anything.`
+            : h?.isClosed
+              ? " Its question was closed without an answer, which counts as stop."
+              : "";
       const msg =
         h?.stoppedBy === "cancelled"
           ? `Cost Guard did not start this task.${why} Send it again to start it, or use /spend <task> to see an estimate first.`

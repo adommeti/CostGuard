@@ -53,6 +53,10 @@ function world(on: any, answers: string[] = []) {
     rateLimits: [] as unknown[],
     /** What Claude Code says of the main chat's prompt cache; null where it says nothing. */
     promptCache: null as null | object,
+    /** The surfaces the session draws on: none in a run with no screen, where nobody can be asked. */
+    surfaces: ["terminal"] as string[],
+    /** The surfaces cannot be read. */
+    failSurfaces: false,
     root: "/Users/me/work/billing",
     /** The repository the session's folder belongs to, where it is in one: its main folder. */
     repo: null as null | string,
@@ -144,6 +148,10 @@ function world(on: any, answers: string[] = []) {
       }),
   );
   on("session.id", () => ({ value: "s1" }));
+  on("session.surfaces", () => {
+    if (w.failSurfaces) throw new Error("the surfaces cannot be read");
+    return { value: w.surfaces as never };
+  });
   on("session.usage", () => {
     if (w.failUsage) throw new Error("the session's cost cannot be read");
     return usageNow();
@@ -525,8 +533,9 @@ function disk(on: any) {
       : [],
   }));
   on("fs.write", (_: unknown, e: any) => {
+    if (!isLedger(e)) return { value: undefined };
     d.ledger = String(e.text ?? e.content ?? "");
-    if (isLedger(e)) d.name = String(e.path).slice(String(e.path).lastIndexOf("/") + 1);
+    d.name = String(e.path).slice(String(e.path).lastIndexOf("/") + 1);
     return { value: undefined };
   });
   on("env.get", () => ({ value: "/Users/me" }));
@@ -4072,9 +4081,10 @@ async function leftWaiting($: any, w: any): Promise<{ fifth: Promise<string> }> 
   return { fifth };
 }
 
-test("a pause question nobody answers stops the task after an hour", async ($, on) => {
+test("a pause question nobody answers stops the task after an hour, where that is the choice", async ($, on) => {
   const w = world(on);
   const d = disk(on);
+  w.store.config = { nobody: "stop" };
   const { fifth } = await leftWaiting($, w);
   expect(w.asked.length).toBe(1);
   await w.pass(59 * MINUTE);
@@ -4103,8 +4113,10 @@ test("with notify on, a task stopped for want of an answer sends a notice", asyn
 
 test("/spend set unattended changes how long a question waits, and off waits without limit", async ($, on) => {
   const w = world(on);
+  // What is done once the wait is over is another setting: here, the task is stopped.
+  w.store.config = { nobody: "stop" };
   expect((await $.command.run(spend("set unattended 10"))).text).toContain(
-    "an unanswered question stops a task after 10 minutes",
+    "a question waits 10 minutes for an answer",
   );
   let { fifth } = await leftWaiting($, w);
   await w.pass(10 * MINUTE);
@@ -4112,9 +4124,7 @@ test("/spend set unattended changes how long a question waits, and off waits wit
   await finish($);
 
   w.isAway = false;
-  expect((await $.command.run(spend("set unattended off"))).text).not.toContain(
-    "unanswered question",
-  );
+  expect((await $.command.run(spend("set unattended off"))).text).not.toContain("question waits");
   expect((w.store.config as any).unattendedMin).toBe(null);
   await $.turn.start({ turnId: "t1", text: "add a small helper" });
   for (let i = 0; i < 4; i += 1) await step($, i);
@@ -9027,4 +9037,410 @@ test("a request made in fast mode in a past chat is priced at the fast rate", as
   const h = w.store.history as any;
   expect(h.samples.map((x: any) => x.usd)).toEqual([0.8, 0.4, 0.2]);
   expect(h.unknown).toEqual(["claude-sonnet-5-6 in fast mode"]);
+});
+
+// ---------------------------------------------------------------- after 0.9.0: a choice made in advance for when nobody is there
+
+const HANDOFF = `${DATA}/handoff.md`;
+const aloneSaid = (w: any) =>
+  w.toasts.filter((t: string) => /nobody (can be asked|answered)/.test(t));
+
+test("with no screen, a task at its limit is asked to wrap up, and no question is asked", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.surfaces = [];
+  await atItsLimit($);
+  expect(await step($, 4)).toBe(""); // the request that was held goes
+  expect(w.asked.length).toBe(0);
+  expect(w.submitted.length).toBe(1);
+  expect(w.submitted[0]!.text).toContain("summary");
+  expect(aloneSaid(w)).toEqual([
+    `Cost Guard: nobody can be asked in this run, so the task was asked to wrap up. A note is in ${HANDOFF}.`,
+  ]);
+  expect(await step($, 5)).toBe(""); // the one that carries the instruction
+  const text = await step($, 6);
+  expect(text).toContain("Cost Guard paused this task at your limit.");
+  expect(text).toContain("Nobody could be asked: this run has no screen.");
+  expect(w.modelCalls).toBe(6);
+  await finish($);
+  expect(f[MONTH]).toContain('"stoppedBy":"task"');
+  expect(f[MONTH]).toContain('"wrapped":true');
+});
+
+test("the note left says what the task was, which limit, what was spent and how to carry on", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.surfaces = [];
+  await atItsLimit($);
+  await step($, 4);
+  // Four requests at $1.20 had been made when the fifth met the $5 limit.
+  expect(f[HANDOFF]).toBe(
+    [
+      "# Cost Guard: a task was left with nobody there",
+      "",
+      "- When: 2025-11-24T16:00:00.000Z",
+      "- Task: add a small helper",
+      "- Project: /Users/me/work/billing",
+      "- Limit: its $5.00 task limit",
+      "- Spent: about $4.80",
+      "- What happened: nobody can be asked in this run, so the task was asked to wrap up",
+      "- Session: s1",
+      "",
+      "To carry on where it stopped: claude --resume s1",
+      "To give a task more room: /spend set task <amount>, or /spend setup for the other limits.",
+      "To change what is done when nobody is there: /spend set nobody wrapup, sonnet or stop.",
+      "",
+    ].join("\n"),
+  );
+});
+
+test("with prompts off the note holds no prompt text and no folder", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.surfaces = [];
+  w.store.config = { prompts: false };
+  await atItsLimit($);
+  await step($, 4);
+  expect(f[HANDOFF]).toContain("- Task: code task\n");
+  expect(f[HANDOFF]).not.toContain("add a small helper");
+  expect(f[HANDOFF]).not.toContain("/Users/me/work");
+});
+
+test("with nobody set to stop, a task at its limit is stopped at once, as it was", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.surfaces = [];
+  w.store.config = { nobody: "stop" };
+  await atItsLimit($);
+  const text = await step($, 4);
+  expect(text).toContain("Cost Guard paused this task at your limit.");
+  expect(text).toContain("Nobody could be asked: this run has no screen.");
+  expect(w.modelCalls).toBe(4);
+  expect(w.submitted.length).toBe(0);
+  expect(w.asked.length).toBe(0);
+  expect(aloneSaid(w)).toEqual([
+    `Cost Guard: nobody can be asked in this run, so the task was stopped. A note is in ${HANDOFF}.`,
+  ]);
+  expect(f[HANDOFF]).toContain("so the task was stopped\n");
+});
+
+test("with nobody set to sonnet, a task on Opus carries on on Sonnet with half its limit again", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.surfaces = [];
+  w.store.config = { nobody: "sonnet" };
+  await atItsLimit($);
+  expect(await step($, 4)).toBe(""); // $6.00 of what is now $7.50
+  expect(w.models.at(-1)).toBe("sonnet");
+  expect(w.submitted.length).toBe(0);
+  expect(aloneSaid(w)).toEqual([
+    "Cost Guard: nobody can be asked in this run, so the task carries on on Sonnet, with $2.50 more.",
+  ]);
+  // It is still running: there is nothing to hand off.
+  expect(f[HANDOFF]).toBe(undefined);
+  expect(await step($, 5)).toBe(""); // $7.20
+  // The next would pass $7.50, and it is on Sonnet already: it is asked to wrap up.
+  expect(await step($, 6)).toBe("");
+  expect(w.submitted.length).toBe(1);
+  expect(f[HANDOFF]).toContain("- Limit: its $7.50 task limit");
+});
+
+test("with a person there, an answer is theirs: no note is left", async ($, on) => {
+  const w = world(on, ["Wrap up"]);
+  const f = folder(on);
+  await atItsLimit($);
+  await step($, 4);
+  expect(w.asked.length).toBe(1);
+  expect(f[HANDOFF]).toBe(undefined);
+  expect(aloneSaid(w).length).toBe(0);
+});
+
+test("a question closed by someone who is there still stops the task", async ($, on) => {
+  const w = world(on); // every question is closed without an answer
+  const f = folder(on);
+  await atItsLimit($);
+  expect(await step($, 4)).toContain("closed without an answer, which counts as stop");
+  expect(w.submitted.length).toBe(0);
+  expect(f[HANDOFF]).toBe(undefined);
+});
+
+test("a question nobody answers in the time it may wait is followed by the same choice", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  const { fifth } = await leftWaiting($, w);
+  expect(w.asked.length).toBe(1);
+  await w.pass(59 * MINUTE);
+  expect(w.submitted.length).toBe(0);
+  await w.pass(MINUTE);
+  expect(await fifth).toBe(""); // asked to wrap up, and the held request goes
+  expect(w.submitted.length).toBe(1);
+  expect(aloneSaid(w)).toEqual([
+    `Cost Guard: nobody answered for 60 minutes, so the task was asked to wrap up. A note is in ${HANDOFF}.`,
+  ]);
+  expect(f[HANDOFF]).toContain(
+    "- What happened: nobody answered for 60 minutes, so the task was asked to wrap up",
+  );
+  expect(await step($, 5)).toBe("");
+  const text = await step($, 6);
+  // The question may still be on the screen. It is said to do nothing now.
+  expect(text).toContain("went unanswered for 60 minutes");
+  expect(text).toContain("no longer does anything");
+});
+
+test("where the surfaces cannot be read, the question is asked as before", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.failSurfaces = true;
+  await atItsLimit($);
+  expect(await step($, 4)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(1);
+});
+
+test("at the limit on requests with nobody there, the task is asked to wrap up", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.surfaces = [];
+  w.store.config = { taskLimit: null, stepLimit: 3 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  for (let i = 0; i < 5; i += 1) expect(await step($, i)).toBe(""); // three, then two to wrap up
+  expect(await step($, 5)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(0);
+  expect(w.submitted.length).toBe(1);
+  expect(f[HANDOFF]).toContain("- Limit: 3 model requests, the most allowed for one task");
+  await finish($);
+  expect(f[MONTH]).toContain('"stoppedBy":"steps"');
+});
+
+test("at the daily budget with nobody there, a task under way is asked to wrap up", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.surfaces = [];
+  w.store.config = { taskLimit: null, dailyBudget: 2 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $1.20 today
+  expect(await step($, 1)).toBe(""); // the next would pass $2.00: asked to wrap up
+  expect(w.asked.length).toBe(0);
+  expect(w.submitted.length).toBe(1);
+  expect(f[HANDOFF]).toContain("- Limit: the $2.00 daily budget");
+  await step($, 2);
+  expect(await step($, 3)).toContain("Cost Guard paused");
+  await finish($);
+  expect(f[MONTH]).toContain('"stoppedBy":"day"');
+  // A task that would start past the budget has made no request: there is nothing to
+  // wrap up, and it is not started.
+  await $.turn.start({ turnId: "t2", text: "add another helper" });
+  expect(await step($, 0, "t2")).toContain("Nobody could be asked: this run has no screen.");
+  expect(w.submitted.length).toBe(1);
+  expect(w.modelCalls).toBe(3);
+});
+
+test("at a weekly budget with nobody there, the task is asked to wrap up", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.surfaces = [];
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 50, monthly: 400 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0); // $50.20 this week
+  expect(await step($, 1)).toBe("");
+  expect(w.asked.length).toBe(0);
+  expect(w.submitted.length).toBe(1);
+  expect(f[HANDOFF]).toContain("- Limit: the $50.00 weekly budget");
+});
+
+test("at its share of the plan limit with nobody set to sonnet, a task carries on on Sonnet", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.surfaces = [];
+  w.store.config = {
+    basis: "subscription",
+    taskLimit: null,
+    windowShare: 20,
+    nobody: "sonnet",
+  };
+  w.stepUsd = 0.1;
+  w.rateLimits = fiveHour(40);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.rateLimits = fiveHour(61); // 21 points: past its 20
+  expect(await step($, 1)).toBe("");
+  expect(w.models.at(-1)).toBe("sonnet");
+  expect(aloneSaid(w)).toEqual([
+    "Cost Guard: nobody can be asked in this run, so the task carries on on Sonnet, with 10% more of the plan limit.",
+  ]);
+  // Past the 30% it now has, on Sonnet already: asked to wrap up.
+  w.rateLimits = fiveHour(71);
+  expect(await step($, 2)).toBe("");
+  expect(w.submitted.length).toBe(1);
+  expect(f[HANDOFF]).toContain(
+    "- Limit: 30% of the 5-hour plan limit, the most allowed for one task",
+  );
+});
+
+test("at the count of subagents with nobody there, no more are started and the task carries on", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  spawns(on);
+  w.surfaces = [];
+  await fanningOut($, w, { fanOut: 2 });
+  const out = await spawnMany($, 4);
+  expect(started(out)).toBe(2);
+  // A summary cannot be asked for while the turn waits on a start. The task is told why
+  // each further start is refused, and is not stopped.
+  for (const why of out.slice(2))
+    expect(why).toContain("It has started 2, and no more are allowed for this task.");
+  expect(fanAsked(w).length).toBe(0);
+  expect(w.submitted.length).toBe(0);
+  expect(aloneSaid(w)).toEqual([
+    "Cost Guard: nobody can be asked in this run, so the task may start no more subagents, and carries on with those it has.",
+  ]);
+  expect(f[HANDOFF]).toBe(undefined);
+  expect(await step($, 1)).toBe(""); // the main chat carries on
+  await finish($);
+  expect(f[MONTH]).toContain('"isStopped":false');
+});
+
+test("at the count of subagents with nobody set to stop, the task is stopped and a note left", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  spawns(on);
+  w.surfaces = [];
+  await fanningOut($, w, { fanOut: 2, nobody: "stop" });
+  const out = await spawnMany($, 3);
+  expect(started(out)).toBe(2);
+  expect(out[2]).toContain("the task was stopped when it had started 2 subagents");
+  expect(f[HANDOFF]).toContain("- Limit: 2 subagents, the most a task may start without asking");
+  expect(f[HANDOFF]).toContain("so the task was stopped\n");
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  await finish($);
+  expect(f[MONTH]).toContain('"stoppedBy":"agents"');
+});
+
+test("with no screen the cache question is not asked, and the request is sent", async ($, on) => {
+  const w = world(on);
+  await backAfter($, w, 6);
+  w.surfaces = [];
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+  expect(w.modelCalls).toBe(2);
+});
+
+test("with no screen a task that would be asked about first is not started, and says why", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.surfaces = [];
+  w.store.config = { askAbove: 0.3 };
+  await $.turn.start({ turnId: "t1", text: "write the release notes for this version" });
+  const text = await step($, 0);
+  expect(text).toContain("Cost Guard did not start this task.");
+  expect(text).toContain("Nobody could be asked: this run has no screen.");
+  expect(w.asked.length).toBe(0);
+  expect(w.modelCalls).toBe(0);
+});
+
+test("/spend set nobody chooses what is done, and the settings say it", async ($, on) => {
+  const w = world(on);
+  expect((await $.command.run(spend("set nobody sonnet"))).text).toContain(
+    "with nobody to answer, a task at a limit finishes on Sonnet",
+  );
+  expect((w.store.config as any).nobody).toBe("sonnet");
+  expect((await $.command.run(spend("set nobody stop"))).text).toContain(
+    "with nobody to answer, a task at a limit is stopped",
+  );
+  expect((await $.command.run(spend("set nobody wrapup"))).text).toContain(
+    "with nobody to answer, a task at a limit is asked to wrap up",
+  );
+  expect((w.store.config as any).nobody).toBe("wrapup");
+  const bad = (await $.command.run(spend("set nobody maybe"))).text;
+  expect(bad).toContain("wrapup, sonnet or stop");
+  expect((w.store.config as any).nobody).toBe("wrapup");
+  expect((await $.command.run(spend("help"))).text).toContain("nobody (wrapup, sonnet or stop");
+});
+
+test("a stored choice that is none of the three is read as wrap up", async ($, on) => {
+  const w = world(on);
+  w.surfaces = [];
+  w.store.config = { nobody: "shrug" };
+  await atItsLimit($);
+  expect(await step($, 4)).toBe("");
+  expect(w.submitted.length).toBe(1);
+  // And is kept as that when the settings are next saved.
+  expect((await $.command.run(spend("set unattended 10"))).text).toContain(
+    "with nobody to answer, a task at a limit is asked to wrap up",
+  );
+  expect((w.store.config as any).nobody).toBe("wrapup");
+});
+
+test("where the summary cannot be asked for, a task with nobody there is stopped as it stood", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.surfaces = [];
+  w.dropSubmit = true;
+  await atItsLimit($);
+  expect(await step($, 4)).toContain("Cost Guard paused this task");
+  expect(w.modelCalls).toBe(4);
+  expect(aloneSaid(w)).toEqual([
+    `Cost Guard: nobody can be asked in this run, so the task was stopped. A note is in ${HANDOFF}.`,
+  ]);
+  expect(f[HANDOFF]).toContain("so the task was stopped\n");
+});
+
+test("with nobody set to sonnet, a task that has made no request is not moved to Sonnet and started", async ($, on) => {
+  const w = world(on);
+  w.surfaces = [];
+  // A limit so low that the first request would pass it.
+  w.store.config = { taskLimit: 0.005, nobody: "sonnet" };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toContain("Nobody could be asked: this run has no screen.");
+  expect(w.modelCalls).toBe(0);
+  expect(aloneSaid(w)[0]).toContain("so the task was stopped");
+});
+
+test("with prompts off the note does not name the project a budget is for", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.surfaces = [];
+  w.store.config = { taskLimit: null, projects: { [BILLING]: { weekly: 3, monthly: null } } };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  await step($, 1); // $2.40 in this project this week
+  expect(await step($, 2)).toBe(""); // the next would pass $3.00: asked to wrap up
+  expect(f[HANDOFF]).toContain("- Limit: the $3.00 weekly budget for billing\n");
+  await step($, 3);
+  await finish($);
+
+  await $.command.run(spend("set prompts off"));
+  await $.turn.start({ turnId: "t2", text: "add another helper" });
+  await step($, 0, "t2");
+  expect(f[HANDOFF]).toContain("- Limit: the $3.00 weekly budget for this project\n");
+  expect(f[HANDOFF]).not.toContain("billing");
+});
+
+test("a stop chosen later is not put down to an earlier question nobody answered", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  w.store.config = { nobody: "sonnet" };
+  const { fifth } = await leftWaiting($, w);
+  await w.pass(60 * MINUTE);
+  expect(await fifth).toBe(""); // nobody answered: it carries on on Sonnet, to $7.50
+  // Someone is back, and at the next limit chooses to stop.
+  w.isAway = false;
+  await step($, 5);
+  const text = await step($, 6);
+  expect(w.asked.length).toBe(2);
+  expect(text).toContain("Cost Guard paused this task at your limit.");
+  expect(text).not.toContain("unanswered");
+  expect(w.toasts.some((t) => t.includes("Cost Guard paused the task at about"))).toBe(true);
+});
+
+test("nor is a stop chosen after a task was shut to more subagents with nobody there", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  spawns(on);
+  w.surfaces = [];
+  await fanningOut($, w, { fanOut: 2, stepLimit: 3 });
+  await spawnMany($, 3); // the third is refused: nobody could be asked
+  w.surfaces = ["terminal"];
+  await step($, 1);
+  await step($, 2);
+  const text = await step($, 3); // the fourth request: asked, and stopped by choice
+  expect(text).toContain("Cost Guard paused this task at your limit.");
+  expect(text).not.toContain("Nobody could be asked");
 });

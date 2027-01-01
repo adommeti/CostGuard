@@ -64,15 +64,30 @@ Tab to move to the pane first. A click works only in fullscreen rendering.
 ### A task stopped and I did not choose Stop
 
 **Cause:** the pause question was closed without an answer, which counts as
-Stop. Or it was left unanswered for an hour, which does too. The message that
-ends the turn says which: "Its question was closed without an answer", or "went
-unanswered for 60 minutes". A message with neither means Stop was chosen, or
-something other than an amount was typed under Other. In a run with no screen,
-such as `claude -p`, nobody can answer, so every limit stops the task.
+Stop. Or nobody was there: it was left unanswered for an hour, or the run has no
+screen, such as `claude -p`. The message that ends the turn says which: "Its
+question was closed without an answer", "went unanswered for 60 minutes", or
+"Nobody could be asked: this run has no screen". A message with none of them
+means Stop was chosen, or something other than an amount was typed under Other.
+
+With nobody there the task is asked to wrap up before it stops, unless you have
+chosen otherwise with `/spend set nobody`, and a note is left in
+`~/.claude/cost-guard/handoff.md`.
 
 **Fix:** send your next message to continue the work as a new task. To avoid
 frequent pauses, raise the default: `/spend set task 10`. To have a question
 wait longer, `/spend set unattended 180`, or `off` to wait without limit.
+
+### A script run ended with a summary and not the finished work
+
+**Cause:** the task reached a limit in a run with no screen. Nobody could be
+asked, so it was asked to wrap up: the default for `/spend set nobody`.
+
+**Fix:** give the run the limit it needs before it starts:
+`/spend set task <amount>`, or `off`. To let a task on Opus or Fable finish on
+Sonnet instead, `/spend set nobody sonnet`. To stop without spending on a
+summary, `/spend set nobody stop`. The note in `~/.claude/cost-guard/handoff.md`
+has the command to resume the session.
 
 ### A question is on the screen and pressing it does nothing
 

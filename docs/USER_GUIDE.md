@@ -79,16 +79,44 @@ Under Other, type the amount and nothing else: `3`, `$2.50` or `add 3`. Anything
 else typed there stops the task. Closing the question without answering stops
 the task. After a stop, your next message starts a new task with a fresh limit.
 
-A question left unanswered for an hour also stops the task, so that a session
-you have walked away from is not held for good. You are told by a toast, and
-outside the terminal with `notify` on. If the question is still on your screen
-when you come back, it no longer does anything: send a message to carry on.
-`/spend set unattended 30` changes the wait to 30 minutes, and
-`/spend set unattended off` waits as long as it takes.
+### When nobody is there to answer
 
-In a run with no screen, such as `claude -p`, nobody can answer, so the task
-stops at the limit: $5 unless changed, and at a budget if one is set. For
-scripts, set the limit you want first with `/spend set task <amount>`, or `off`.
+A question cannot wait for ever, and in some runs it cannot be asked at all.
+What Cost Guard does then is yours to choose in advance:
+
+| `/spend set nobody` | What happens at a limit                                                                                                                     |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `wrapup` (default)  | The task is asked to say what is done, what is not, and the next step. It may make the two requests that takes, and then stops              |
+| `sonnet`            | A task on Opus or Fable carries on on Sonnet, once, with half its limit again. At a budget, or once it is on Sonnet, it is asked to wrap up |
+| `stop`              | The task stops where it stands                                                                                                              |
+
+It applies in two cases:
+
+- **A question nobody answers.** After an hour the choice is applied, so that a
+  session you have walked away from is not held for good. You are told by a
+  toast, and outside the terminal with `notify` on. If the question is still on
+  your screen when you come back, it no longer does anything: send a message to
+  carry on. `/spend set unattended 30` changes the wait to 30 minutes, and
+  `/spend set unattended off` waits as long as it takes.
+- **A run with no screen**, such as `claude -p`, a script or a job in CI. Nobody
+  can be asked, so no question is asked and the choice is applied at once.
+
+Closing a question yourself is still a stop: you were there.
+
+Where the task goes no further, a note is left in
+`~/.claude/cost-guard/handoff.md`: the task, which limit it met, what it had
+spent, what was done, and the command to resume it. The file is replaced each
+time. With `prompts` off it names the task by its kind and holds no folder.
+
+Some things the choice does not change. A task that has made no request, as when
+a budget is already spent, is not started. A task that would be asked about
+before it starts (`ask`, or whether it fits your plan limit) is not started
+either. At the count of subagents, `wrapup` and `sonnet` start no more and let
+the task carry on. In a run with no screen the question about a lapsed cache is
+not asked, and the message is sent.
+
+For scripts, set the task limit you want first with `/spend set task <amount>`,
+or `off`: it is $5 unless changed.
 
 Raising limits often is a sign the default is low. After three raises Cost Guard
 suggests a higher default, and starts counting again.
@@ -737,7 +765,8 @@ be shares of only part of the task.
 | `ask`                | dollars or `off`                         | off     | A prompt estimated at or above this is asked about before it starts                                                                                                                     |
 | `steps`              | a whole number or `off`                  | off     | The most model requests one task may make before it pauses and asks                                                                                                                     |
 | `minutes`            | a whole number or `off`                  | off     | The most minutes one task may run before it pauses and asks                                                                                                                             |
-| `unattended`         | a whole number or `off`                  | 60      | Minutes a pause question waits for an answer before the task is stopped; `off` waits without limit                                                                                      |
+| `unattended`         | a whole number or `off`                  | 60      | Minutes a pause question waits for an answer before what `nobody` says is done; `off` waits without limit                                                                               |
+| `nobody`             | `wrapup`, `sonnet` or `stop`             | wrapup  | What is done at a limit when nobody can answer: in a run with no screen, or when a question has waited its time out                                                                     |
 | `away`               | dollars or `off`                         | 25      | What a session may spend by itself, in turns nobody typed, before it is held until someone types                                                                                        |
 | `agent <kind>`       | `haiku`, `sonnet` or `off`               | off     | A cheaper model for one kind of subagent, such as `Explore`. Never moves one to a dearer model                                                                                          |
 | `fanout`             | a whole number or `off`                  | 10      | How many subagents one task may start before it is asked whether to start more                                                                                                          |
@@ -785,8 +814,9 @@ subagents, the eleventh waits and you are asked:
 - **Stop the task.**
 
 Under Other, a whole number allows that many more; anything else typed there
-stops the task. Closing the question, or leaving it unanswered for the time set
-by `unattended`, stops the task, as at any limit.
+stops the task. Closing the question stops the task, as at any limit. With
+nobody there to answer, no more are started and the task carries on, unless you
+have chosen `/spend set nobody stop`.
 
 Every new start counts while a task is running: ordinary subagents, a workflow's
 agents, teammates and forks. An agent being resumed is not counted again, and

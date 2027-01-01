@@ -565,6 +565,34 @@ model changed to one that still loses its cache on a change of effort, so that
 each still tests what its name says. Nothing here has been run against a real
 session's reading of its cache.
 
+For a limit met with nobody there: with no screen, a task at its limit asked to
+wrap up with no question asked, allowed its two requests and then stopped, and
+logged as wrapped up at that limit; the note, line for line, and with `prompts`
+off; `stop` stopping at once with a note; `sonnet` moving a task on Opus to
+Sonnet with half its limit again, leaving no note, and wrapping it up at the
+next limit; the same choice applied when a question has waited its time out, and
+not a minute before; a question closed by someone there still a stop, and an
+answer from someone there leaving no note; surfaces that cannot be read taken as
+someone being there; the limit on requests, the daily budget, a weekly budget
+and the share of the plan limit each applying the choice, with each limit named
+in the note; a task that has made no request not started; at the count of
+subagents no more started and the task carrying on, and stopped with a note
+under `stop`; the cache question not asked with no screen; a task that would be
+asked about first not started, and saying why; the setting, its three values,
+one that is none of them, a stored one that is none of them, and help; and a
+summary that cannot be asked for ending in a stop and a note. Sixteen of the
+twenty were seen to fail before the code was written, and twenty-five rules were
+then broken in turn, each making a test fail. Four more followed a review, each
+seen to fail first: a task that has made no request not moved to Sonnet and
+started; the note naming no project where a budget is a project's and `prompts`
+is off; and a stop chosen later not put down to a question nobody answered
+earlier, after a move to Sonnet and after a task was shut to more subagents. Two
+older tests of a question nobody answers were given `nobody stop`, under which
+they still describe what happens; one of them also expects the settings line's
+new wording. The test helper that stands for a disk with one ledger now ignores
+writes to other files, as its comment always said. Nothing here has been run
+with no screen: whether a summary can be asked for in `claude -p` is not known.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -663,6 +691,16 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
 24. On Sonnet 5.6 or Opus 5.6 at high effort, in a long chat, a small task is
     offered medium effort. Take it, and check with `/usage` that the next
     request read the chat from the cache.
+
+25. `claude -p "a task that will pass a one-cent limit"` after
+    `/spend set task 0.01`: the run ends with a summary, not mid-task, and
+    `~/.claude/cost-guard/handoff.md` names the limit and the session. If it
+    ends mid-task, the summary could not be asked for in print mode: note that.
+    Repeat with `/spend set nobody stop` (stops at once) and `sonnet` (the next
+    request goes to Sonnet).
+26. At a terminal with `/spend set unattended 1`, leave a limit question open
+    for a minute: the task wraps up, the toast says nobody answered, and the
+    question left on screen does nothing when pressed.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

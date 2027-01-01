@@ -182,6 +182,24 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 Merged since 0.9.0 and not yet in a tagged version.
 
+- **New: what is done at a limit when nobody can answer is chosen in advance.**
+  `/spend set nobody wrapup`, `sonnet` or `stop`. It applies in a run with no
+  screen (`claude -p`, a script, CI), where it is applied at once, and when a
+  question has waited its time out. **The default is `wrapup`, which is a change
+  for both**: the task is asked to say where it got to, and makes up to two more
+  requests doing so, where before it was stopped on the spot. A note is left in
+  `~/.claude/cost-guard/handoff.md` with the limit, what was spent and how to
+  carry on. `/spend set nobody stop` brings the old behaviour back. `sonnet`
+  lets a task on Opus or Fable carry on on Sonnet, once, with half its limit
+  again. At the count of subagents no more are started and the task carries on.
+  A question someone closes is still a stop (ADR-021).
+
+- Changed: with no screen the question about a lapsed cache is not asked, and
+  the request is sent. Before, it stopped the run.
+
+- Changed: a task stopped because nobody could be asked says so. Before, it said
+  its question "was closed without an answer".
+
 - **Changed: the question about a lapsed cache goes by Claude Code's own
   clock.** Claude Code now reports whether the chat's prompt cache is warm, how
   long it is kept and how much the next request would write to it again, and
