@@ -24,6 +24,32 @@ The shared `world()` helper sets up:
 - an in-memory plugin store;
 - a queue of answers for the question dialog; an empty queue dismisses it.
 
+`hooks/pure.test.ts`, run by the same command, calls the functions the figures
+come from directly, with no engine: `costOf` and the price table, `totalsOf`,
+`estimate` and `digestOf`. Each expected figure is worked in a comment beside
+it. Dates are built from noon by the local clock, so the file passes in any time
+zone. These describe code that was already there, so none could be seen to fail
+first: sixteen rules were broken in turn instead, and each made at least one of
+them fail. They cover:
+
+- a response priced from its tokens; a cache write at a quarter over the input
+  price, and at twice it where kept an hour; which row of the price table a
+  model takes; an unknown model priced as the current Sonnet; the dearer price
+  for a long prompt; counts that are missing or below zero; one family's price
+  over another's, and the cost of carrying a chat to another;
+- today's spend; a week's and a month's totals, pace and the day a budget runs
+  out; what is safe today, taken as the day began, and nothing once a budget is
+  spent; a project's budget counted from the day it was set; a usual day as the
+  middle of at least five;
+- starter figures, scaled by size, model family, what a dollar is worth and a
+  correction held between a half and twice; a longer request taken for a bigger
+  task; five past tasks used in place of starter figures; the fall from a
+  narrower group of past tasks to a broader one; re-reading left out of a past
+  task and this chat's added; ten tasks in all with too few of a kind; recent
+  tasks preferred from ten; and the floors;
+- the digest's seven days, its splits by kind, project, model and effort, and
+  three of its habits with their thresholds and savings.
+
 ### 2.2 Validation (automated)
 
 `claude plugin validate --strict .` reads the manifest, the marketplace file and
@@ -500,7 +526,7 @@ These behaviours exist in the code and have no test. Each is a candidate for the
 next change that touches its area.
 
 - The monthly budget's notice, and its pace wording ("on pace for", "runs out").
-- The estimator's fall from a narrower group of past tasks to a broader one.
+
 - Muting by presses: three dismissals of the feedback question; three declines
   of a tip. That a kind already muted in the store stays quiet is tested.
 - Failure paths: a sizing or rewrite call that times out or errors; a throwing
@@ -516,6 +542,10 @@ next change that touches its area.
 - `session.start` cannot be driven to its end in the harness: the prices test
   catches the error it ends in.
 - A failed write during an export.
+- Of the functions with no engine in them, `dashboardHtml`, `periodDays` on its
+  own, the scorecard and the cache figures are still reached only through the
+  hooks. The digest's habits about effort, subagents and vague prompts have no
+  direct test.
 
 ## 5. Manual checks before a release
 
