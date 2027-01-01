@@ -479,8 +479,8 @@ A model the list does not have is priced as Sonnet 5.6, which is a guess. The
 first time such a model answers, one line says so. It is said once for each
 model, and the report and `/spend prices` go on naming it. Add the model to
 `prices.json` and the guess is gone. Fast mode on a model with no fast price
-here is priced at its standard rate and named the same way, as "model in fast
-mode".
+here is priced at that model's standard rate. The report names it as "model in
+fast mode", and `/spend prices` lists it on a line of its own.
 
 ## Estimates and how they learn
 

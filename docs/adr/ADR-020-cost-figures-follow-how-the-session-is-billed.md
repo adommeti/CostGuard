@@ -79,8 +79,11 @@ for each model.
 - Fable 5.2, Mythos 5.2, Opus 5.6, Opus 5.5 and Opus 5 are each priced at their
   fast-mode rates where a transcript marks a request as fast. A read from the
   cache keeps the share of the input price it has at standard speed.
-- Fast mode on a model with no fast price here is priced at the standard rate
-  and listed with the models priced by guess, as "model in fast mode".
+- Fast mode on a model with no fast price here is priced at that model's
+  standard rate and named as a guess, as "model in fast mode". `/spend prices`
+  lists these apart from the models priced as Sonnet. A fast price belongs to
+  the versions that have one: a later version of the same family, which this
+  list has not heard of, is a guess.
 - A person's own `prices.json` row stands at either speed.
 - This changes what past chats are priced at. Live spend was already right: it
   is the session's own figure, which has fast mode in it. The shares in
@@ -94,10 +97,11 @@ for each model.
   models have been remarked on is kept in the plugin store, the last twenty of
   them, so it is said once on the machine and not once a session.
 - `/spend prices` shows the day the list was last checked, the current model of
-  each family at the prices in use, fast mode and long-prompt prices where a
-  model has them, what a write to the cache costs, how long this chat's cache is
-  kept where Claude Code reports it, every model priced by guess in this session
-  or in past chats, and how to add or correct a price. It reads `prices.json`
+  each family at the prices in use, a person's own included under whatever name
+  matches the model's id, fast mode and long-prompt prices where a model has
+  them, what a write to the cache costs, how long this chat's cache is kept
+  where Claude Code reports it, every model priced by guess in this session or
+  in past chats, and how to add or correct a price. It reads `prices.json`
   afresh, so a file changed since the session began is in use from then on.
 
 ## Consequences

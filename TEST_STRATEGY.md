@@ -556,10 +556,14 @@ fast rate, with fast mode on a model that has no fast price named as a guess.
 Six more call the price functions directly. Twenty-five of the thirty-three were
 seen to fail before the code was written. Thirty-four rules were then broken in
 turn, the other eight tests' among them, and each made a test fail; three did
-not at first, and the tests were tightened until they did. Two older tests had
-their model changed to one that still loses its cache on a change of effort, so
-that each still tests what its name says. Nothing here has been run against a
-real session's reading of its cache.
+not at first, and the tests were tightened until they did. Three more followed a
+review, each seen to fail first: a price given under a model's full id shown by
+`/spend prices`; fast mode with no fast price listed apart from the models
+priced as Sonnet; and a fast price not given to a later version of its family,
+or to a dated id that begins as a newer model's does. Two older tests had their
+model changed to one that still loses its cache on a change of effort, so that
+each still tests what its name says. Nothing here has been run against a real
+session's reading of its cache.
 
 ## 4. Known gaps in automated coverage
 

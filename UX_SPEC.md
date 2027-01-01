@@ -279,10 +279,11 @@ checked; one line for the current model of each family, cheapest first, as "Opus
 5.6: $4 in, $20 out, $0.20 read from the cache. In fast mode: $8, $40, $0.40.";
 what a write to the cache costs; "This chat's prompt cache is kept for an hour
 after each request, as Claude Code reports it." where it does; "Priced by guess,
-as Sonnet 5.6: ..." or "No model seen so far is priced by guess."; a line on the
-person's own `prices.json` where there is one; and how to add a price. Prices
-here are list prices, written without the two decimals of section 5 where they
-are whole dollars.
+as Sonnet 5.6: ..." and "Priced at the standard rate, with no fast-mode price
+known: ...", each where there is one to name, or "No model seen so far is priced
+by guess."; a line on the person's own `prices.json` where there is one; and how
+to add a price. Prices here are list prices, written without the two decimals of
+section 5 where they are whole dollars.
 
 ## 5. Wording
 

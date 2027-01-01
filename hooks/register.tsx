@@ -114,7 +114,9 @@ import {
   effortKeepsCache,
   FALLBACK_NAME,
   familyPriceOf,
+  guessModelOf,
   isCustom,
+  isFastGuess,
   isKnown,
   isStillGuess,
   loadPrices,
@@ -2720,6 +2722,8 @@ async function pricesCommand($: EngineInterface): Promise<string> {
   const past = (await consentOf($)) === "yes" ? ((await loadHistory($))?.unknown ?? []) : [];
   // A model given a price since it was listed is a guess no longer.
   const guessed = [...new Set([...(seen?.models ?? []), ...past])].filter(isStillGuess);
+  const unknown = guessed.filter((m) => !isFastGuess(m));
+  const fast = guessed.filter(isFastGuess);
   return [
     `Cost Guard's prices for the current models, in US dollars per million tokens, as checked on ${TABLE_DATE}. Earlier models are priced too.`,
     ...rows,
@@ -2729,9 +2733,14 @@ async function pricesCommand($: EngineInterface): Promise<string> {
           `This chat's prompt cache is kept for ${ttl === "1h" ? "an hour" : "five minutes"} after each request, as Claude Code reports it.`,
         ]
       : []),
-    guessed.length > 0
-      ? `Priced by guess, as ${FALLBACK_NAME}: ${guessed.join(", ")}.`
-      : "No model seen so far is priced by guess.",
+    ...(guessed.length === 0 ? ["No model seen so far is priced by guess."] : []),
+    // Two kinds of guess: a model with no price at all, and one with none for fast mode.
+    ...(unknown.length > 0 ? [`Priced by guess, as ${FALLBACK_NAME}: ${unknown.join(", ")}.`] : []),
+    ...(fast.length > 0
+      ? [
+          `Priced at the standard rate, with no fast-mode price known: ${fast.map(guessModelOf).join(", ")}.`,
+        ]
+      : []),
     ...(file === "bad"
       ? ["Your prices.json could not be read, so the built-in prices are used."]
       : isCustom()

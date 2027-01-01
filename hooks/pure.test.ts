@@ -135,6 +135,20 @@ test("fast mode on a model with no fast price is priced at its standard one, and
   expect(priceOf("claude-opus-5-6", 0, true).output).toBe(40);
 });
 
+test("a fast price belongs to the versions that have one, and not to a later version of the family", () => {
+  // The first Opus 5 has a fast price, under its plain name or a dated one.
+  expect(priceOf("claude-opus-5", 0, true).input).toBe(10);
+  expect(priceOf("claude-opus-5-20260301", 0, true).input).toBe(10);
+  // A later Opus 5 this list has never heard of does not: its standard price, $5, and a guess.
+  expect(priceOf("claude-opus-5-7", 0, true).input).toBe(5);
+  expect(isKnown("claude-opus-5-7", true)).toBe(false);
+  expect(isKnown("claude-opus-5-7-20270301", true)).toBe(false);
+  // Nor a dated Fable 5, whose name begins as Fable 5.2's does.
+  expect(isKnown("claude-fable-5-20260101", true)).toBe(false);
+  expect(effortKeepsCache("claude-fable-5-20260101")).toBe(false);
+  expect(effortKeepsCache("claude-fable-5-2-20261201")).toBe(true);
+});
+
 test("a change of effort keeps the cache from Fable 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5 on", () => {
   for (const kept of [
     "claude-fable-5-1",

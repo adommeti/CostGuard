@@ -8864,9 +8864,10 @@ test("a model priced by guess is no longer listed once the person's own file pri
   };
   w.store.noticed = { models: ["mystery-9"] };
   const out = (await $.command.run(spend("prices"))).text;
-  // mystery-9 has a price now. The other two are still a guess.
+  // mystery-9 has a price now. The other two are still a guess, each of its own kind.
+  expect(out).toContain("Priced by guess, as Sonnet 5.6: old-model-3.");
   expect(out).toContain(
-    "Priced by guess, as Sonnet 5.6: old-model-3, claude-sonnet-5-6 in fast mode.",
+    "Priced at the standard rate, with no fast-mode price known: claude-sonnet-5-6.",
   );
   // The report lists the same.
   await $.command.run(spend("report"));
@@ -8876,8 +8877,10 @@ test("a model priced by guess is no longer listed once the person's own file pri
   f[`${DATA}/prices.json`] = JSON.stringify({
     models: { mystery: { input: 1, output: 5 }, "old-model": { input: 1, output: 5 } },
   });
-  expect((await $.command.run(spend("prices"))).text).toContain(
-    "Priced by guess, as Sonnet 5.6: claude-sonnet-5-6 in fast mode.",
+  const later = (await $.command.run(spend("prices"))).text;
+  expect(later).not.toContain("as Sonnet 5.6");
+  expect(later).toContain(
+    "Priced at the standard rate, with no fast-mode price known: claude-sonnet-5-6.",
   );
   await $.command.run(spend("report"));
   const again = await $.ui.mount({ ...PANE, surface: "terminal" });
@@ -8964,6 +8967,13 @@ test("/spend prices shows the person's own prices where their file gives them, a
   // A read from the cache at a tenth of the input price, where the file names none.
   expect(out).toContain("Opus 5.6: $6 in, $30 out, $0.60 read from the cache.\n");
   expect(out).toContain("Your prices.json sets the price of: opus-5-6.");
+  // A price given under the model's full id is the one in use, and the one shown.
+  f[`${DATA}/prices.json`] = JSON.stringify({
+    models: { "claude-opus-5-6": { input: 3, output: 15, cacheRead: 0.15 } },
+  });
+  expect((await $.command.run(spend("prices"))).text).toContain(
+    "Opus 5.6: $3 in, $15 out, $0.15 read from the cache.\n",
+  );
   f[`${DATA}/prices.json`] = "{ not json";
   const bad = (await $.command.run(spend("prices"))).text;
   expect(bad).toContain("Your prices.json could not be read, so the built-in prices are used.");

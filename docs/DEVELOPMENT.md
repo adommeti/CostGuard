@@ -129,7 +129,8 @@ and Claude Code's page on prompt caching:
 1. `TABLE`: a row for the model, above any broader row that would match it.
    `LONG` if it charges more for a long prompt.
 2. `FAST`: its fast-mode prices, if it has fast mode. A read from the cache
-   keeps the share of the input price it has at standard speed.
+   keeps the share of the input price it has at standard speed. A row names the
+   versions that have the price and must not match a later one.
 3. `CURRENT`: the family's current model, and `FALLBACK` with `FALLBACK_NAME` if
    the current Sonnet changed.
 4. `EFFORT_KEEPS_CACHE`: whether a change of effort keeps the cache on it.

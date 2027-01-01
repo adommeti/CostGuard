@@ -33,10 +33,13 @@ const LONG: ReadonlyArray<readonly [RegExp, number, Price]> = [
 // Fast mode: the same model answering sooner, at twice its prices across the whole
 // context window. A read from the cache keeps the share of the input price it has
 // at standard speed. A model that is not here has no fast mode that is priced.
+// Each row names the versions that have one, and no later version of the family:
+// a digit after the version is another version, or the date of an earlier one.
 const FAST: ReadonlyArray<readonly [RegExp, Price]> = [
-  [/fable-5-2|mythos-5-2/, { input: 16, output: 80, cacheRead: 0.4 }],
-  [/opus-5-[56]/, { input: 8, output: 40, cacheRead: 0.4 }],
-  [/opus-5/, { input: 10, output: 50, cacheRead: 1 }],
+  [/(?:fable|mythos)-5-2(?!\d)/, { input: 16, output: 80, cacheRead: 0.4 }],
+  [/opus-5-[56](?!\d)/, { input: 8, output: 40, cacheRead: 0.4 }],
+  // The first Opus 5, by its plain name or a dated one, and not Opus 5.7.
+  [/opus-5(?!-\d{1,2}(?:\D|$))/, { input: 10, output: 50, cacheRead: 1 }],
 ];
 
 // Unknown models are priced as the current Sonnet.
@@ -97,11 +100,16 @@ const IN_FAST_MODE = " in fast mode";
 export const guessNameOf = (model: string, isFast: boolean): string =>
   isFast && isKnown(model) ? `${model}${IN_FAST_MODE}` : model;
 
+/** Whether a name so listed is a model priced at its standard rate for want of a fast one; otherwise it is priced as the fallback. */
+export const isFastGuess = (name: string): boolean => name.endsWith(IN_FAST_MODE);
+
+/** The model in a name so listed. */
+export const guessModelOf = (name: string): string =>
+  isFastGuess(name) ? name.slice(0, -IN_FAST_MODE.length) : name;
+
 /** Whether a name so listed is still priced by guess: a prices file may have given it a price since. */
 export const isStillGuess = (name: string): boolean =>
-  name.endsWith(IN_FAST_MODE)
-    ? !isKnown(name.slice(0, -IN_FAST_MODE.length), true)
-    : !isKnown(name);
+  !isKnown(guessModelOf(name), isFastGuess(name));
 
 /** Whether a prices file is in use. */
 export const isCustom = () => custom.length > 0;
@@ -110,11 +118,13 @@ export const isCustom = () => custom.length > 0;
 export const ownNames = (): string[] => custom.map(([name]) => name);
 
 // The current model of each family, for comparing families by price.
+// By full id, so that a person's own price for one, under any name that matches
+// its id, is the price used for the family.
 const CURRENT: Record<string, string> = {
-  haiku: "haiku-5-5",
-  sonnet: "sonnet-5-6",
-  opus: "opus-5-6",
-  fable: "fable-5-2",
+  haiku: "claude-haiku-5-5",
+  sonnet: "claude-sonnet-5-6",
+  opus: "claude-opus-5-6",
+  fable: "claude-fable-5-2",
 };
 
 /** One line of what `/spend prices` shows. */
@@ -133,7 +143,7 @@ export function currentPrices(): PriceRow[] {
     const fast = ownRowOf(id) ? undefined : fastRowOf(id);
     const long = ownRowOf(id) ? undefined : LONG.find(([p]) => p.test(id));
     return {
-      name: `${tier.charAt(0).toUpperCase()}${tier.slice(1)} ${id.slice(tier.length + 1).replace("-", ".")}`,
+      name: `${tier.charAt(0).toUpperCase()}${tier.slice(1)} ${id.slice(id.indexOf(tier) + tier.length + 1).replace("-", ".")}`,
       price: priceOf(id),
       ...(fast ? { fast } : {}),
       ...(long ? { long: { over: long[1], price: long[2] } } : {}),
@@ -148,7 +158,7 @@ export const FALLBACK_NAME = "Sonnet 5.6";
 // message it applies to, and what the cache holds of the chat stays good. On an
 // earlier model each effort level has a cache of its own.
 const EFFORT_KEEPS_CACHE =
-  /(?:fable|mythos)-(?:5-[1-9]|[6-9])|(?:opus|sonnet|haiku)-(?:5-[5-9]|[6-9])/;
+  /(?:fable|mythos)-(?:5-[1-9]|[6-9])(?!\d)|(?:opus|sonnet|haiku)-(?:5-[5-9]|[6-9])(?!\d)/;
 
 /** Whether a change of effort on this model leaves the chat's prompt cache in use. */
 export const effortKeepsCache = (model: string): boolean =>

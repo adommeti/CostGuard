@@ -349,7 +349,7 @@ Team reporting is out of scope (section 8).
 
 ### 4.18 Prices that follow the session (after 0.9.0)
 
-- FR-71: The question about a lapsed prompt cache (FR-52) goes by Claude Code's
+- FR-71: The question about a lapsed prompt cache (FR-46) goes by Claude Code's
   own reading of the main chat's cache where the session gives one: nothing is
   asked while it is warm or where no count of what would be written again is
   given, and the count is priced at the lifetime the reading names. Where the
@@ -362,8 +362,9 @@ Team reporting is out of scope (section 8).
   effort is taken to cost nothing of the cache, and the lower-effort tip and
   rule are not held back by the length of the chat.
 - FR-74: A request a transcript marks as made in fast mode is priced at the
-  model's fast-mode rate. Where the model has none here, it is priced at the
-  standard rate and named as a guess.
+  model's fast-mode rate. Where that version of the model has none here, it is
+  priced at its standard rate and named as a guess, apart from the models that
+  have no price at all.
 - FR-75: A model with no known price is remarked on once for each model, and
   `/spend prices` shows the day the list was checked, the prices in use, how
   long this chat's cache is kept, and the models priced by guess.
