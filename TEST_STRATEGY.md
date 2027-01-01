@@ -606,9 +606,12 @@ Four more call the split directly: two sessions with the dearest first and this
 one named, rows of other days, of no cost and of no session left out; nothing
 with one of each; branches within the session's project only; and points summed.
 Twelve of the fourteen were seen to fail before the code was written, and
-fifteen rules were then broken in turn, each making a test fail. Two live
-sessions have not been run against each other: the test stands in for the second
-by writing to the store as it would.
+fifteen rules were then broken in turn, each making a test fail. Three more
+followed a review, each seen to fail first: a project's spend forgotten even
+where other sessions write at every try; one branch and a task with none
+recorded not shown as two; and a row whose session is not a name left out
+without breaking the report. Two live sessions have not been run against each
+other: the test stands in for the second by writing to the store as it would.
 
 ## 4. Known gaps in automated coverage
 

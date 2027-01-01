@@ -574,3 +574,26 @@ test("each part says how many points of the plan limit its tasks used, where any
     { name: "this session", usd: 2, win: 3 },
   ]);
 });
+
+test("one branch and a task with none recorded is not two branches", () => {
+  const here = "/work/billing";
+  const rows = [
+    row({ session: S1, project: here, branch: "main", actual: 1 }),
+    row({ session: S1, project: here, actual: 0.5 }),
+  ];
+  expect(todayByOf(rows, ago(0), S1, here)).toBe(null);
+});
+
+test("a row whose session is not a name is left out of the split, and breaks nothing", () => {
+  const rows = [
+    row({ session: S1, actual: 1 }),
+    row({ session: S2, actual: 2 }),
+    // A ledger line somebody edited by hand.
+    row({ session: 12345 as unknown as string, actual: 4 }),
+    row({ session: "", actual: 4 }),
+  ];
+  expect(todayByOf(rows, ago(0), S1, null)?.sessions.map((x) => x.name)).toEqual([
+    "22222222",
+    "this session",
+  ]);
+});

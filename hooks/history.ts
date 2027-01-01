@@ -1043,20 +1043,27 @@ export function todayByOf(
       .sort((a, b) => b.usd - a.usd);
   };
   const sessions = parts(
-    today.filter((r) => r.session),
+    // A line somebody edited may hold anything here: only a name is a session.
+    today.filter((r) => typeof r.session === "string" && r.session !== ""),
     (r) => r.session ?? "",
     // An id is long and says nothing: its first eight characters tell two apart.
     (id) => (id === session ? "this session" : id.slice(0, 8)),
   );
   // A branch means something only inside its own repository.
   const here = project ? today.filter((r) => r.project === project) : [];
-  const branches = here.some((r) => r.branch)
-    ? parts(
-        here,
-        (r) => r.branch ?? NO_BRANCH,
-        (name) => name,
-      )
-    : [];
+  const named = new Set(
+    here.flatMap((r) => (typeof r.branch === "string" && r.branch ? [r.branch] : [])),
+  );
+  // Two branches by name make a split. A task with none recorded is then a part of it,
+  // and is not a second branch by itself.
+  const branches =
+    named.size >= 2
+      ? parts(
+          here,
+          (r) => (typeof r.branch === "string" && r.branch ? r.branch : NO_BRANCH),
+          (name) => name,
+        )
+      : [];
   return sessions.length > 0 || branches.length > 0 ? { sessions, branches } : null;
 }
 

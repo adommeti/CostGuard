@@ -9626,3 +9626,26 @@ test("the exported page splits today by session too", async ($, on) => {
     "Today by session: 9f8e7d6c $2.40, this session $1.20.",
   );
 });
+
+test("a project's spend is forgotten even where other sessions write every time it is tried", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, projects: { [BILLING]: { weekly: 100, monthly: null } } };
+  w.store.spend = {
+    days: { [TODAY]: 3 },
+    sess: { s1: 0 },
+    unit: "list",
+    projects: { [BILLING]: { [TODAY]: 3 } },
+  };
+  // Each time this session goes to write, another has just written.
+  let others = 0;
+  w.beforeSet = (key) => {
+    if (key !== "spend" || others >= 3) return;
+    others += 1;
+    w.put("spend", { ...(w.store.spend as object), days: { [TODAY]: 3 + others } });
+  };
+  await $.command.run(spend("set weekly off here"));
+  await until(() => (w.store.spend as any).projects === undefined);
+  // The folder's path is gone, as was promised, and the day's total is the latest read.
+  expect((w.store.spend as any).projects).toBe(undefined);
+  expect((w.store.spend as any).days[TODAY]).toBe(6);
+});

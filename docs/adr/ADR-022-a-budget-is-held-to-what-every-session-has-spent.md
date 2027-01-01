@@ -54,7 +54,10 @@ and by branch.
   the store is brought up to date at its next count, as after any write that
   fails.
 - Taking away what was kept for a project, when its last budget goes, is written
-  the same way.
+  the same way, with one difference. Nothing tries it again later, and a
+  folder's path is not to be left behind. So where other sessions have written
+  each time, a last write is made whatever they wrote. What one of them counted
+  in that moment is counted again at its next request.
 
 ### 3. No cost is reserved
 
@@ -69,7 +72,9 @@ and by branch.
   each session's part: "Today by session: this session $3.20, 9f8e7d6c $1.10".
   Another session is named by the first eight characters of its id.
 - Once they are on two branches or more in the project the session is in, it
-  gives each branch's part. A worktree shows as its branch.
+  gives each branch's part. A worktree shows as its branch. A task with no
+  branch recorded is a part of such a split, and is not a second branch by
+  itself.
 - On a subscription each part also says how many points of the 5-hour plan limit
   its tasks recorded (ADR-019).
 - All of it is worked out from the ledger, in the pane, the text report and the

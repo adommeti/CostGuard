@@ -444,13 +444,20 @@ async function countedInto(
 /** Drops what was kept of a project's spend, when its last budget is taken away. */
 export function forgetProject($: EngineInterface, project: string): Promise<void> {
   const run = chain.then(async () => {
-    for (let tries = 0; tries < SPEND_TRIES; tries += 1) {
+    for (let tries = 0; tries <= SPEND_TRIES; tries += 1) {
       const held = await readSpend($);
       if (!held?.s.projects?.[project]) return;
       const { [project]: _gone, ...rest } = held.s.projects;
       const { projects: _all, ...base } = held.s;
       const next = Object.keys(rest).length > 0 ? { ...base, projects: rest } : base;
       // Taken out of what is there now, whatever another session has just added to it.
+      // Nothing tries this again later, and a folder's path is not to be left behind: where
+      // other sessions have written each time, the last try is made whatever they wrote.
+      // What one of them counted in that moment is counted again at its next request.
+      if (tries === SPEND_TRIES) {
+        await $.store.set("spend", next);
+        return;
+      }
       if ((await $.store.set("spend", next, { ifVersion: held.version })).isSet) return;
     }
   });
