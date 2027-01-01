@@ -70,6 +70,8 @@ function world(on: any, answers: string[] = []) {
     failSet: null as null | string,
     /** A store key that cannot be read. */
     failGet: null as null | string,
+    /** Every store key read, in order. */
+    reads: [] as string[],
     /** The session's cost cannot be read. */
     failUsage: false,
     /** What another session does just before a write of this one's lands. */
@@ -166,6 +168,7 @@ function world(on: any, answers: string[] = []) {
     },
   });
   on("store.get", (_: unknown, e: any) => {
+    w.reads.push(String(e.key));
     if (e.key === w.failGet) throw new Error("the store cannot be read");
     if (!e.isVersioned) return { value: w.store[e.key] };
     const read = { value: w.store[e.key], version: versionOf(e.key) };
@@ -9443,4 +9446,206 @@ test("nor is a stop chosen after a task was shut to more subagents with nobody t
   const text = await step($, 3); // the fourth request: asked, and stopped by choice
   expect(text).toContain("Cost Guard paused this task at your limit.");
   expect(text).not.toContain("Nobody could be asked");
+});
+
+// ---------------------------------------------------------------- after 0.9.0: budgets that hold across sessions
+
+/** What another session has brought a day's total to, written to the store as it would write it. */
+const otherSpent = (w: any, total: number, day = TODAY) =>
+  w.put("spend", {
+    ...(w.store.spend as object),
+    days: { ...((w.store.spend as any)?.days ?? {}), [day]: total },
+    sess: { ...((w.store.spend as any)?.sess ?? {}), s2: total },
+    unit: "list",
+  });
+
+test("what another session spends while this one is between requests is seen before the next", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { taskLimit: null, dailyBudget: 10 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $1.20 today, by this session
+  // A long command runs here. Meanwhile another session brings today to $9.50.
+  otherSpent(w, 9.5);
+  // The next request would make it $10.70: asked before it is sent.
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("today's spend is about $9.50 of the $10.00 daily budget");
+  expect(w.modelCalls).toBe(1);
+});
+
+test("a longer budget is held the same way across sessions", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  midWeek(w);
+  w.store.config = { taskLimit: null, weekly: 60, monthly: 400 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $50.20 this week
+  // Another session spends $9 more today, Wednesday: $10.20 today, $59.20 this week.
+  otherSpent(w, 10.2, "2025-11-26");
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked[0]).toContain("spend this week is about $59.20 of the $60.00 weekly budget");
+});
+
+test("with no budget set, the shared total is not read again before a request", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  const spendReads = () => w.reads.filter((k) => k === "spend").length;
+  let before = spendReads();
+  await step($, 1);
+  // Once, after the request, to count what it cost.
+  expect(spendReads() - before).toBe(1);
+  // With a budget it is read before the request too.
+  await $.command.run(spend("set daily 100"));
+  before = spendReads();
+  await step($, 2);
+  expect(spendReads() - before).toBe(2);
+});
+
+test("where the shared total cannot be read before a request, the budget is held to the last reading", async ($, on) => {
+  const w = world(on, ["Stop"]);
+  w.store.config = { taskLimit: null, dailyBudget: 2 };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe(""); // $1.20 today
+  w.failGet = "spend";
+  // The next would pass $2.00 by what was last read: still asked.
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  expect(w.asked.length).toBe(1);
+});
+
+test("spend another session writes between this one's read and its write is not lost", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.store.spend = { days: { [TODAY]: 3 }, sess: { s1: 0 }, unit: "list" };
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  // As this session goes to write its $1.20, another has just written $5.00 of its own.
+  w.beforeSet = (key) => {
+    if (key !== "spend") return;
+    w.beforeSet = null;
+    w.put("spend", { days: { [TODAY]: 8 }, sess: { s1: 0, s2: 5 }, unit: "list" });
+  };
+  await step($, 0);
+  const kept = w.store.spend as any;
+  // $3.00 before, $5.00 by the other, $1.20 by this one.
+  expect(kept.days[TODAY]).toBe(9.2);
+  expect(kept.sess).toEqual({ s2: 5, s1: 1.2 });
+});
+
+test("a project's spend is forgotten without losing what another session wrote meanwhile", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, projects: { [BILLING]: { weekly: 100, monthly: null } } };
+  w.store.spend = {
+    days: { [TODAY]: 3 },
+    sess: { s1: 0 },
+    unit: "list",
+    projects: { [BILLING]: { [TODAY]: 3 } },
+  };
+  w.beforeSet = (key) => {
+    if (key !== "spend") return;
+    w.beforeSet = null;
+    w.put("spend", {
+      days: { [TODAY]: 8 },
+      sess: { s1: 0, s2: 5 },
+      unit: "list",
+      projects: { [BILLING]: { [TODAY]: 8 } },
+    });
+  };
+  await $.command.run(spend("set weekly off here"));
+  await until(() => (w.store.spend as any).projects === undefined);
+  expect((w.store.spend as any).days[TODAY]).toBe(8);
+  expect((w.store.spend as any).sess.s2).toBe(5);
+});
+
+const OTHER = "9f8e7d6c-1111-4222-8333-444455556666";
+
+test("the report splits today by session and by branch once there is more than one", async ($, on) => {
+  const w = world(on);
+  w.repo = BILLING;
+  const f = folder(on, {
+    [`${DATA}/ledger.jsonl`]: [
+      logged({ actual: 2.4, session: OTHER, project: BILLING, branch: "feat/refunds" }),
+      logged({ actual: 1.2, session: "s1", project: BILLING, branch: "main" }),
+    ].join("\n"),
+  });
+  void f;
+  const text = (await $.command.run(spend("report text"))).text;
+  expect(text).toContain("Today by session: 9f8e7d6c $2.40, this session $1.20");
+  expect(text).toContain("Today by branch in billing: feat/refunds $2.40, main $1.20");
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({
+      type: "Text",
+      text: /Today by session: 9f8e7d6c \$2\.40, this session \$1\.20/,
+    }),
+  ).toBeTruthy();
+  expect(await ui.find({ type: "Text", text: /Today by branch in billing/ })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("with one session and one branch today the report says nothing of either", async ($, on) => {
+  const w = world(on);
+  w.repo = BILLING;
+  folder(on, {
+    [`${DATA}/ledger.jsonl`]: logged({
+      actual: 1.2,
+      session: "s1",
+      project: BILLING,
+      branch: "main",
+    }),
+  });
+  expect((await $.command.run(spend("report text"))).text).not.toContain("Today by");
+});
+
+test("on a subscription each session's share of the plan limit is given, and not off one", async ($, on) => {
+  const w = world(on);
+  const rows = [
+    logged({ actual: 2.4, session: OTHER, win: 6 }),
+    logged({ actual: 1.2, session: "s1", win: 3 }),
+  ].join("\n");
+  folder(on, { [`${DATA}/ledger.jsonl`]: rows });
+  w.store.config = { basis: "subscription" };
+  expect((await $.command.run(spend("report text"))).text).toContain(
+    "Today by session: 9f8e7d6c ≈$2.40 (6% of the 5-hour limit), this session ≈$1.20 (3%)",
+  );
+  w.store.config = { basis: "list" };
+  expect((await $.command.run(spend("report text"))).text).toContain(
+    "Today by session: 9f8e7d6c $2.40, this session $1.20",
+  );
+});
+
+test("the exported page splits today by session too", async ($, on) => {
+  world(on);
+  const f = folder(on, {
+    [`${DATA}/ledger.jsonl`]: [
+      logged({ actual: 2.4, session: OTHER }),
+      logged({ actual: 1.2, session: "s1" }),
+    ].join("\n"),
+  });
+  await $.command.run(spend("export"));
+  expect(f[`${DATA}/dashboard.html`]).toContain(
+    "Today by session: 9f8e7d6c $2.40, this session $1.20.",
+  );
+});
+
+test("a project's spend is forgotten even where other sessions write every time it is tried", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null, projects: { [BILLING]: { weekly: 100, monthly: null } } };
+  w.store.spend = {
+    days: { [TODAY]: 3 },
+    sess: { s1: 0 },
+    unit: "list",
+    projects: { [BILLING]: { [TODAY]: 3 } },
+  };
+  // Each time this session goes to write, another has just written.
+  let others = 0;
+  w.beforeSet = (key) => {
+    if (key !== "spend" || others >= 3) return;
+    others += 1;
+    w.put("spend", { ...(w.store.spend as object), days: { [TODAY]: 3 + others } });
+  };
+  await $.command.run(spend("set weekly off here"));
+  await until(() => (w.store.spend as any).projects === undefined);
+  // The folder's path is gone, as was promised, and the day's total is the latest read.
+  expect((w.store.spend as any).projects).toBe(undefined);
+  expect((w.store.spend as any).days[TODAY]).toBe(6);
 });

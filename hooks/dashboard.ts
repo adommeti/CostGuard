@@ -1,4 +1,4 @@
-import type { Report } from "../types";
+import type { Report, TodayPart } from "../types";
 
 const esc = (s: string) =>
   s.replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
@@ -64,6 +64,33 @@ function cacheHtml(r: Report, usd: Money): string {
 }
 
 /**
+ * Today by session and by branch, a line each, where the report has them: "Today
+ * by session: this session $3.20, 9f8e7d6c $1.10". A part whose tasks recorded a
+ * share of the 5-hour plan limit says it, spelled out the first time in a line.
+ */
+export function todayLines(r: Report, usd: Money): string[] {
+  const t = r.todayBy;
+  if (!t) return [];
+  const list = (parts: readonly TodayPart[]) => {
+    let isSpelled = false;
+    return parts
+      .map((p) => {
+        if (p.win === null) return `${p.name} ${usd(p.usd)}`;
+        const share = isSpelled ? `${p.win}%` : `${p.win}% of the 5-hour limit`;
+        isSpelled = true;
+        return `${p.name} ${usd(p.usd)} (${share})`;
+      })
+      .join(", ");
+  };
+  return [
+    ...(t.sessions.length > 0 ? [`Today by session: ${list(t.sessions)}`] : []),
+    ...(t.branches.length > 0
+      ? [`Today by branch in ${r.digest.project ?? "this project"}: ${list(t.branches)}`]
+      : []),
+  ];
+}
+
+/**
  * The report as plain text: for a session that draws no pane, and for a script
  * or a log to keep. It holds figures and the names of project folders, and no
  * prompt text, since a reply can end up where a pane never would.
@@ -79,6 +106,7 @@ export function reportText(r: Report, usd: Money): string {
   return [
     "Cost Guard report. Every figure is an estimate.",
     `Today ${usd(r.today)} · last 7 days ${usd(r.last7)} · last 30 days ${usd(r.last30)}`,
+    ...todayLines(r, usd),
     `Daily figures are from ${r.source}.`,
     "",
     ...(d.tasks
@@ -173,6 +201,9 @@ footer{color:var(--dim);font-size:12px;margin-top:20px}
 <div class="tile"><span>Last 30 days</span><b>${usd(r.last30)}</b></div>
 <div class="tile"><span>Tasks within the estimate range</span><b>${r.score.n ? `${Math.round(r.score.within * 100)}%` : "—"}</b></div>
 </div>
+${todayLines(r, usd)
+  .map((line) => `<p class="sub">${esc(line)}.</p>`)
+  .join("\n")}
 <div class="card"><h2 style="font-size:16px;margin:0 0 8px">Daily cost, last ${r.days.length} days</h2>${bars(r, usd)}</div>
 <div class="card" style="margin-top:12px"><h2 style="font-size:16px;margin:0 0 8px">Recent tasks: estimate vs actual</h2>
 <div class="wrap"><table><thead><tr><th>Day</th><th>Task</th><th>Kind</th><th class="num">Estimate</th><th class="num">Actual</th><th class="num">Limit</th><th>Result</th></tr></thead>

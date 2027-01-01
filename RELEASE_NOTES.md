@@ -182,6 +182,25 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 Merged since 0.9.0 and not yet in a tagged version.
 
+- **Changed: a budget is held to what every session has spent, before each
+  request.** With several sessions open, each one judged a budget by totals it
+  had worked out at the start of its turn or after its own last request. Where a
+  budget is set, a session now reads what all of them have counted just before
+  it sends anything, so what another session spent while this one ran a long
+  command pauses this one before its next request, not after it. Sessions that
+  send at the very same instant can still each pass a budget by one request
+  (ADR-022).
+
+- Fixed: spend counted by one session could be written over by another that
+  wrote at the same moment. It is now written only if nobody has written since
+  it was read, and counted again on top of theirs if somebody has.
+
+- **New: the report says where today's spend came from.** Once today's finished
+  tasks are from more than one session, or on more than one branch of the
+  project you are in, the report gives each one's part, and on a subscription
+  its share of the 5-hour limit. It is worked out from the task log, so nothing
+  new is kept.
+
 - **New: what is done at a limit when nobody can answer is chosen in advance.**
   `/spend set nobody wrapup`, `sonnet` or `stop`. It applies in a run with no
   screen (`claude -p`, a script, CI), where it is applied at once, and when a

@@ -593,6 +593,26 @@ new wording. The test helper that stands for a disk with one ledger now ignores
 writes to other files, as its comment always said. Nothing here has been run
 with no screen: whether a summary can be asked for in `claude -p` is not known.
 
+For budgets across sessions: what another session spends between this one's
+requests seen before the next, at the daily budget and at a weekly one; no read
+of the shared total before a request with no budget set, and one with; a failed
+read leaving the budget held to the last totals; spend another session writes
+between this one's read and its write kept, with both sessions' spend counted
+once; a project's spend forgotten without losing what another wrote meanwhile;
+today split by session and by branch in the text report and the pane, and by
+session on the exported page; nothing said with one session and one branch; and
+each part's share of the plan limit given on a subscription and not off one.
+Four more call the split directly: two sessions with the dearest first and this
+one named, rows of other days, of no cost and of no session left out; nothing
+with one of each; branches within the session's project only; and points summed.
+Twelve of the fourteen were seen to fail before the code was written, and
+fifteen rules were then broken in turn, each making a test fail. Three more
+followed a review, each seen to fail first: a project's spend forgotten even
+where other sessions write at every try; one branch and a task with none
+recorded not shown as two; and a row whose session is not a name left out
+without breaking the report. Two live sessions have not been run against each
+other: the test stands in for the second by writing to the store as it would.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -701,6 +721,12 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
 26. At a terminal with `/spend set unattended 1`, leave a limit question open
     for a minute: the task wraps up, the toast says nobody answered, and the
     question left on screen does nothing when pressed.
+
+27. With `/spend set daily 1` and two sessions open, run a task in each. The
+    second is asked before the request that would pass the budget, counting what
+    the first has spent. `/spend report` in either shows "Today by session" once
+    a task has finished in each, and "Today by branch" where the two are
+    worktrees on different branches.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

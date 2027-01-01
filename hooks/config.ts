@@ -326,21 +326,32 @@ export const SPEND_DAYS_KEPT = 120;
 
 const round4 = (n: number) => Math.round(n * 10_000) / 10_000;
 
-/** What is kept of spend, or null where the store could not be read: that is not the same as nothing kept. */
-async function readSpend($: EngineInterface): Promise<Spend | null> {
-  const got = await $.store.get("spend").then(
-    (v) => ({ v: v as Spend | undefined }),
-    () => null,
-  );
-  if (!got) return null;
-  const v = got.v;
-  return v && typeof v.days === "object" && typeof v.sess === "object" ? v : { days: {}, sess: {} };
+/** What is kept of spend if it is spend, and none kept otherwise. */
+const spendOf = (v: unknown): Spend => {
+  const s = v as Spend | undefined;
+  return s && typeof s.days === "object" && typeof s.sess === "object" ? s : { days: {}, sess: {} };
+};
+
+/**
+ * What is kept of spend, with the version it was read at, or null where the
+ * store could not be read: that is not the same as nothing kept.
+ */
+async function readSpend($: EngineInterface): Promise<{ s: Spend; version: number } | null> {
+  const held = await $.store.get("spend", { isVersioned: true }).catch(() => null);
+  return held ? { s: spendOf(held.value), version: held.version } : null;
 }
 
 /** What is kept of spend, for a reader: one that cannot be had reads as none. */
 export async function loadSpend($: EngineInterface): Promise<Spend> {
-  return (await readSpend($)) ?? { days: {}, sess: {} };
+  return spendOf(await $.store.get("spend").catch(() => undefined));
 }
+
+/**
+ * How many times a change to spend is tried. Every session on the machine
+ * writes the one value, so a write is made only if nobody has written since it
+ * was read, and is worked out again from what they wrote if somebody has.
+ */
+const SPEND_TRIES = 3;
 
 let chain: Promise<unknown> = Promise.resolve();
 
@@ -361,19 +372,43 @@ export function flushSpend(
 }
 
 async function doFlush($: EngineInterface, c: Config, project: string | null): Promise<Spend> {
-  // Nothing is written on top of spend that could not be read, nor from a session's
-  // cost that could not be: either would be taken for nothing spent, and the days
-  // already counted, or what this session has cost, would be lost or counted again.
-  const s = await readSpend($);
-  if (!s) throw new Error("spend could not be read, so nothing was counted");
   const usage = await $.session.usage();
   const id = (await $.session.id().catch(() => "")) || "unknown";
+  let out: Spend | null = null;
+  for (let tries = 0; tries < SPEND_TRIES; tries += 1) {
+    // Nothing is written on top of spend that could not be read, nor from a session's
+    // cost that could not be: either would be taken for nothing spent, and the days
+    // already counted, or what this session has cost, would be lost or counted again.
+    const held = await readSpend($);
+    if (!held) throw new Error("spend could not be read, so nothing was counted");
+    const next = await countedInto($, c, project, held.s, usage?.cost?.usd ?? 0, id);
+    // Nothing new to count.
+    if (next === held.s) return next;
+    out = next;
+    const kept = await $.store.set("spend", next, { ifVersion: held.version }).catch(() => null);
+    // A write that failed is not tried again: what was not counted is counted at the next.
+    if (!kept || kept.isSet) return next;
+    // Another session wrote first. This one's spend is counted again, on top of theirs.
+  }
+  // Still not written. The totals given include this session's spend, which the store
+  // does not yet: it is counted in at the next flush.
+  return out as Spend;
+}
+
+/** `s` with what this session has cost since it was last counted added to today; `s` itself where there is nothing to add. */
+async function countedInto(
+  $: EngineInterface,
+  c: Config,
+  project: string | null,
+  s: Spend,
+  list: number,
+  id: string,
+): Promise<Spend> {
   const mult = multOf(c);
   // Before 0.4.1 session costs were kept in the cost basis: bring them back to list prices once.
   const isList = s.unit === "list";
   const old: Record<string, number> = {};
   for (const [k, n] of Object.entries(s.sess)) old[k] = isList || mult <= 0 ? n : n / mult;
-  const list = usage?.cost?.usd ?? 0;
   const seen = old[id] ?? 0;
   // A session whose cost fell (a /clear) starts counting again from zero.
   const delta = (list + 0.0001 < seen ? list : Math.max(0, list - seen)) * mult;
@@ -398,24 +433,33 @@ async function doFlush($: EngineInterface, c: Config, project: string | null): P
     const mine = projects[project] ?? {};
     projects[project] = { ...mine, [today]: round4((mine[today] ?? 0) + delta) };
   }
-  const out: Spend = {
+  return {
     days,
     sess,
     unit: "list",
     ...(Object.keys(projects).length > 0 ? { projects } : {}),
   };
-  await $.store.set("spend", out).catch(() => undefined);
-  return out;
 }
 
 /** Drops what was kept of a project's spend, when its last budget is taken away. */
 export function forgetProject($: EngineInterface, project: string): Promise<void> {
   const run = chain.then(async () => {
-    const s = await readSpend($);
-    if (!s?.projects?.[project]) return;
-    const { [project]: _gone, ...rest } = s.projects;
-    const { projects: _all, ...base } = s;
-    await $.store.set("spend", Object.keys(rest).length > 0 ? { ...base, projects: rest } : base);
+    for (let tries = 0; tries <= SPEND_TRIES; tries += 1) {
+      const held = await readSpend($);
+      if (!held?.s.projects?.[project]) return;
+      const { [project]: _gone, ...rest } = held.s.projects;
+      const { projects: _all, ...base } = held.s;
+      const next = Object.keys(rest).length > 0 ? { ...base, projects: rest } : base;
+      // Taken out of what is there now, whatever another session has just added to it.
+      // Nothing tries this again later, and a folder's path is not to be left behind: where
+      // other sessions have written each time, the last try is made whatever they wrote.
+      // What one of them counted in that moment is counted again at its next request.
+      if (tries === SPEND_TRIES) {
+        await $.store.set("spend", next);
+        return;
+      }
+      if ((await $.store.set("spend", next, { ifVersion: held.version })).isSet) return;
+    }
   });
   chain = run.catch(() => undefined);
   return run.catch(() => undefined);
