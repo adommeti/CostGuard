@@ -641,6 +641,7 @@ be shares of only part of the task.
 | `unattended`         | a whole number or `off`                  | 60      | Minutes a pause question waits for an answer before the task is stopped; `off` waits without limit                                                                                      |
 | `away`               | dollars or `off`                         | 25      | What a session may spend by itself, in turns nobody typed, before it is held until someone types                                                                                        |
 | `agent <kind>`       | `haiku`, `sonnet` or `off`               | off     | A cheaper model for one kind of subagent, such as `Explore`. Never moves one to a dearer model                                                                                          |
+| `fanout`             | a whole number or `off`                  | 10      | How many subagents one task may start before it is asked whether to start more                                                                                                          |
 | `agents`             | a whole number or `off`                  | off     | The most subagents that may run at once                                                                                                                                                 |
 | `daily`              | dollars or `off`                         | off     | Daily budget                                                                                                                                                                            |
 | `weekly` / `monthly` | dollars or `off`                         | off     | Longer budgets; both can be set                                                                                                                                                         |
@@ -667,8 +668,32 @@ subagent to a cheaper model than it would have run on, so it cannot undo a
 choice of Haiku. `/spend set agents 4` allows four subagents at once: a fifth is
 refused with a message saying so, and the model can start it when one has
 finished. A workflow's agents, teammates and resumed agents are not held to the
-number. A fork is left alone: it keeps the chat's model and is never refused.
-`off` in place of the model or the number removes either.
+number. A fork is left alone by both: it keeps the chat's model and is not held
+to the number at once. `off` in place of the model or the number removes either.
+
+**How many a task starts.** The number at once says nothing of how many a task
+starts over its whole run. Cost Guard counts those. When a task has started ten
+subagents, the eleventh waits and you are asked:
+
+- **Allow up to 20.** The task carries on, and is asked again at twenty, where
+  the offer is forty.
+- **Any number for this task.** Nothing more is asked of this task. This is the
+  answer for a large run you meant.
+- **No more for this task.** The task carries on with the agents it has. Each
+  further start is refused, with a message the model reads telling it to use
+  those it has or do the work itself.
+- **Stop the task.**
+
+Under Other, a whole number allows that many more; anything else typed there
+stops the task. Closing the question, or leaving it unanswered for the time set
+by `unattended`, stops the task, as at any limit.
+
+Every new start counts while a task is running: ordinary subagents, a workflow's
+agents, teammates and forks. An agent being resumed is not counted again, and
+neither is a start refused for another reason. Each task has its own count.
+`/spend set fanout 25` changes the ten, `/spend set fanout off` asks nothing,
+and a task that is running takes the new count. `/spend why` says how many
+subagents the last task started.
 
 ## What changes what a task costs
 

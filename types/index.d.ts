@@ -19,6 +19,8 @@ export type StopCause =
   | "cache"
   /** Stopped, with nothing asked, because the session had spent its away limit with nobody there. */
   | "away"
+  /** Stopped at the question about how many subagents the task had started. */
+  | "agents"
   | "cancelled";
 
 /**
@@ -98,6 +100,8 @@ export type Config = {
   agentModels: Record<string, "haiku" | "sonnet">;
   /** The most subagents that may run at once; null for no limit of Cost Guard's own. */
   agentsAtOnce: number | null;
+  /** How many subagents one task may start before it is asked whether to start more; null to ask nothing. */
+  fanOut: number | null;
   /** The most model requests one task may make before it pauses and asks, subagents' included; null for no limit. */
   stepLimit: number | null;
   /** The most minutes one task may run before it pauses and asks; null for no limit. */
@@ -205,6 +209,12 @@ export type Active = {
   stepAllow: number | null;
   /** How many minutes from its start the task may run before it pauses, which need not be whole. Null for no limit. */
   minuteAllow: number | null;
+  /** Subagents started for the task: new ones, a workflow's and forks among them, and not ones resumed. */
+  agents: number;
+  /** How many it may start before it is asked: the setting, or what was allowed at the question. Null for any number. */
+  agentAllow: number | null;
+  /** At the question the person chose to start no more for this task: each later start is refused. */
+  isFanOutShut: boolean;
   /** Model requests sent for the task, those not yet answered among them. `steps` counts the ones that came back. */
   sent: number;
   /** How many minutes a question about the task waited before the task was stopped for want of an answer; null where none did. */
@@ -275,6 +285,8 @@ export type LedgerRow = {
   isExplicit?: boolean;
   /** The turn started itself: no person had typed, pressed or answered since the turn before it began. */
   self?: true;
+  /** How many subagents the task started, where it started any. */
+  agents?: number;
   size?: Size;
   tier?: string;
   effort?: string;

@@ -475,7 +475,27 @@ subscription mark; one notice; the exported column and result; help; subagents
 counted after a command with no turn running; a turn counted where the cost
 could not be read as it began; the turn at which a session is held not sized by
 the small model; and a prompt marked as not typed not a person, with an origin
-or without. The prompt's origin is given by the test as the engine's type file
+or without.
+
+For the fan-out allowance: ten subagents started and the eleventh asked about,
+with the four answers offered, then asked again at twenty with forty offered;
+"any number" asked once over thirty-five; "no more" refusing each later start
+with a reason while the main chat carries on; "stop" stopping the task and
+logging it as stopped for that, with later starts refused and nothing asked; a
+closed question stopping the task; a typed number allowing that many more; each
+task counting its own; nothing counted with no task running; a workflow's agents
+and forks counted, and a resumed agent not, which can still be resumed after "no
+more"; a start refused for another reason not counted; fifteen asked for in the
+same moment raising one question; the setting changed, turned off, taken by a
+running task, and ten where it is not a count; the count in the ledger and in
+`/spend why`; one notice; help; an offer of twice what has started where the
+count was lowered under a running task; "20%", "$0.50" and "2.5" typed under
+Other stopping the task; and a start the number at once refuses raising no
+question. That the count holds when a hook's read is as old as the hook cannot
+be shown here: the test engine's reads are current. Fifteen of the eighteen were
+seen to fail before the code was written; for the other three a rule was broken
+and a test seen to fail. Nothing here has been run against a real subagent or
+workflow. The prompt's origin is given by the test as the engine's type file
 describes it. No loop, schedule or background agent has been run against it in a
 live session. The tests were written before the code and first run after it, so
 each rule was then broken in turn and a test seen to fail. One could not be made
@@ -561,6 +581,10 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
 19. With background agents started from one typed prompt and the same setting,
     the turns they wake are counted and the session is held.
 20. With `notify` on, a notice arrives when the hold begins.
+21. With `/spend set fanout 2`, ask for a task that starts four subagents. The
+    third waits on the question. "No more for this task" lets the task finish
+    with two; note what the model does with the refusal. Do the same with a
+    small workflow, and note what the workflow shows.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

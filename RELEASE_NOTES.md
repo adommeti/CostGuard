@@ -38,8 +38,9 @@ the question at a budget that is about to be passed, and the notice about an API
 key beside a subscription, which also rests on the engine letting a mod see
 whether that variable is set. Since 0.9.0 more: that a budget answered in one
 session is not asked about in another; and the away limit against a real loop,
-schedule or background agent, including that typing in each app releases a hold.
-These are the manual checks in `TEST_STRATEGY.md` section 5.
+schedule or background agent, including that typing in each app releases a hold;
+and the question about subagents, and what a model and a workflow do when a
+start is refused. These are the manual checks in `TEST_STRATEGY.md` section 5.
 
 On 2026-12-29 three things added in 0.7.0 were run in headless sessions, the mod
 loaded from its folder: the report as text, the git branch on a task's line, and
@@ -174,6 +175,17 @@ Listed in `TEST_STRATEGY.md` section 4.
 ### After 0.9.0
 
 Merged since 0.9.0 and not yet in a tagged version.
+
+- **New: a task is asked before it starts many subagents.** Each task counts the
+  subagents it starts, a workflow's agents, teammates and forks among them. Once
+  it has started ten, the next waits and you are asked: allow up to twenty, any
+  number for this task, no more, or stop. After "no more" the task carries on
+  with the agents it has and each further start is refused with a reason the
+  model reads. `/spend set fanout <count>` changes the ten and `off` asks
+  nothing. **This is on for everyone after an update**: a workflow that launches
+  more than ten agents now pauses at the eleventh until it is answered. The
+  ledger records how many subagents a task started, and `/spend why` says it
+  (ADR-018).
 
 - **New: the away limit. A session that spends $25 by itself is now held.**
   Turns nobody typed (a `/loop` or a schedule firing, a background task or agent

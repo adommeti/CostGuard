@@ -7785,3 +7785,295 @@ test("the reply to a setting that is not one lists the away limit among those th
   world(on);
   expect((await $.command.run(spend("set nothing 1"))).text).toMatch(/Settings: .*\baway\b/);
 });
+
+// ---------------------------------------------------------------- after 0.9.0: a fan-out allowance
+
+/** Starts so many subagents, one after another. For each, why it was refused, or "" where it started. */
+async function spawnMany($: any, count: number, more: object = {}): Promise<string[]> {
+  const out: string[] = [];
+  for (let i = 0; i < count; i += 1) {
+    const r = await $.agent.spawn({
+      prompt: "look around",
+      description: "look",
+      subagentType: "general-purpose",
+      parentModel: "claude-sonnet-5-6",
+      ...more,
+    } as never);
+    out.push(r.deny ?? "");
+  }
+  return out;
+}
+const started = (out: string[]) => out.filter((why) => why === "").length;
+const fanAsked = (w: any) => w.asked.filter((q: string) => q.includes("subagents"));
+
+/** A task with no limit of its own, running, so that only the count of subagents is in the way. */
+async function fanningOut($: any, w: any, more: object = {}): Promise<void> {
+  w.store.config = { taskLimit: null, ...more };
+  await $.turn.start({ turnId: "t1", text: "review every module" });
+  await step($, 0);
+}
+
+test("a task may start ten subagents, and is asked before the eleventh", async ($, on) => {
+  const w = world(on, ["Allow up to 20"]);
+  const s = spawns(on);
+  await fanningOut($, w);
+  expect(started(await spawnMany($, 10))).toBe(10);
+  expect(w.asked.length).toBe(0);
+  expect(await spawnMany($, 1)).toEqual([""]);
+  expect(fanAsked(w).length).toBe(1);
+  expect(w.asked[0]).toContain("this task has started 10 subagents");
+  expect(w.options[0]).toEqual([
+    "Allow up to 20",
+    "Any number for this task",
+    "No more for this task",
+    "Stop the task",
+  ]);
+  // Up to twenty with nothing more asked, and the twenty-first is asked about.
+  expect(started(await spawnMany($, 9))).toBe(9);
+  expect(w.asked.length).toBe(1);
+  expect(s.models.length).toBe(20);
+  // That question is closed without an answer.
+  expect((await spawnMany($, 1))[0]).toContain("Cost Guard");
+  expect(w.asked[1]).toContain("this task has started 20 subagents");
+  expect(w.options[1]![0]).toBe("Allow up to 40");
+  expect(s.models.length).toBe(20);
+});
+
+test('"Any number for this task" is asked once', async ($, on) => {
+  const w = world(on, ["Any number for this task"]);
+  spawns(on);
+  await fanningOut($, w);
+  expect(started(await spawnMany($, 35))).toBe(35);
+  expect(w.asked.length).toBe(1);
+});
+
+test('"No more for this task" refuses each later start with a reason, and the task carries on', async ($, on) => {
+  const w = world(on, ["No more for this task"]);
+  const s = spawns(on);
+  await fanningOut($, w);
+  await spawnMany($, 10);
+  const more = await spawnMany($, 3);
+  expect(started(more)).toBe(0);
+  expect(more[0]).toContain("may start no more subagents");
+  expect(more[0]).toContain("It has started 10");
+  expect(s.models.length).toBe(10);
+  // Asked once, and the main chat carries on with what it has.
+  expect(w.asked.length).toBe(1);
+  expect(await step($, 1)).toBe("");
+});
+
+test('"Stop the task" at the subagent question stops it, and it is logged as stopped for that', async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  const d = disk(on);
+  const s = spawns(on);
+  await fanningOut($, w);
+  await spawnMany($, 10);
+  const [why] = await spawnMany($, 1);
+  expect(why).toContain("was stopped");
+  expect(s.models.length).toBe(10);
+  expect(await step($, 1)).toContain("Cost Guard paused");
+  // Later starts are refused with nothing more asked.
+  expect(started(await spawnMany($, 2))).toBe(0);
+  expect(w.asked.length).toBe(1);
+  await finish($);
+  const row = JSON.parse(d.ledger.trim().split("\n").at(-1)!);
+  expect(row.stoppedBy).toBe("agents");
+  expect(row.agents).toBe(10);
+});
+
+test("a subagent question closed without an answer stops the task, as at any limit", async ($, on) => {
+  const w = world(on);
+  const s = spawns(on);
+  await fanningOut($, w);
+  await spawnMany($, 10);
+  expect(started(await spawnMany($, 1))).toBe(0);
+  expect(s.models.length).toBe(10);
+  expect(await step($, 1)).toContain("closed without an answer");
+});
+
+test("a number typed at the subagent question allows that many more", async ($, on) => {
+  const w = world(on, ["5", "Stop the task"]);
+  const s = spawns(on);
+  await fanningOut($, w);
+  await spawnMany($, 10);
+  expect(started(await spawnMany($, 5))).toBe(5);
+  expect(w.asked.length).toBe(1);
+  expect(started(await spawnMany($, 1))).toBe(0);
+  expect(w.asked[1]).toContain("this task has started 15 subagents");
+  expect(s.models.length).toBe(15);
+});
+
+test("each task counts its own subagents", async ($, on) => {
+  const w = world(on);
+  spawns(on);
+  await fanningOut($, w);
+  expect(started(await spawnMany($, 10))).toBe(10);
+  await finish($);
+  await $.turn.start({ turnId: "t2", text: "review the tests" });
+  expect(started(await spawnMany($, 10))).toBe(10);
+  expect(w.asked.length).toBe(0);
+});
+
+test("subagents started with no task running are not counted", async ($, on) => {
+  const w = world(on);
+  spawns(on);
+  expect(started(await spawnMany($, 25))).toBe(25);
+  expect(w.asked.length).toBe(0);
+});
+
+test("a workflow's agents are counted", async ($, on) => {
+  const w = world(on, ["No more for this task"]);
+  const s = spawns(on);
+  await fanningOut($, w);
+  const out: string[] = [];
+  for (let i = 1; i <= 12; i += 1)
+    out.push(...(await spawnMany($, 1, { workflow: { runId: "wf_1", agentIndex: i } })));
+  expect(started(out)).toBe(10);
+  expect(s.models.length).toBe(10);
+  expect(w.asked.length).toBe(1);
+});
+
+test("a fork is counted, and a subagent being resumed is not", async ($, on) => {
+  const w = world(on, ["No more for this task"]);
+  spawns(on);
+  await fanningOut($, w);
+  // Resumed runs are agents already counted when they first started.
+  expect(started(await spawnMany($, 15, { resume: { agentId: "a1" } }))).toBe(15);
+  expect(w.asked.length).toBe(0);
+  expect(started(await spawnMany($, 10, { subagentType: "fork", fork: true }))).toBe(10);
+  expect(started(await spawnMany($, 1, { subagentType: "fork", fork: true }))).toBe(0);
+  expect(w.asked.length).toBe(1);
+  // One refused a new start can still be resumed.
+  expect(started(await spawnMany($, 1, { resume: { agentId: "a1" } }))).toBe(1);
+});
+
+test("a start that is refused for another reason is not counted", async ($, on) => {
+  const w = world(on);
+  spawns(on, [agent("running", "r1")]);
+  await fanningOut($, w, { agentsAtOnce: 1 });
+  // One is running already, and one at a time is allowed: each of these is refused for that.
+  const out = await spawnMany($, 15);
+  expect(out.every((why) => why.includes("already running"))).toBe(true);
+  expect(fanAsked(w).length).toBe(0);
+});
+
+test("subagents asked for in the same moment are asked about once", async ($, on) => {
+  const w = world(on, ["No more for this task"]);
+  const s = spawns(on);
+  await fanningOut($, w);
+  const all = await Promise.all(Array.from({ length: 15 }, () => spawnMany($, 1)));
+  expect(started(all.flat())).toBe(10);
+  expect(s.models.length).toBe(10);
+  expect(w.asked.length).toBe(1);
+});
+
+test("/spend set fanout changes how many subagents a task may start before it is asked", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  spawns(on);
+  expect((await $.command.run(spend("set fanout 3"))).text).toContain(
+    "asked after 3 subagents in a task",
+  );
+  expect((w.store.config as any).fanOut).toBe(3);
+  await fanningOut($, w, { fanOut: 3 });
+  expect(started(await spawnMany($, 4))).toBe(3);
+  expect(w.asked[0]).toContain("this task has started 3 subagents");
+  expect((await $.command.run(spend("set fanout lots"))).text).toContain("Give a whole number");
+});
+
+test("/spend set fanout off asks nothing, and a running task takes a new count", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  spawns(on);
+  await fanningOut($, w);
+  expect((await $.command.run(spend("set fanout off"))).text).not.toContain("subagents in a task");
+  expect((w.store.config as any).fanOut).toBe(null);
+  expect(started(await spawnMany($, 25))).toBe(25);
+  expect(w.asked.length).toBe(0);
+  // Set again while the task runs: it has started 25, so the next is asked about.
+  await $.command.run(spend("set fanout 4"));
+  expect(started(await spawnMany($, 1))).toBe(0);
+  expect(w.asked[0]).toContain("this task has started 25 subagents");
+});
+
+test("the allowance offered is always more than the task has started", async ($, on) => {
+  const w = world(on, ["Allow up to 50"]);
+  spawns(on);
+  await fanningOut($, w, { fanOut: null });
+  await spawnMany($, 25);
+  // Four is now the count, and 25 have started: twice four would allow nothing.
+  await $.command.run(spend("set fanout 4"));
+  expect(started(await spawnMany($, 5))).toBe(5);
+  expect(w.options[0]![0]).toBe("Allow up to 50");
+  expect(w.asked.length).toBe(1);
+});
+
+// "20%" must not start twenty subagents, nor "$0.50" one.
+for (const typed of ["20%", "$0.50", "2.5"])
+  test(`"${typed}" typed at the subagent question is not a count, and stops the task`, async ($, on) => {
+    const w = world(on, [typed]);
+    const s = spawns(on);
+    await fanningOut($, w);
+    await spawnMany($, 10);
+    expect(started(await spawnMany($, 3))).toBe(0);
+    expect(s.models.length).toBe(10);
+    expect(w.asked.length).toBe(1);
+    expect(await step($, 1)).toContain("Cost Guard paused");
+  });
+
+test("a start the number at once would refuse is refused for that, with nothing asked", async ($, on) => {
+  const w = world(on);
+  spawns(on);
+  await fanningOut($, w, { fanOut: 2 });
+  expect(started(await spawnMany($, 2))).toBe(2);
+  // Two are running and one at a time is now allowed. A third is at the count a task may
+  // start, too, but it cannot start whatever is answered: nothing is asked about it.
+  await $.command.run(spend("set agents 1"));
+  const [why] = await spawnMany($, 1);
+  expect(why).toContain("already running");
+  expect(fanAsked(w).length).toBe(0);
+});
+
+test("the count is ten unless set, or stored as something that is not a count", async ($, on) => {
+  const w = world(on, ["Stop the task"]);
+  spawns(on);
+  await fanningOut($, w, { fanOut: "many" });
+  expect((await $.command.run(spend("set alert 1"))).text).toContain(
+    "asked after 10 subagents in a task",
+  );
+  w.store.config = { ...(w.store.config as object), fanOut: -2 };
+  expect(started(await spawnMany($, 11))).toBe(10);
+});
+
+test("how many subagents a task started is logged, and /spend why says it", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  spawns(on);
+  await fanningOut($, w);
+  await spawnMany($, 3);
+  await finish($);
+  expect(JSON.parse(d.ledger.trim().split("\n").at(-1)!).agents).toBe(3);
+  expect((await $.command.run(spend("why"))).text).toContain("It started 3 subagents.");
+  // A task that started none says nothing of them.
+  await $.turn.start({ turnId: "t2", text: "fix the bug" });
+  await step($, 0, "t2");
+  await finish($, "t2");
+  expect(d.ledger.trim().split("\n").at(-1)).not.toContain('"agents"');
+  expect((await $.command.run(spend("why"))).text).not.toContain("subagent");
+});
+
+test("with notices on, one is sent while the subagent question waits", async ($, on) => {
+  const w = world(on, ["Any number for this task"]);
+  spawns(on);
+  await fanningOut($, w, { notify: true });
+  await spawnMany($, 11);
+  expect(w.notes.filter((n: string) => n.includes("10 subagents")).length).toBe(1);
+});
+
+test("help names the fan-out setting", async ($, on) => {
+  world(on);
+  expect((await $.command.run(spend("help"))).text).toContain("fanout");
+});
+
+test("the reply to a setting that is not one lists fanout among those there are", async ($, on) => {
+  world(on);
+  expect((await $.command.run(spend("set nothing 1"))).text).toMatch(/Settings: .*\bfanout\b/);
+});
