@@ -495,11 +495,30 @@ question. That the count holds when a hook's read is as old as the hook cannot
 be shown here: the test engine's reads are current. Fifteen of the eighteen were
 seen to fail before the code was written; for the other three a rule was broken
 and a test seen to fail. Nothing here has been run against a real subagent or
-workflow. The prompt's origin is given by the test as the engine's type file
-describes it. No loop, schedule or background agent has been run against it in a
-live session. The tests were written before the code and first run after it, so
-each rule was then broken in turn and a test seen to fail. One could not be made
-to fail by a single change: a cost that cannot be read is kept out twice over.
+workflow.
+
+For the share of the plan window: what a point costs from five tasks, with a
+task of no points counted for its dollars, and nothing from four tasks, nine
+points, tasks that recorded nothing or tasks older than fourteen days; the share
+in the reply to `/spend <task>` and in the pane; no share off a subscription,
+with too little on record or with no reading; the points a task used kept on its
+row and its sample and said by `/spend why`; nothing kept where the limit reset,
+was not read, or there is no subscription; a task too big for what is left asked
+about once, and Cancel or a closed question starting nothing; a task that just
+fits asked nothing; nothing asked off a subscription, with `fit` off, or of a
+`/spend` task; one question where the cost is asked about too; help; a task
+moved to a dearer model than it was estimated for still asked about; nothing
+kept where the two readings are of different windows, with a reset time read a
+few seconds apart taken as the same; and a task counted three times over for its
+cost kept as one reading. Eight of the eleven were seen to fail first. The first
+look before the question repeats tests the question then makes, so breaking it
+alone changes only whether a request waits for the small model, which no test
+here sees. No real subscription's readings have been used. The prompt's origin
+is given by the test as the engine's type file describes it. No loop, schedule
+or background agent has been run against it in a live session. The tests were
+written before the code and first run after it, so each rule was then broken in
+turn and a test seen to fail. One could not be made to fail by a single change:
+a cost that cannot be read is kept out twice over.
 
 ## 4. Known gaps in automated coverage
 
@@ -585,6 +604,11 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
     third waits on the question. "No more for this task" lets the task finish
     with two; note what the model does with the refusal. Do the same with a
     small workflow, and note what the workflow shows.
+22. On a subscription, after a day's work: `/spend why` says what share of the
+    5-hour limit the last task used, and the figure is believable beside
+    `/usage`. Once five tasks are on record, `/spend <task>` gives a share and
+    what is left, in its reply and in the pane. With the limit nearly full, an
+    ordinary prompt is asked about before it starts.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

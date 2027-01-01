@@ -9,6 +9,7 @@ import type { EngineInterface, Register } from "claude-code";
 import type {
   Active,
   Away,
+  WindowShare,
   Config,
   DayCost,
   Gate,
@@ -102,6 +103,7 @@ import {
   suggestLimit,
   sumDays,
   tierOf,
+  windowRateOf,
 } from "./history";
 import { digestOf, isRoutine, projectName } from "./history";
 import {
@@ -119,8 +121,8 @@ import type { Hint } from "./history";
 
 const PANE = "cost-guard";
 const TITLE = "Cost Guard";
-const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-8" });
-const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-22" });
+const panel = atom({ plugin: "cost-guard", key: "panel" } as const, null, { shape: "panel-9" });
+const active = atom({ plugin: "cost-guard", key: "active" } as const, null, { shape: "active-24" });
 const pending = atom({ plugin: "cost-guard", key: "pending" } as const, null, {
   shape: "pending-1",
 });
@@ -151,7 +153,7 @@ const HELP = [
   "                            agent <kind> (haiku, sonnet or off), agents (how many at once, or off),",
   "                            fanout (how many subagents a task may start before it is asked, or off),",
   "                            alert (dollars), discount (percent),",
-  "                            emoji, sizing, feedback, tips, notify, prompts (on or off)",
+  "                            emoji, sizing, feedback, tips, notify, prompts, fit (on or off)",
   "  /spend limit <amount>     change the limit of the task that is running (or off)",
   "  /spend away <amount>      what this session may spend with nobody typing before it is held (or off);",
   "                            /spend set away <amount> does the same for every session",
@@ -877,19 +879,79 @@ async function hintOf($: EngineInterface): Promise<Hint> {
  * The same request priced again, after what is known has changed. It keeps the
  * reading it had and its rewrite, and counts the chat as it now stands.
  */
+// ---------------------------------------------------------------- the plan window
+
+const capital = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
+
+/**
+ * On a subscription, an estimate as a share of the plan's 5-hour limit, and
+ * what is left of that limit. Null off a subscription, where the session
+ * reports no such limit, or where the person's own tasks do not yet say what a
+ * point of it costs (`rate`, in their dollars). A share is never given as
+ * nothing: a task uses some of the limit, however little.
+ */
+async function windowShareOf(
+  $: EngineInterface,
+  c: Config,
+  o: { p50: number; p80: number },
+  rate: number | null,
+): Promise<WindowShare | null> {
+  if (c.basis !== "subscription" || rate === null || rate <= 0) return null;
+  const w = await fiveHourOf($);
+  if (!w) return null;
+  const points = (usd: number) => Math.max(1, Math.round(usd / rate));
+  return { lo: points(o.p50), hi: points(o.p80), left: Math.max(0, 100 - w.percent) };
+}
+
+/** "some 4 to 11% of your 5-hour plan limit; 31% is left" */
+const shareLine = (w: WindowShare, joint = ";"): string =>
+  `${w.lo === w.hi ? `about ${w.hi}%` : `some ${w.lo} to ${w.hi}%`} of your 5-hour plan limit${joint} ${w.left}% is left`;
+
+/**
+ * Whether a task as first estimated looks too big for what is left of the
+ * plan's 5-hour limit: its 80% figure, in points, is more than the points
+ * left. This is the look before the question, made from what the task already
+ * holds, so that only a task near the edge waits for the small model.
+ */
+async function mayNotFit(
+  $: EngineInterface,
+  c: Config,
+  a: Active | null,
+  model: string,
+): Promise<boolean> {
+  if (!c.fit || c.basis !== "subscription" || !a || a.winRate === null) return false;
+  if (a.sent > 0 || a.isAsked || a.isExplicit || a.isStopped) return false;
+  const w = await fiveHourOf($);
+  if (w === null) return false;
+  // The task was first estimated for the model of the chat's last request. Where this
+  // request goes out on another family, that estimate says nothing of the fit, and the
+  // question's own estimate, made for this model, is left to decide.
+  const was = (await read($, last))?.model ?? (await $.session.model().catch(() => ""));
+  if (tierOf(model) !== tierOf(was)) return true;
+  return a.p80 / a.winRate > 100 - w.percent;
+}
+
 async function reoffer($: EngineInterface, o: Offer): Promise<Offer> {
   const hint = await hintOf($);
-  const again = estimate(o.text, await loadHistory($), o.askedLimit, {
+  const h = await loadHistory($);
+  const again = estimate(o.text, h, o.askedLimit, {
     ...hint,
     kind: o.kind,
     size: o.size,
   });
   const alt = o.alt ? cheaperFor(again, hint.tier, hint.ctx, hint.mult, hint.profile) : null;
+  const share = await windowShareOf(
+    $,
+    await loadConfig($),
+    again,
+    windowRateOf(h?.samples ?? [], await $.clock.now()),
+  );
   return {
     ...again,
     isVague: o.isVague ?? false,
     ...(o.rewrite ? { rewrite: o.rewrite } : {}),
     ...(alt ? { alt } : {}),
+    ...(share ? { window: share } : {}),
   };
 }
 
@@ -1108,6 +1170,9 @@ function taskOf(
     stoppedBy: null,
     isExplicit,
     isSelf: false,
+    winStart: null,
+    winResets: null,
+    winRate: null,
     isAsked: false,
     model: null,
     size: o.size,
@@ -1552,6 +1617,22 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   await update($, active, (x) => (x && x.turnId === a.turnId ? null : x));
   await refreshTotals($, c).catch(() => undefined);
   if (actual < 0.0005) return;
+  // On a subscription: how far the plan's 5-hour limit moved while the task ran. A limit
+  // that stands lower than it did has reset under the task, and says nothing of it. Other
+  // sessions and devices move the limit too: this is what moved, not what this task alone took.
+  const end =
+    c.basis === "subscription" && a.winStart !== null
+      ? await fiveHourOf($).catch(() => null)
+      : null;
+  // The same window only where it is still due to reset when it was: a limit that reset
+  // under the task can stand higher than it did and still be another one.
+  const isOneWindow =
+    end !== null &&
+    (a.winResets === null || end.resetsAt === null || isSameWindow(a.winResets, end.resetsAt));
+  const win =
+    end !== null && a.winStart !== null && isOneWindow && end.percent >= a.winStart
+      ? end.percent - a.winStart
+      : null;
   const now = await $.clock.now();
   const session = await $.session.id().catch(() => "");
   const keeps = await keepsPrompts($);
@@ -1569,6 +1650,7 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
     ...(a.isStopped && a.stoppedBy ? { stoppedBy: a.stoppedBy } : {}),
     ...(a.isSelf ? { self: true as const } : {}),
     ...(a.agents > 0 ? { agents: a.agents } : {}),
+    ...(win !== null ? { win } : {}),
     ...(a.isWrapped ? { wrapped: true } : {}),
     ...(isAborted ? { isAborted: true } : {}),
     isExplicit: a.isExplicit,
@@ -1620,7 +1702,10 @@ async function finishTask($: EngineInterface, a: Active, isAborted: boolean): Pr
   };
   // A task that was stopped or cut short did not cost what it would have: it teaches nothing.
   if (!a.isStopped && !isAborted) {
-    await addSample($, { kind: a.kind, usd: actual, day: row.day, ...learned }).catch(
+    // The reading of the plan limit goes on this sample alone. It is not part of what a
+    // feedback answer copies: a task counted three times over is still one reading.
+    const reading = win !== null ? { win } : {};
+    await addSample($, { kind: a.kind, usd: actual, day: row.day, ...learned, ...reading }).catch(
       () => undefined,
     );
     // Remember how far off the likely figure was, to correct estimates with little history.
@@ -2263,9 +2348,36 @@ async function askFirst(
       : x,
   );
   const a = { ...task, ...sized };
-  if (c.askAbove === null || a.p50 < c.askAbove) return "go";
+  // On a subscription: the sharper estimate as a share of the plan's 5-hour limit.
+  const share = c.fit ? await windowShareOf($, c, a, task.winRate).catch(() => null) : null;
+  const isShort = share !== null && task.winRate !== null && a.p80 / task.winRate > share.left;
+  const isDear = c.askAbove !== null && a.p50 >= c.askAbove;
+  if (!isDear && !isShort) return "go";
 
   const m = fmt(c);
+  if (!isDear && share) {
+    // Asked only because it will not fit: there is no dollar figure the person set to hold it to.
+    void tell(
+      $,
+      c,
+      "Cost Guard: a task that may not fit your 5-hour plan limit is waiting to start.",
+    );
+    const ans = await choose(
+      $,
+      c,
+      `Cost Guard: this looks like a ${a.size ? `${a.size} ` : ""}${a.kind} task, likely ${shareLine(share, ", and")}. It may reach the limit before it is done. Start it? (Turn this question off with /spend set fit off.)`,
+      [
+        { id: "start" as const, label: "Start it" },
+        { id: "cancel" as const, label: "Cancel" },
+      ],
+      "Will it fit",
+    );
+    if (ans?.id === "start") return "go";
+    await update($, active, (x) =>
+      x && x.turnId === turnId ? { ...x, isStopped: true, stoppedBy: "cancelled" as const } : x,
+    );
+    return "stop";
+  }
   const limit = suggestLimit(a.p80);
   const alt =
     // A standing rule has already put the task on Sonnet: there is nothing cheaper to offer.
@@ -2281,7 +2393,7 @@ async function askFirst(
   const ans = await choose(
     $,
     c,
-    `Cost Guard: this looks like a ${a.size ? `${a.size} ` : ""}${a.kind} task, likely about ${m(a.p50)}; 80% of similar tasks cost under ${m(a.p80)}. Start it? (Under Other, type a dollar limit.)`,
+    `Cost Guard: this looks like a ${a.size ? `${a.size} ` : ""}${a.kind} task, likely about ${m(a.p50)}; 80% of similar tasks cost under ${m(a.p80)}.${share ? ` That is ${shareLine(share, ", and")}.` : ""} Start it? (Under Other, type a dollar limit.)`,
     [
       { id: "limit" as const, label: `Start with a ${m(limit)} limit` },
       ...(alt
@@ -2893,6 +3005,8 @@ async function whyLast($: EngineInterface): Promise<string> {
     `${m(r.actual)} over ${r.steps} request${r.steps === 1 ? "" : "s"}${subs}. Estimate ${m(r.p50)}.`,
   );
   if (r.agents) lines.push(`It started ${r.agents} subagent${r.agents === 1 ? "" : "s"}.`);
+  if (typeof r.win === "number")
+    lines.push(`It used ${r.win < 1 ? "under 1%" : `about ${r.win}%`} of your 5-hour plan limit.`);
   if (r.topShare !== undefined && r.steps > 1)
     lines.push(`The costliest request was about ${pct(r.topShare)} of it.`);
   const [fromCache, toCache, fresh] = [r.cacheRead ?? 0, r.cacheWrite ?? 0, r.fresh ?? 0];
@@ -3046,7 +3160,10 @@ function settingsLine(c: Config, profile: ProfileName): string {
     (c.fanOut !== null ? ` · asked after ${c.fanOut} subagents in a task` : "") +
     (c.awayLimit !== null ? ` · held after ${m(c.awayLimit)} by itself` : " · no away limit") +
     (c.rules.length > 0 ? ` · standing rules: ${c.rules.join(", ")}` : "") +
-    (c.prompts ? "" : " · no prompt text is kept");
+    (c.prompts ? "" : " · no prompt text is kept") +
+    (c.fit || c.basis !== "subscription"
+      ? ""
+      : " · no question where a task will not fit the plan limit");
   // A limit that is the profile's and not the person's says whose it is.
   const whose =
     c.autoLimit || c.isTaskLimitSet || profile === "daily"
@@ -3412,7 +3529,8 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
     case "feedback":
     case "tips":
     case "notify":
-    case "prompts": {
+    case "prompts":
+    case "fit": {
       // A typo must not read as "off".
       const isOn = switchOf(value);
       if (isOn === undefined) return `Give on or off, for example /spend set ${name} on.`;
@@ -3420,7 +3538,7 @@ async function setOne($: EngineInterface, name: string, value: string): Promise<
       break;
     }
     default:
-      return "Settings: task, ask, steps, minutes, unattended, away, agent, agents, fanout, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts. For all of how you pay, use /spend setup.";
+      return "Settings: task, ask, steps, minutes, unattended, away, agent, agents, fanout, daily, weekly, monthly, warn, plan, window, alert, discount, emoji, sizing, feedback, tips, notify, prompts, fit. For all of how you pay, use /spend setup.";
   }
   if (!(await saveConfig($, c))) return UNSAVED;
   if (name === "task") await relimitTracked($, c);
@@ -3648,9 +3766,17 @@ export const register: Register = (on, options) => {
         if (rewrite) offer = { ...offer, rewrite };
       }
     }
+    // On a subscription, what that is of the plan's 5-hour limit, and what is left of it.
+    const share = await windowShareOf(
+      $,
+      c,
+      offer,
+      windowRateOf((await loadHistory($))?.samples ?? [], await $.clock.now()),
+    );
+    if (share) offer = { ...offer, window: share };
     await showPane($, { view: "offer", offer, askConsent: (await consentOf($)) === undefined });
     return say(
-      `Estimate for this ${offer.kind} task: about ${fmt(c)(offer.p50)}, and 80% of similar tasks cost under ${fmt(c)(offer.p80)} (from ${offer.basis}). Choose how to start in the Cost Guard pane.`,
+      `Estimate for this ${offer.kind} task: about ${fmt(c)(offer.p50)}, and 80% of similar tasks cost under ${fmt(c)(offer.p80)} (from ${offer.basis})${share ? `; ${shareLine(share)}` : ""}. Choose how to start in the Cost Guard pane.`,
     );
   });
 
@@ -3696,6 +3822,10 @@ export const register: Register = (on, options) => {
         if (!w.isSeen) await personSeen($);
         await update($, away, (x) => ({ ...(x ?? w), isSeen: false, mark: null }));
       }
+      // On a subscription: where the plan's 5-hour limit stands as the task starts, to
+      // know at its end how much of it the task used.
+      const window = c.basis === "subscription" ? await fiveHourOf($).catch(() => null) : null;
+      const [winStart, winResets] = [window?.percent ?? null, window?.resetsAt ?? null];
       // The profile is settled here, for the whole of the task.
       const place = await placeOf($);
       // What other sessions have spent since this one last looked is counted before the
@@ -3713,6 +3843,8 @@ export const register: Register = (on, options) => {
         const task = {
           ...taskOf(p, p.limit, await listNow($), await $.clock.now(), e.turnId, true),
           model: p.model,
+          winStart,
+          winResets,
           ...place,
           ...under,
           ...(await planFields($, c)),
@@ -3722,12 +3854,19 @@ export const register: Register = (on, options) => {
       } else {
         // The profile as it was settled above: the settings may have changed since they were read.
         const hint = { ...(await hintOf($)), profile };
-        const o = estimate(e.text || "continue", await loadHistory($), null, hint);
+        const h = await loadHistory($);
+        const o = estimate(e.text || "continue", h, null, hint);
         const limit = c.autoLimit ? autoLimitOf(o.p80) : taskLimitOf(c, profile);
+        const now = await $.clock.now();
         const task = {
-          ...taskOf(o, limit, await listNow($), await $.clock.now(), e.turnId, false),
+          ...taskOf(o, limit, await listNow($), now, e.turnId, false),
           isAutoLimit: c.autoLimit,
           isSelf,
+          winStart,
+          winResets,
+          // What a point of the plan's limit has cost, kept with the task for the look
+          // before its first request: the history is already in hand here.
+          winRate: c.basis === "subscription" ? windowRateOf(h?.samples ?? [], now) : null,
           ...place,
           ...under,
           ...(await planFields($, c)),
@@ -3775,7 +3914,8 @@ export const register: Register = (on, options) => {
     // Then: ask before it, if the person wants that.
     let isHalted =
       e.agentId === undefined &&
-      c.askAbove !== null &&
+      (c.askAbove !== null ||
+        (await mayNotFit($, c, began, ruled?.model ?? e.model).catch(() => false))) &&
       (await askFirst(
         $,
         c,
@@ -4716,6 +4856,7 @@ export const register: Register = (on, options) => {
           Likely about <Text color="suggestion">{m(o.p50)}</Text>; 80% of similar tasks cost under{" "}
           {m(o.p80)}.
         </Text>
+        {o.window && <Text>{`${capital(shareLine(o.window))}.`}</Text>}
         <Text dimColor>
           {o.kind} task · from {o.basis}. Estimates only; your bill is the authority.
         </Text>
