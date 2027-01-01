@@ -296,7 +296,7 @@ Team reporting is out of scope (section 8).
   once, at the start of a session. Someone new, or someone who has chosen a
   profile already, is not.
 
-### 4.15 A session left running (after 0.9.0)
+### 4.15 A session left running (0.10.0)
 
 - FR-60: What a session spends with nobody there has a limit: $25 unless changed
   (`/spend set away <amount>` or `off`; `/spend away <amount>` or `off` for one
@@ -315,7 +315,7 @@ Team reporting is out of scope (section 8).
 - FR-63: A task whose turn started itself is logged as that, and one stopped by
   the hold as stopped while away.
 
-### 4.16 A task that fans out (after 0.9.0)
+### 4.16 A task that fans out (0.10.0)
 
 - FR-64: Each task counts the subagents it starts: ordinary ones, a workflow's
   agents, teammates and forks, and not one being resumed. Once it has started
@@ -328,7 +328,7 @@ Team reporting is out of scope (section 8).
 - FR-66: How many subagents a task started is logged with it, and `/spend why`
   says it.
 
-### 4.17 Will it fit (after 0.9.0)
+### 4.17 Will it fit (0.10.0)
 
 - FR-67: On a subscription, each task records how many points of the plan's
   5-hour limit were used while it ran, where the limit was read at both ends and
@@ -347,7 +347,7 @@ Team reporting is out of scope (section 8).
   largest models. Where nothing differs they say that. Nothing is said without
   three tasks and ten points today and five earlier days of five points or more.
 
-### 4.18 Prices that follow the session (after 0.9.0)
+### 4.18 Prices that follow the session (0.10.0)
 
 - FR-71: The question about a lapsed prompt cache (FR-46) goes by Claude Code's
   own reading of the main chat's cache where the session gives one: nothing is
@@ -369,7 +369,7 @@ Team reporting is out of scope (section 8).
   `/spend prices` shows the day the list was checked, the prices in use, how
   long this chat's cache is kept, and the models priced by guess.
 
-### 4.19 Nobody there to ask (after 0.9.0)
+### 4.19 Nobody there to ask (0.10.0)
 
 - FR-76: What is done at a limit when nobody can answer is chosen in advance:
   `/spend set nobody wrapup` (the default), `sonnet` or `stop`. It covers the
@@ -392,7 +392,7 @@ Team reporting is out of scope (section 8).
   request is sent; a task that would be asked about before it starts is not
   started, and says nobody could be asked.
 
-### 4.20 Several sessions at once (after 0.9.0)
+### 4.20 Several sessions at once (0.10.0)
 
 - FR-81: Where a daily, weekly, monthly or project budget is set, a session
   works its totals out again before every model request, from what every session

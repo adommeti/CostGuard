@@ -1,11 +1,16 @@
 # Release Notes
 
-## 0.9.0 — Pre-release
+## 0.10.0 — Pre-release
 
-Cost Guard 0.9.0 is a **pre-1.0 release**, and the fourth version to be tagged,
-after 0.7.0, 0.8.0 and 0.8.1. It is feature-complete against `PRD.md` and passes
-its 419 hook tests, validation and formatting checks. It has had very little use
-in live sessions. Try it on your own work before recommending it to others.
+Cost Guard 0.10.0 is a **pre-1.0 release**, and the fifth version to be tagged,
+after 0.7.0, 0.8.0, 0.8.1 and 0.9.0. It is feature-complete against `PRD.md` and
+passes its 621 tests, validation and formatting checks. It has had very little
+use in live sessions, and **nothing added in this version has been run in one**:
+it was built and checked against the test engine alone. Try it on your own work
+before recommending it to others.
+
+This version changes what happens by default in four places. Read "Upgrade
+notes" before updating a machine that runs Claude Code unattended.
 
 ---
 
@@ -41,7 +46,13 @@ session is not asked about in another; and the away limit against a real loop,
 schedule or background agent, including that typing in each app releases a hold;
 and the question about subagents, and what a model and a workflow do when a
 start is refused; and the share of the plan limit, against a real subscription's
-readings. These are the manual checks in `TEST_STRATEGY.md` section 5.
+readings; Claude Code's own reading of the prompt cache, and the question asked
+from it; the line about a model with no price, and `/spend prices`; a run with
+no screen under each choice of `/spend set nobody`, above all whether a summary
+can be asked for in `claude -p`, and the note it leaves; and two sessions
+holding one budget, with the report's split of today between them. These are the
+manual checks in `TEST_STRATEGY.md` section 5, numbered 17 to 27 for this
+version.
 
 On 2026-12-29 three things added in 0.7.0 were run in headless sessions, the mod
 loaded from its folder: the report as text, the git branch on a task's line, and
@@ -61,17 +72,21 @@ differ from the invoice. Do not bill anyone from them.
 The check runs before each model request, and takes the request to cost what the
 last one did. A request that costs more than the one before can take a task
 slightly over its limit, or spend over a budget, and requests already in flight
-in parallel subagents all complete. A task's first request is checked against
-half a cent. Use your provider's spend limits where a hard cap is required.
+in parallel subagents all complete. Several sessions that send at the very same
+instant can each pass a budget by one request. A task's first request is checked
+against half a cent. Use your provider's spend limits where a hard cap is
+required.
 
 ### A switch part-way is priced from the last request
 
 A new model cannot reuse the prompt cache, so its first request reads the chat
 again at full price. The Sonnet tip and the offer view count that, taking the
 chat's length from the main chat's last request; "Finish on Sonnet" at a pause
-does not. A change of effort is treated as costing the cache too. Whether it
-does in Claude Code has not been checked: if it does not, effort tips are held
-back on long chats without need.
+does not. A change of effort is taken to cost the cache on models before Fable
+5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5, and nothing on those and later ones, as
+the vendor documents it. Two cases it names are not modelled: with experimental
+betas turned off, or under a HIPAA configuration, a change of effort costs the
+cache on every model, and the effort tip then understates what it costs.
 
 ### The guidance has a date
 
@@ -98,10 +113,11 @@ same task.
 ### Price table gaps
 
 A `prices.json` file can correct any of these. For past transcripts, cache
-figures and receipt shares only: the table is as of 2026-12-28 and a model newer
-than that is priced as the current Sonnet; the two retired Opus 4 models are
-priced as later Opus models; a `prices.json` row has one price whatever the
-prompt's length.
+figures and receipt shares only: the table is as of 2027-01-01 and a model newer
+than that is priced as the current Sonnet, which is said once and listed by
+`/spend prices`; fast mode is priced for the models that had it on that day; the
+two retired Opus 4 models are priced as later Opus models; a `prices.json` row
+has one price whatever the prompt's length.
 
 ### Past chats carry no size
 
@@ -178,9 +194,11 @@ Listed in `TEST_STRATEGY.md` section 4.
 
 ## What changed in this release
 
-### After 0.9.0
+### 0.10.0
 
-Merged since 0.9.0 and not yet in a tagged version.
+Eight items from the roadmap in `docs/research/03-enhancement-roadmap.md`: R4 to
+R8 and R10 to R12. R9, a budget for a job that spans turns, is left for a later
+version, after this one has been used (issue #115).
 
 - **Changed: a budget is held to what every session has spent, before each
   request.** With several sessions open, each one judged a budget by totals it
@@ -843,6 +861,41 @@ test; none has been checked in an interactive session.
 Settings, totals and history carry over between versions. Session state from an
 older version is discarded on reload where its shape changed; a task in progress
 during an upgrade may stop being tracked until the next prompt.
+
+From 0.9.0 to 0.10.0. **Four things are on for everyone after the update:**
+
+- **A session that spends $25 by itself is held** until someone types: in turns
+  nobody typed (a `/loop`, a schedule, a background agent reporting in) and in
+  requests made after a turn has ended. A long job left running with background
+  agents can now be held where before it ran on. `/spend away <amount>` raises
+  it for one session, `/spend set away off` removes it.
+- **A task is asked before it starts its eleventh subagent.** A workflow that
+  launches more than ten agents pauses there until it is answered.
+  `/spend set fanout <count>` changes the ten, and `off` asks nothing.
+- **At a limit with nobody there, a task is asked to wrap up** where before it
+  was stopped on the spot: in a run with no screen such as `claude -p`, and when
+  a question has waited an hour. That takes up to two more requests, so a script
+  can spend a little past its limit. `/spend set nobody stop` brings the old
+  behaviour back.
+- **On a subscription, a task that looks too big for what is left of the 5-hour
+  limit is asked about before it starts**, once five tasks are on record.
+  `/spend set fit off` turns the question off.
+
+Also:
+
+- An answer at a budget in one session now holds in every session until
+  midnight.
+- On a subscription the question about a lapsed cache comes after an hour, not
+  after five minutes, since that is how long the cache is kept there.
+- The lower-effort tip now appears on long chats on Fable 5.1, Opus 5.5, Sonnet
+  5.5, Haiku 5.5 and later.
+- `/spend learn` prices past chats again, now with fast mode at its own rates.
+- A file is new in `~/.claude/cost-guard/`: `handoff.md`, written when a task
+  meets a limit with nobody there. Exported tasks have two more columns at the
+  end, `self` and `win`.
+- Settings, totals, history and the ledger are read as before. Session state has
+  a new shape, so a task in progress across the update is not tracked until the
+  next prompt.
 
 From 0.8.1 to 0.9.0:
 
