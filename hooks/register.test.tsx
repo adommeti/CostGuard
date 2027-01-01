@@ -9365,6 +9365,11 @@ test("a stored choice that is none of the three is read as wrap up", async ($, o
   await atItsLimit($);
   expect(await step($, 4)).toBe("");
   expect(w.submitted.length).toBe(1);
+  // And is kept as that when the settings are next saved.
+  expect((await $.command.run(spend("set unattended 10"))).text).toContain(
+    "with nobody to answer, a task at a limit is asked to wrap up",
+  );
+  expect((w.store.config as any).nobody).toBe("wrapup");
 });
 
 test("where the summary cannot be asked for, a task with nobody there is stopped as it stood", async ($, on) => {
