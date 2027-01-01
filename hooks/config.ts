@@ -39,6 +39,7 @@ export const DEFAULTS: Config = {
   stepLimit: null,
   minuteLimit: null,
   unattendedMin: 60,
+  nobody: "wrapup",
   awayLimit: 25,
   alertUsd: 1,
   emoji: false,
@@ -90,6 +91,7 @@ export async function loadConfig($: EngineInterface): Promise<Config> {
   // Asking nothing is a choice, and is kept. Anything else that is not a count is not one.
   if (c.fanOut !== null && !(Number.isSafeInteger(c.fanOut) && c.fanOut > 0))
     c.fanOut = DEFAULTS.fanOut;
+  if (!(["wrapup", "sonnet", "stop"] as unknown[]).includes(c.nobody)) c.nobody = DEFAULTS.nobody;
   // No limit is a choice, and is kept. Anything else that is not an amount is not one.
   if (c.awayLimit !== null && budgetOf(c.awayLimit) === null) c.awayLimit = DEFAULTS.awayLimit;
   c.weekly = budgetOf(c.weekly);

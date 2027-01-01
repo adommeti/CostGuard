@@ -109,6 +109,12 @@ export type Config = {
   /** How many minutes a question that holds a task waits for an answer before the task is stopped; null to wait without limit. */
   unattendedMin: number | null;
   /**
+   * What is done at a limit when nobody can answer, because the run has no
+   * screen or the question waited its time out: the task is asked to wrap up,
+   * carries on on Sonnet where the limit and the model allow it, or is stopped.
+   */
+  nobody: "wrapup" | "sonnet" | "stop";
+  /**
    * What a session may spend with nobody there, in turns that started themselves
    * and in requests made outside any turn, before it is held until someone is
    * seen again; null for no such limit.
