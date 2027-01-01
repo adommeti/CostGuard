@@ -9,11 +9,11 @@ to work. It has no dependencies and keeps its records on your computer. A small
 model reads the start of each prompt to size it, through the provider your
 session already uses.
 
-[![Release](https://img.shields.io/badge/release-0.9.0-blue)](RELEASE_NOTES.md)
+[![Release](https://img.shields.io/badge/release-0.10.0-blue)](RELEASE_NOTES.md)
 [![Platform](https://img.shields.io/badge/platform-Claude%20Code-lightgrey)](docs/INSTALLATION.md)
 [![License](https://img.shields.io/badge/license-MIT-green)](LICENSE)
 
-> **This is a pre-1.0 release.** 0.9.0 is feature-complete against its spec and
+> **This is a pre-1.0 release.** 0.10.0 is feature-complete against its spec and
 > passes its test suite, but it has had little use in live sessions. Every
 > dollar figure is a client-side estimate; the invoice is the authority. Read
 > the [Release Notes](RELEASE_NOTES.md) before relying on it.
@@ -98,6 +98,11 @@ running. `/spend set away <amount>` changes it for good, and `off` removes it.
   `/spend set weekly 50 here`.
 - If you set them, limits on a task's requests, its minutes, or its share of a
   subscription's 5-hour limit.
+
+Budgets are shared by every Claude Code session on the computer. Where one is
+set, each session looks at what all of them have spent just before it sends a
+request, and the report says where today's spend came from, by session and by
+branch, once there is more than one.
 
 ### Ask before an expensive task
 
