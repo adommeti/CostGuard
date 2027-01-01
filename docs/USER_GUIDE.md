@@ -648,7 +648,9 @@ learned. Its figures are first drafts and will be gone over against real use.
 
 - `/spend` — today, budgets, a 7-day sparkline, the current task.
 - `/spend report` — 14 days of daily spend, recent tasks with estimate against
-  actual, the weekly digest, and the accuracy scorecard.
+  actual, the weekly digest, and the accuracy scorecard. With more than one
+  session at work today it also says where today's spend came from: see "Several
+  sessions at once" below.
 - `/spend why` — where the last finished task's money went.
 - `/spend report text` — the report's figures as plain text: today, 7 and 30
   days, the week by kind, project, branch, model and effort, the cache, the
@@ -730,6 +732,30 @@ cost points at a single very large read or reply; a low share read from the
 cache on a long chat points at pauses that let the cache lapse. The shares are
 left out when any request did not report its token counts, since they would then
 be shares of only part of the task.
+
+### Several sessions at once
+
+Budgets are shared by every Claude Code session on this computer: a terminal in
+each worktree, a background agent, a script beside a chat. Where a budget is
+set, each session looks at what all of them have spent just before it sends a
+request, so one session's spending pauses the others in time. Sessions that send
+at the very same instant can each go over by one request; that is as tight as it
+gets.
+
+Once today's finished tasks come from more than one session, the report adds a
+line:
+
+```
+Today by session: this session $3.20, 9f8e7d6c $1.10
+Today by branch in billing: feat/refunds $2.90, main $1.40
+```
+
+Another session is named by the first eight characters of its id. The branch
+line appears once there are two branches today in the project you are in, which
+is how worktrees show up. On a subscription each part also gives its share of
+the 5-hour limit. These lines count finished tasks, so a task still running is
+in "Today" and not yet in them. With `prompts` off no branch is recorded, and
+there is no branch line.
 
 ## Commands
 

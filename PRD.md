@@ -392,6 +392,20 @@ Team reporting is out of scope (section 8).
   request is sent; a task that would be asked about before it starts is not
   started, and says nobody could be asked.
 
+### 4.20 Several sessions at once (after 0.9.0)
+
+- FR-81: Where a daily, weekly, monthly or project budget is set, a session
+  works its totals out again before every model request, from what every session
+  on the machine has counted by then. Where that cannot be read, the budget is
+  held to what was last known (ADR-022).
+- FR-82: Spend is written to the store only if no other session has written
+  since it was read, and is counted again on top of what another wrote where one
+  has.
+- FR-83: Once today's finished tasks are from two sessions or more, the report
+  gives each session's part of today, and once they are on two branches or more
+  of the session's project, each branch's; on a subscription with the points of
+  the 5-hour plan limit each recorded.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent: the

@@ -119,10 +119,18 @@ It applies to the main chat and to every subagent.
 A budget is so held to before it is passed, as a task's limit is. The question
 says which is so: that the next step would pass the budget, or, where a request
 cost more than the one before it, that the budget has been reached. Where a
-budget is set, the totals it is checked against are worked out again as each
-turn starts, so that what other sessions have spent is counted, and again before
-a check on a day they do not belong to, so that the first request after midnight
-is held to the week's and the month's budgets.
+budget is set, the totals it is checked against are worked out again before
+every request (ADR-022): `verdictOf` calls `refreshTotals`, which reads `spend`
+from the store. So what other sessions have spent by then is counted, and the
+first request after midnight is held to the week's and the month's budgets.
+Where the read fails the last totals stand.
+
+`spend` is one value that every session writes. `doFlush` reads it with its
+version and writes only at that version (`ifVersion`); where another session
+wrote first it reads again and counts its own spend on top, three times at most.
+What a session has cost so far is kept under its id beside the days, so a write
+that did not land is not counted twice when it is tried again. `flushSpend`
+still puts the writes of one session in order.
 
 An answer at a budget holds in every session until midnight. Each request is
 checked against the answers in the session's own state, which cost nothing to
@@ -267,7 +275,7 @@ are accepted (ADR-001):
 | ------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | Live and actual task cost | Claude Code's session cost (`$.session.usage().cost.usd`), the figure `/cost` shows. It already prices uncached input, output, cache reads and cache writes, including subagents and Cost Guard's own small-model calls                           |
 | Cost basis                | The session figure multiplied by one minus the discount, if set. On a subscription basis the same figure is shown, marked ≈ A correction set by `/spend reconcile` multiplies the result: it is one number in the settings, and may be above one. |
-| Daily and period totals   | After every request, each session's new spend is added to today, so several sessions on one machine add up                                                                                                                                        |
+| Daily and period totals   | After every request, each session's new spend is added to today with a versioned write, so several sessions on one machine add up and none writes over another                                                                                    |
 | Cache re-read cost        | Per main-chat request: cache-read tokens times the model's cache-read rate from `pricing.ts`                                                                                                                                                      |
 | Past transcripts          | Priced by `pricing.ts`: input and output at each model's rate, cache reads at its cache-read rate, 5-minute cache writes at 1.25 times input, 1-hour writes at 2 times input; a request marked as fast at the model's fast-mode rates             |
 

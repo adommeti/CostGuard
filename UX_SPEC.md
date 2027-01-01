@@ -115,11 +115,13 @@ prompt cannot be sent, a toast says so and nothing is started.
 
 ### 3.2 Report view sections
 
-In order: daily bars, recent tasks, This week (total, by kind, by project, by
-model, by effort, by branch in the session's own project, habits, and on a
-subscription a "Plan limit:" line on a day the 5-hour limit is going faster than
-usual), Prompt cache, a line naming any model priced as a guess, Estimate
-accuracy. A section with nothing to show is left out.
+In order: daily bars, with a line for today by session and one for today by
+branch under the totals where there is more than one of either ("Today by
+session: this session $3.20, 9f8e7d6c $1.10"), recent tasks, This week (total,
+by kind, by project, by model, by effort, by branch in the session's own
+project, habits, and on a subscription a "Plan limit:" line on a day the 5-hour
+limit is going faster than usual), Prompt cache, a line naming any model priced
+as a guess, Estimate accuracy. A section with nothing to show is left out.
 
 ```
 Prompt cache, last 7 days

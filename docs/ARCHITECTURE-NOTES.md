@@ -479,10 +479,11 @@ None is covered by an existing test.
 
 Plausible, and dependent on engine behaviour this repository cannot show.
 
-- **Cross-process lost updates.** `flushSpend` is serialised within one process
-  only. Two sessions do read-modify-write on `spend`, `history`, `calib` and
-  `tally` with no lock. ADR-001's "several sessions on one machine add up"
-  depends on how `$.store` behaves across processes.
+- **Cross-process lost updates.** `spend` is written at the version it was read
+  at, and counted again where another session wrote first (ADR-022). Two
+  sessions still do read-modify-write on `history`, `calib` and `tally` with no
+  check. ADR-001's "several sessions on one machine add up" depends on how
+  `$.store` behaves across processes.
 - **The ledger is rewritten, not appended.** `appendLine` reads the whole file
   and writes it back (`history.ts:22-36`). Concurrent sessions can drop each
   other's rows, and each finished task costs O(file size) up to 3 MB. Rotation

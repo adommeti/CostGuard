@@ -254,7 +254,8 @@ it starts tracking with your next prompt. See
   cost figure and can differ from the invoice.
 - **It does not guarantee a hard cap.** The check runs before each model request
   and takes it to cost what the last one did, so a dearer request can take a
-  task or a budget slightly over, and parallel subagents can overshoot together.
+  task or a budget slightly over, and parallel subagents, or several sessions
+  sending at the same instant, can overshoot together by a request each.
 - **It does not know a person from a script that types.** The away limit goes by
   where the engine says a prompt came from. A prompt sent by a program through a
   channel the engine takes for the keyboard counts as you.
