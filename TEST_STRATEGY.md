@@ -534,6 +534,33 @@ written before the code and first run after it, so each rule was then broken in
 turn and a test seen to fail. One could not be made to fail by a single change:
 a cost that cannot be read is kept out twice over.
 
+For costs that follow how the session is billed: nothing asked about the cache
+while Claude Code says it is warm, whatever Cost Guard's own count; a cold cache
+asked about with Claude Code's count and lifetime; nothing asked with no count,
+as after a compaction, or with a count under 60K tokens; the note after a lapse
+and what a task's cache writes cost each at the hour-long rate where the write
+was for an hour; a move to Sonnet priced at the hour-long write in the tip, in
+`/spend <task>`, in the question before a task, when a tip is priced again and
+when an offer is, beside the same chat at the five-minute rate; a lapse on Haiku
+5.5 priced at its long-prompt rate; the lower-effort tip made on a long chat,
+and kept as the chat grows, on a model that keeps its cache, and held back and
+withdrawn on one that does not; a model with no price remarked on once, in a
+later session not again, each model by itself, a subagent's too, and never one
+in the table or in the person's own file, nor a reply that names no model or
+that nothing was spent on; `/spend prices` with the date, each current model,
+fast mode, the long-prompt price, the models priced by guess from this session
+and from past chats, this chat's cache lifetime, the person's own file and one
+that cannot be read, and a model dropped from the guesses, there and in the
+report, once that file prices it; help; and a past chat's fast request at the
+fast rate, with fast mode on a model that has no fast price named as a guess.
+Six more call the price functions directly. Twenty-five of the thirty-three were
+seen to fail before the code was written. Thirty-four rules were then broken in
+turn, the other eight tests' among them, and each made a test fail; three did
+not at first, and the tests were tightened until they did. Two older tests had
+their model changed to one that still loses its cache on a change of effort, so
+that each still tests what its name says. Nothing here has been run against a
+real session's reading of its cache.
+
 ## 4. Known gaps in automated coverage
 
 These behaviours exist in the code and have no test. Each is a candidate for the
@@ -623,6 +650,15 @@ Run in a real Claude Code terminal session with the mod loaded from its folder.
     `/usage`. Once five tasks are on record, `/spend <task>` gives a share and
     what is left, in its reply and in the pane. With the limit nearly full, an
     ordinary prompt is asked about before it starts.
+23. `/spend prices` shows this chat's cache lifetime, and it agrees with what
+    `claude -p "hello" --output-format json` reports under
+    `usage.cache_creation`. On a long chat (60K tokens or more), wait past that
+    lifetime and send a message: the question comes, and its count of tokens is
+    believable beside `/context`. Inside the lifetime nothing is asked. After
+    `/compact` and a wait, nothing is asked.
+24. On Sonnet 5.6 or Opus 5.6 at high effort, in a long chat, a small task is
+    offered medium effort. Take it, and check with `/usage` that the next
+    request read the chat from the cache.
 
 One has been recorded as passed in an interactive session: the pane's keys, on
 macOS on 2026-12-16, for release 0.5.1. None of the numbered checks above has. A

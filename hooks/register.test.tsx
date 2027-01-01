@@ -51,6 +51,8 @@ function world(on: any, answers: string[] = []) {
     opened: [] as any[],
     notes: [] as string[],
     rateLimits: [] as unknown[],
+    /** What Claude Code says of the main chat's prompt cache; null where it says nothing. */
+    promptCache: null as null | object,
     root: "/Users/me/work/billing",
     /** The repository the session's folder belongs to, where it is in one: its main folder. */
     repo: null as null | string,
@@ -152,6 +154,7 @@ function world(on: any, answers: string[] = []) {
       context: { window: 1 },
       rateLimits: w.rateLimits as never,
       cost: { usd: w.usd },
+      ...(w.promptCache ? { promptCache: w.promptCache as never } : {}),
     },
   });
   on("store.get", (_: unknown, e: any) => {
@@ -2324,9 +2327,10 @@ test("no effort tip is made on a long chat, where the change could cost the cach
   const w = world(on);
   sizedAs(on, "code small clear");
   w.store.config = { alertUsd: 0.01 };
-  // 400k tokens on Sonnet 5.6: written to the cache again at $2.50 a million, less the $0.10
-  // a read would have cost, is $0.96. The task itself is likely $0.27.
-  await chatSoFar($, w, "claude-sonnet-5-6", "max", 400_000);
+  // The first Sonnet 5 keeps a cache for each effort level. 400k tokens written to the cache
+  // again at $2.50 a million, less the $0.20 a read would have cost, is $0.92. The task
+  // itself is likely $0.27.
+  await chatSoFar($, w, "claude-sonnet-5", "max", 400_000);
   await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
   await settle();
   expect(await tipSoon($)).toBe(null);
@@ -2399,9 +2403,11 @@ test("a switch is priced at a model's higher rate for a long prompt", async ($, 
     tier: "haiku",
     effort: "max",
   }));
-  // 200k tokens on Haiku 5.5 is over its 100k step: written again at $0.625 a million, less
-  // the $0.05 a read would have cost, is $0.115. At the short-prompt rates it would be $0.023.
-  await chatSoFar($, w, "claude-haiku-5-5", "max", 200_000);
+  // An earlier Haiku, which keeps a cache for each effort level. A family is priced at its
+  // current model's rates, and 200k tokens is over Haiku 5.5's 100k step: written again at
+  // $0.625 a million, less the $0.05 a read would have cost, is $0.115. At the short-prompt
+  // rates it would be $0.023.
+  await chatSoFar($, w, "claude-haiku-4-5", "max", 200_000);
   await $.turn.start({ turnId: "t1", text: "rework the parser to handle nested blocks" });
   await settle();
   expect(await tipSoon($)).toBe(null);
@@ -8523,4 +8529,492 @@ test("off a subscription nothing is said of a plan limit, whatever the ledger ho
   expect(why).toContain("It used about 10% of your 5-hour plan limit.");
   expect(why).not.toContain("as usual");
   expect((await $.command.run(spend("report text"))).text).not.toContain("Plan limit");
+});
+
+// ---------------------------------------------------------------- after 0.9.0: costs that follow how the session is billed
+
+test("where Claude Code says the cache is still warm, nothing is asked however long the pause", async ($, on) => {
+  const w = world(on);
+  // Six minutes since a request that wrote for five: by Cost Guard's own count it has lapsed.
+  await backAfter($, w, 6);
+  // Something read the chat meanwhile and renewed it, which Claude Code knows of.
+  w.promptCache = {
+    isWarm: true,
+    ttl: "5m",
+    expiresAt: w.now + 3 * MINUTE,
+    recacheTokens: 600_000,
+  };
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("where Claude Code says the cache has gone cold, the question uses its count and its lifetime", async ($, on) => {
+  const w = world(on, ["Send it"]);
+  // By Cost Guard's own count: 600k tokens, written for five minutes.
+  await backAfter($, w, 61);
+  // By Claude Code's: 500k tokens to write again, on a session that caches for an hour.
+  w.promptCache = { isWarm: false, ttl: "1h", expiresAt: w.now - MINUTE, recacheTokens: 500_000 };
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(1);
+  expect(lapseAsked(w)[0]).toContain("61 minutes ago");
+  expect(lapseAsked(w)[0]).toContain("lasts 60");
+  expect(lapseAsked(w)[0]).toContain("about 500k tokens");
+  // Written at twice Opus 5.6's $4.00 a million where reading would be $0.20: 0.5 x 7.80.
+  expect(lapseAsked(w)[0]).toContain("about $3.90 more");
+});
+
+test("after the chat was made shorter, with no count of what would be written again, nothing is asked", async ($, on) => {
+  const w = world(on);
+  await backAfter($, w, 6);
+  // A compaction: the chat Cost Guard last saw is not the chat that would be written.
+  w.promptCache = { isWarm: false, ttl: "5m" };
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("a cold cache with little to write again is not asked about, whatever the chat once was", async ($, on) => {
+  const w = world(on);
+  // Told of anything that costs a cent: 50k tokens written again would cost $0.24.
+  w.store.config = { alertUsd: 0.01 };
+  await backAfter($, w, 6);
+  w.promptCache = { isWarm: false, ttl: "5m", recacheTokens: 50_000 };
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(0);
+});
+
+test("a lapse on a model that charges more for a long prompt is priced at that rate", async ($, on) => {
+  const w = world(on, ["Send it"]);
+  w.store.config = { alertUsd: 0.25 };
+  // 500k tokens on Haiku 5.5, over its 100k step: written again at a quarter over $0.50 a
+  // million where reading would be $0.05: 0.5 x 0.575 = $0.29. At the short-prompt rates
+  // it would be $0.06, and not worth a question.
+  await backAfter($, w, 6, { ...wrote("5m", 500_000), model: "claude-haiku-5-5" });
+  expect(await step($, 0)).toBe("");
+  expect(lapseAsked(w).length).toBe(1);
+  expect(lapseAsked(w)[0]).toContain("about $0.29 more");
+});
+
+test("a lapsed hour-long cache is noted at what an hour-long write costs", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.usage = { ...LAPSED, ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 100_000 };
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await lapsedStep($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  // Written at twice $4.00 a million where reading would have been $0.20: 0.1 x 7.80.
+  expect(
+    await band.find({ type: "Text", text: /cache had lapsed.*about \$0\.78 extra/ }),
+  ).toBeTruthy();
+  await band.unmount();
+});
+
+test("what writing to the cache cost counts an hour-long write at its own rate", async ($, on) => {
+  const w = world(on);
+  const f = folder(on);
+  w.store.config = { taskLimit: null };
+  // 100k written for an hour on Opus 5.5, at twice $4 a million where plain input is $4:
+  // 0.1 x 4.00 = $0.40 extra. At the five-minute rate it would be $0.10.
+  w.usage = {
+    input_tokens: 50_000,
+    output_tokens: 100,
+    cache_read_input_tokens: 200_000,
+    cache_creation_input_tokens: 100_000,
+    ephemeral_5m_input_tokens: 0,
+    ephemeral_1h_input_tokens: 100_000,
+    model: "claude-opus-5-5",
+  };
+  await $.turn.start({ turnId: "t1", text: "carry on with the refactor" });
+  await step($, 0);
+  await finish($);
+  expect(f[MONTH]).toContain('"premium":0.4,');
+});
+
+/** A request of the task on a model at an effort, as the main chat makes it. */
+async function stepAt($: any, model: string, effort: string): Promise<void> {
+  const e = { turnId: "t1", index: 0, model, effort, messageCount: 1 };
+  for await (const c of $.turn.step(e as never)) void c;
+}
+/** A long chat read from the cache: 400k tokens. */
+const longChat = (model: string) => ({
+  input_tokens: 0,
+  output_tokens: 0,
+  cache_read_input_tokens: 400_000,
+  cache_creation_input_tokens: 0,
+  model,
+});
+
+test("on a model that keeps its cache when effort changes, the effort tip is made on a long chat too", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code small clear");
+  w.store.config = { alertUsd: 0.01 };
+  // 400k tokens on Sonnet 5.6, where a lower effort is stated in the message it applies to
+  // and the chat is still read from the cache: there is nothing to write again.
+  await chatSoFar($, w, "claude-sonnet-5-6", "max", 400_000);
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  expect((await tipSoon($))?.label).toContain("Use medium effort");
+});
+
+test("an effort tip stays as the chat grows, on a model that keeps its cache", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code small clear");
+  w.store.config = { alertUsd: 0.01 };
+  w.stepUsd = 0.1;
+  await chatSoFar($, w, "claude-sonnet-5-6", "high", 0);
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  expect((await tipSoon($))?.label).toContain("Use medium effort");
+  w.usage = longChat("claude-sonnet-5-6");
+  await stepAt($, "claude-sonnet-5-6", "high");
+  expect((await tipSoon($))?.label).toContain("Use medium effort");
+});
+
+test("an effort tip is withdrawn as the chat grows, on a model with a cache for each effort", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "code small clear");
+  w.store.config = { alertUsd: 0.01 };
+  w.stepUsd = 0.1;
+  await chatSoFar($, w, "claude-sonnet-5", "high", 0);
+  await $.turn.start({ turnId: "t1", text: "rename the helper function in utils" });
+  expect((await tipSoon($))?.label).toContain("Use medium effort");
+  // 400k tokens to write again at $2.50 a million, less the $0.20 of a read: $0.92.
+  w.usage = longChat("claude-sonnet-5");
+  await stepAt($, "claude-sonnet-5", "high");
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-yes" })).toBeFalsy();
+  await band.unmount();
+});
+
+/** A chat on Opus 5.6 of so many tokens, written to the cache for an hour, as a session on a subscription writes it. */
+async function hourChat($: any, w: any, tokens: number) {
+  w.usage = {
+    input_tokens: 0,
+    output_tokens: 0,
+    cache_read_input_tokens: 0,
+    cache_creation_input_tokens: tokens,
+    ephemeral_5m_input_tokens: 0,
+    ephemeral_1h_input_tokens: tokens,
+    model: "claude-opus-5-6",
+  };
+  const e = { turnId: "t0", index: 0, model: "claude-opus-5-6", messageCount: 1 };
+  for await (const c of $.turn.step(e as never)) void c;
+  w.usage = null;
+}
+const NOTES = "write the release notes for this version";
+
+test("on a session that caches for an hour, the Sonnet tip counts the dearer write", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3 };
+  await hourChat($, w, 20_000);
+  await $.turn.start({ turnId: "t1", text: NOTES });
+  // Sonnet would write 20k tokens to its own hour-long cache at twice $2.00 a million, where
+  // Opus read them at $0.20: 20k x $3.80 = $0.08. At the five-minute rate it would be $0.05.
+  expect((await tipSoon($))?.text).toContain("$0.08 to re-read this chat");
+});
+
+// A medium docs task on Opus is likely $0.40, and twelve requests reading a 120k chat at $0.20
+// a million add $0.29: $0.69, and half of that on Sonnet, $0.345. Writing the chat to Sonnet's
+// cache for five minutes is 120k x $2.30 = $0.28, so Sonnet pays: $0.625, shown as $0.63. For
+// an hour it is 120k x $3.80 = $0.46, and Sonnet would cost more: $0.805.
+
+test("a chat Sonnet would pay for at the five-minute rate is offered it", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3 };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 120_000);
+  await $.turn.start({ turnId: "t1", text: NOTES });
+  expect((await tipSoon($))?.text).toContain("Sonnet would cost about $0.63 instead of $0.69");
+  await $.command.run(spend(NOTES));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Button", key: "alt" })).toBeTruthy();
+  await ui.unmount();
+});
+
+test("the same chat cached for an hour is not offered Sonnet, as a tip or when priced first", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3 };
+  await hourChat($, w, 120_000);
+  await $.turn.start({ turnId: "t1", text: NOTES });
+  await settle();
+  expect(await tipSoon($)).toBe(null);
+  await $.command.run(spend(NOTES));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Button", key: "limit" })).toBeTruthy();
+  expect(await ui.find({ type: "Button", key: "alt" })).toBeFalsy();
+  await ui.unmount();
+});
+
+test("the question before a task offers Sonnet at the five-minute rate, and not at the hour-long one", async ($, on) => {
+  const w = world(on, ["Cancel", "Cancel"]);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { askAbove: 0.3 };
+  await chatSoFar($, w, "claude-opus-5-6", undefined, 120_000);
+  await $.turn.start({ turnId: "t1", text: NOTES });
+  await stepAt($, "claude-opus-5-6", "high");
+  expect(w.options[0]!.some((o) => o.includes("Start on Sonnet"))).toBe(true);
+  await finish($);
+  await hourChat($, w, 120_000);
+  await $.turn.start({ turnId: "t1", text: NOTES });
+  await stepAt($, "claude-opus-5-6", "high");
+  expect(w.options.length).toBe(2);
+  expect(w.options[1]!.some((o) => o.includes("Start on Sonnet"))).toBe(false);
+});
+
+test("a Sonnet tip is withdrawn when the chat grows past where it pays at the hour-long rate", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  w.store.config = { alertUsd: 0.3 };
+  await hourChat($, w, 20_000);
+  await $.turn.start({ turnId: "t1", text: NOTES });
+  expect((await tipSoon($))?.label).toContain("Use Sonnet");
+  // The task was priced at $0.45 for the chat as it was, $0.225 on Sonnet. Its next request
+  // reads a great deal in: the chat is now 80k tokens. Written for an hour that is 80k x
+  // $3.80 = $0.30, and Sonnet no longer pays. For five minutes it would be $0.18, and would.
+  w.usage = { ...longChat("claude-opus-5-6"), cache_read_input_tokens: 80_000 };
+  await mainStep($, 0, "claude-opus-5-6");
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  expect(await band.find({ type: "Button", key: "tip-yes" })).toBeFalsy();
+  await band.unmount();
+});
+
+/** A request answered by a model, as its usage names it. */
+const answeredBy = (model: string) => ({
+  input_tokens: 1000,
+  output_tokens: 100,
+  cache_read_input_tokens: 0,
+  cache_creation_input_tokens: 0,
+  model,
+});
+const guessSaid = (w: any) => w.toasts.filter((t: string) => t.includes("no price"));
+
+test("a model with no known price is remarked on once, and not again", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.usage = answeredBy("mystery-9");
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  expect(guessSaid(w)).toEqual([
+    "Cost Guard has no price for mystery-9, so what it costs is priced as Sonnet 5.6: a guess. /spend prices shows the prices in use and how to add one.",
+  ]);
+  await step($, 1);
+  await finish($);
+  // Nor in a later session: that it was said is kept.
+  await start($);
+  await $.turn.start({ turnId: "t2", text: "fix the other bug" });
+  await step($, 0, "t2");
+  expect(guessSaid(w).length).toBe(1);
+});
+
+test("each model with no known price is remarked on by itself, a subagent's too", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.usage = answeredBy("mystery-9");
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  w.usage = answeredBy("other-7");
+  const e = { turnId: "t1", index: 0, model: "other", messageCount: 1, agentId: "a1" };
+  for await (const c of $.turn.step(e as never)) void c;
+  expect(guessSaid(w).length).toBe(2);
+  expect(guessSaid(w)[1]).toContain("no price for other-7");
+});
+
+test("a model in the price table is not remarked on, nor one the person's own file prices", async ($, on) => {
+  const w = world(on);
+  const f = folder(on, {
+    [`${DATA}/prices.json`]: JSON.stringify({ models: { mystery: { input: 1, output: 5 } } }),
+  });
+  w.store.config = { taskLimit: null };
+  await start($);
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  w.usage = answeredBy("claude-opus-5-6");
+  await step($, 0);
+  w.usage = answeredBy("mystery-9");
+  await step($, 1);
+  expect(guessSaid(w).length).toBe(0);
+  // Left as it was found, for the tests that follow.
+  delete f[`${DATA}/prices.json`];
+  await start($);
+});
+
+test("a response that names no model, or used no tokens, is not remarked on", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  w.usage = answeredBy("");
+  await step($, 0);
+  // A reply the engine made up itself, as after an error: nothing was priced.
+  w.usage = { ...answeredBy("<synthetic>"), input_tokens: 0, output_tokens: 0 };
+  await step($, 1);
+  expect(guessSaid(w).length).toBe(0);
+  expect(w.store.noticed).toBe(undefined);
+});
+
+test("a model priced by guess is no longer listed once the person's own file prices it", async ($, on) => {
+  const w = world(on);
+  const f = folder(on, {
+    [`${DATA}/prices.json`]: JSON.stringify({ models: { mystery: { input: 1, output: 5 } } }),
+  });
+  w.store.consent = "yes";
+  w.store.history = {
+    scannedAt: 1,
+    files: 1,
+    samples: [],
+    days: {},
+    unknown: ["old-model-3", "claude-sonnet-5-6 in fast mode"],
+  };
+  w.store.noticed = { models: ["mystery-9"] };
+  const out = (await $.command.run(spend("prices"))).text;
+  // mystery-9 has a price now. The other two are still a guess.
+  expect(out).toContain(
+    "Priced by guess, as Sonnet 5.6: old-model-3, claude-sonnet-5-6 in fast mode.",
+  );
+  // The report lists the same.
+  await $.command.run(spend("report"));
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await ui.find({ type: "Text", text: /Priced as a guess.*old-model-3/ })).toBeTruthy();
+  await ui.unmount();
+  f[`${DATA}/prices.json`] = JSON.stringify({
+    models: { mystery: { input: 1, output: 5 }, "old-model": { input: 1, output: 5 } },
+  });
+  expect((await $.command.run(spend("prices"))).text).toContain(
+    "Priced by guess, as Sonnet 5.6: claude-sonnet-5-6 in fast mode.",
+  );
+  await $.command.run(spend("report"));
+  const again = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(await again.find({ type: "Text", text: /old-model-3/ })).toBeFalsy();
+  await again.unmount();
+  delete f[`${DATA}/prices.json`];
+  await $.command.run(spend("prices"));
+});
+
+test("an offer priced again keeps the hour-long write in what Sonnet would cost", async ($, on) => {
+  const w = world(on);
+  sizedAs(on, "docs medium clear");
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", () => ({ value: [] }));
+  await hourChat($, w, 20_000);
+  await $.command.run(spend(NOTES));
+  let ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  // $0.45 on Opus; on Sonnet half of it and $0.08 to write the chat for an hour: $0.305.
+  const before = String((await ui.find({ type: "Button", key: "alt" }))?.text ?? "");
+  expect(before).toContain("$0.3");
+  await ui.press({ key: "learn" }); // "Yes, learn from my chats": the offer is priced again
+  await ui.unmount();
+  await until(() => w.store.history !== undefined);
+  await settle();
+  ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(String((await ui.find({ type: "Button", key: "alt" }))?.text ?? "")).toBe(before);
+  await ui.unmount();
+});
+
+test("/spend prices shows when the list was checked and the prices in use", async ($, on) => {
+  world(on);
+  const out = (await $.command.run(spend("prices"))).text;
+  expect(out).toMatch(/dollars per million tokens, as checked on \d{4}-\d\d-\d\d\./);
+  expect(out).toContain("Sonnet 5.6: $2 in, $10 out, $0.10 read from the cache.\n");
+  expect(out).toContain(
+    "Opus 5.6: $4 in, $20 out, $0.20 read from the cache. In fast mode: $8, $40, $0.40.",
+  );
+  expect(out).toContain(
+    "Fable 5.2: $8 in, $40 out, $0.20 read from the cache. In fast mode: $16, $80, $0.40.",
+  );
+  expect(out).toContain(
+    "Haiku 5.5: $0.10 in, $0.50 out, $0.01 read from the cache. For a prompt over 100k tokens: $0.50, $2.50, $0.05.",
+  );
+  expect(out).toContain("1.25 times the input price");
+  expect(out).toContain("No model seen so far is priced by guess.");
+  expect(out).toContain("prices.json");
+  // Nothing is said of this chat's cache before Claude Code has said how long it is kept.
+  expect(out).not.toContain("This chat");
+});
+
+test("/spend prices names the models priced by guess, in this session and in past chats", async ($, on) => {
+  const w = world(on);
+  w.store.config = { taskLimit: null };
+  w.store.consent = "yes";
+  w.store.history = { scannedAt: 1, files: 1, samples: [], days: {}, unknown: ["old-model-3"] };
+  w.usage = answeredBy("mystery-9");
+  await $.turn.start({ turnId: "t1", text: "fix the bug" });
+  await step($, 0);
+  const out = (await $.command.run(spend("prices"))).text;
+  expect(out).toContain("Priced by guess, as Sonnet 5.6: mystery-9, old-model-3.");
+  expect(out).not.toContain("No model seen");
+});
+
+test("/spend prices says how long this chat's cache is kept, as Claude Code reports it", async ($, on) => {
+  const w = world(on);
+  w.promptCache = { isWarm: true, ttl: "1h", expiresAt: w.now + MINUTE };
+  expect((await $.command.run(spend("prices"))).text).toContain(
+    "This chat's prompt cache is kept for an hour after each request",
+  );
+  w.promptCache = { isWarm: true, ttl: "5m", expiresAt: w.now + MINUTE };
+  expect((await $.command.run(spend("prices"))).text).toContain(
+    "This chat's prompt cache is kept for five minutes after each request",
+  );
+});
+
+test("/spend prices shows the person's own prices where their file gives them, and says when it cannot be read", async ($, on) => {
+  world(on);
+  const f = folder(on, {
+    [`${DATA}/prices.json`]: JSON.stringify({ models: { "opus-5-6": { input: 6, output: 30 } } }),
+  });
+  // Read afresh by the command: a file changed since the session began is the one in use.
+  const out = (await $.command.run(spend("prices"))).text;
+  // A read from the cache at a tenth of the input price, where the file names none.
+  expect(out).toContain("Opus 5.6: $6 in, $30 out, $0.60 read from the cache.\n");
+  expect(out).toContain("Your prices.json sets the price of: opus-5-6.");
+  f[`${DATA}/prices.json`] = "{ not json";
+  const bad = (await $.command.run(spend("prices"))).text;
+  expect(bad).toContain("Your prices.json could not be read, so the built-in prices are used.");
+  expect(bad).toContain("Opus 5.6: $4 in, $20 out");
+  delete f[`${DATA}/prices.json`];
+  await $.command.run(spend("prices"));
+});
+
+test("/spend help names /spend prices", async ($, on) => {
+  world(on);
+  expect((await $.command.run(spend("help"))).text).toContain("/spend prices");
+});
+
+/** Past chats to learn from: one file of these rows. */
+function pastChat(on: any, rows: object[]) {
+  const main = rows.map((r) => JSON.stringify(r)).join("\n");
+  const entry = (kind: "file" | "dir", name: string, size = 0) => ({
+    kind,
+    name,
+    size,
+    mtimeMs: NOW,
+    isLink: false,
+  });
+  on("env.get", () => ({ value: "/Users/me" }));
+  on("fs.exists", () => ({ value: false }));
+  on("fs.list", (_: unknown, e: any) => {
+    const p = String(e.path);
+    if (p.endsWith("/projects")) return { value: [entry("dir", "proj")] };
+    if (p.endsWith("/projects/proj")) return { value: [entry("file", "s1.jsonl", main.length)] };
+    return { value: [] };
+  });
+  on("fs.read", () => ({ value: main }));
+}
+
+test("a request made in fast mode in a past chat is priced at the fast rate", async ($, on) => {
+  const w = world(on);
+  const at = (ms: number) => new Date(NOW - ms).toISOString();
+  const turn = (ago: number, model: string, usage: object) => [
+    { type: "user", timestamp: at(ago), message: { content: "tidy the parser module" } },
+    { type: "assistant", timestamp: at(ago - 100), message: { id: `m${ago}`, model, usage } },
+  ];
+  pastChat(on, [
+    // Opus 5.6 in fast mode: 100k input at $8 a million, where standard is $4.
+    ...turn(9000, "claude-opus-5-6", { input_tokens: 100_000, speed: "fast" }),
+    ...turn(8000, "claude-opus-5-6", { input_tokens: 100_000, speed: "standard" }),
+    // Sonnet 5.6 has no fast price here: $2 a million, and named as a guess.
+    ...turn(7000, "claude-sonnet-5-6", { input_tokens: 100_000, speed: "fast" }),
+  ]);
+  await $.command.run(spend("learn"));
+  await until(() => w.store.history !== undefined);
+  const h = w.store.history as any;
+  expect(h.samples.map((x: any) => x.usd)).toEqual([0.8, 0.4, 0.2]);
+  expect(h.unknown).toEqual(["claude-sonnet-5-6 in fast mode"]);
 });

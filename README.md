@@ -118,7 +118,8 @@ learned.
   chat, a note says what it cost.
 - **A lapsed cache.** When a chat has sat idle longer than its prompt cache
   lasts and the next message would cost $1 or more extra, Cost Guard asks before
-  it is sent.
+  it is sent. It goes by Claude Code's own reading of the cache, which is kept
+  an hour on a subscription and five minutes otherwise.
 - **Prompt rewrite.** A vague `/spend` request gets a tighter version to use,
   edit or ignore.
 - **Weekly digest.** The week's spend by kind and the habits that would save the
@@ -183,12 +184,15 @@ at whether the key is set, never at what it holds.
 `/spend export json` and `/spend export csv` save tasks and daily totals for a
 spreadsheet or another tool. A `prices.json` file in Cost Guard's folder
 corrects a price or adds a model the built-in table does not know.
-`/spend reconcile <month> <amount>` sets a month beside its invoice and corrects
-later figures by the difference. `/spend prune <days>` removes old tasks from
-the ledger, after asking. `/spend set prompts off` keeps no prompt text and no
-folder path in tasks logged from then on. Rows already written are not changed,
-and a project with a budget or a profile of its own still has its path in the
-settings: see [Security and Privacy](SECURITY_AND_PRIVACY.md).
+`/spend prices` shows the prices in use, how long this chat's prompt cache is
+kept, and any model priced by guess; a model with no price is also said once,
+the first time it answers. `/spend reconcile <month> <amount>` sets a month
+beside its invoice and corrects later figures by the difference.
+`/spend prune <days>` removes old tasks from the ledger, after asking.
+`/spend set prompts off` keeps no prompt text and no folder path in tasks logged
+from then on. Rows already written are not changed, and a project with a budget
+or a profile of its own still has its path in the settings: see
+[Security and Privacy](SECURITY_AND_PRIVACY.md).
 
 ### A notice when a task is waiting
 

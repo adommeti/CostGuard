@@ -4,7 +4,15 @@ import type { Config, LedgerRow, Spend } from "../types";
 import { DEFAULTS, totalsOf } from "./config";
 import { dayBefore, dayOf, digestOf, estimate } from "./history";
 import type { History, Sample } from "./history";
-import { costOf, isKnown, priceOf, ratioOf, switchCostOf } from "./pricing";
+import {
+  costOf,
+  currentPrices,
+  effortKeepsCache,
+  isKnown,
+  priceOf,
+  ratioOf,
+  switchCostOf,
+} from "./pricing";
 
 // The functions the figures come from, called directly. Everything else is tested
 // through the hooks, in register.test.tsx. Each expected figure is worked in a comment.
@@ -87,6 +95,88 @@ test("one family's price over another's, and what carrying a chat to another cos
   expect(exact(switchCostOf(1_000_000, "opus", "sonnet"))).toBe(2.3);
   expect(switchCostOf(0, "opus", "sonnet")).toBe(0);
   expect(switchCostOf(1_000_000, "opus", "nothing")).toBe(0);
+});
+
+test("fast mode is priced at twice the standard rates, and a cache read keeps the model's share", () => {
+  const each = {
+    input_tokens: 1_000_000,
+    output_tokens: 1_000_000,
+    cache_read_input_tokens: 1_000_000,
+  };
+  // Opus 5.6 in fast mode: $8 in, $40 out, and a read at a twentieth of $8, $0.40.
+  expect(exact(costOf("claude-opus-5-6", { ...each, speed: "fast" }))).toBe(48.4);
+  // At standard speed: $4 + $20 + $0.20.
+  expect(exact(costOf("claude-opus-5-6", { ...each, speed: "standard" }))).toBe(24.2);
+  expect(exact(costOf("claude-opus-5-6", each))).toBe(24.2);
+  // Fable 5.2 in fast mode: $16 + $80, and a read at a fortieth of $16, $0.40.
+  expect(exact(costOf("claude-fable-5-2", { ...each, speed: "fast" }))).toBe(96.4);
+  // The first Opus 5 in fast mode: $10 + $50, and a read at a tenth of $10, $1.00.
+  expect(exact(costOf("claude-opus-5", { ...each, speed: "fast" }))).toBe(61);
+});
+
+test("a write to the cache in fast mode is over the fast input price", () => {
+  // 1M tokens on Opus 5.6 in fast mode, half kept five minutes and half an hour:
+  // 0.5 x $8 x 1.25 + 0.5 x $8 x 2 = $5 + $8.
+  const u = {
+    cache_creation_input_tokens: 1_000_000,
+    cache_creation: { ephemeral_1h_input_tokens: 500_000 },
+    speed: "fast",
+  };
+  expect(exact(costOf("claude-opus-5-6", u))).toBe(13);
+});
+
+test("fast mode on a model with no fast price is priced at its standard one, and said to be a guess", () => {
+  const u = { input_tokens: 1_000_000, speed: "fast" };
+  expect(exact(costOf("claude-sonnet-5-6", u))).toBe(2);
+  expect(isKnown("claude-sonnet-5-6", true)).toBe(false);
+  expect(isKnown("claude-sonnet-5-6")).toBe(true);
+  expect(isKnown("claude-opus-5-6", true)).toBe(true);
+  expect(isKnown("claude-mythos-5-2", true)).toBe(true);
+  expect(priceOf("claude-opus-5-6", 0, true).output).toBe(40);
+});
+
+test("a change of effort keeps the cache from Fable 5.1, Opus 5.5, Sonnet 5.5 and Haiku 5.5 on", () => {
+  for (const kept of [
+    "claude-fable-5-1",
+    "claude-fable-5-2",
+    "claude-mythos-5-2",
+    "claude-opus-5-5",
+    "claude-opus-5-6",
+    "claude-sonnet-5-5",
+    "claude-sonnet-5-6",
+    "claude-haiku-5-5",
+    "claude-opus-6",
+  ])
+    expect([kept, effortKeepsCache(kept)]).toEqual([kept, true]);
+  for (const lost of [
+    "claude-fable-5",
+    "claude-opus-5",
+    "claude-opus-4-8",
+    "claude-sonnet-5",
+    "claude-sonnet-4-6",
+    "claude-haiku-4-5",
+    "some-new-model-9",
+  ])
+    expect([lost, effortKeepsCache(lost)]).toEqual([lost, false]);
+});
+
+test("carrying a chat on is priced at the lifetime the session writes its cache for", () => {
+  // 1M tokens from Opus to Sonnet on a session that caches for an hour: written at
+  // twice Sonnet's $2 where it would have been read at Opus's $0.20: $4.00 less $0.20.
+  expect(exact(switchCostOf(1_000_000, "opus", "sonnet", 2))).toBe(3.8);
+});
+
+test("the prices shown are the current model of each family, with fast mode and a long prompt where it has them", () => {
+  const rows = currentPrices();
+  expect(rows.map((r) => r.name)).toEqual(["Haiku 5.5", "Sonnet 5.6", "Opus 5.6", "Fable 5.2"]);
+  const [haiku, sonnet, opus, fable] = rows;
+  expect(sonnet).toEqual({ name: "Sonnet 5.6", price: { input: 2, output: 10, cacheRead: 0.1 } });
+  expect(opus?.fast).toEqual({ input: 8, output: 40, cacheRead: 0.4 });
+  expect(fable?.fast).toEqual({ input: 16, output: 80, cacheRead: 0.4 });
+  expect(haiku?.long).toEqual({
+    over: 100_000,
+    price: { input: 0.5, output: 2.5, cacheRead: 0.05 },
+  });
 });
 
 // ---------------------------------------------------------------- totalsOf

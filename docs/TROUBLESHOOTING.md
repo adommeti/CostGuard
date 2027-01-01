@@ -177,6 +177,17 @@ always does in a `claude -p` run.
 unset the variable in that shell. If you pay by key, run `/spend set plan api`.
 The notice is given once and not again while the key stays.
 
+### "Cost Guard has no price for ..."
+
+**Cause:** a model answered that is newer than this release's price list, or
+that it does not know. What Cost Guard prices itself for that model (past chats,
+cache figures, the shares in `/spend why`) is priced as Sonnet 5.6, which is a
+guess. Live spend comes from Claude Code and is not affected.
+
+**Fix:** update Cost Guard, or add the model to `prices.json`; `/spend prices`
+shows the format and lists every model priced by guess. The line is said once
+for each model.
+
 ### Dollars show with ≈
 
 **Cause:** the cost basis is a subscription plan, where dollars are an
@@ -227,6 +238,28 @@ ten in all.
 **Fix:** `/spend tips` shows which kind is muted, and `/spend tips reset <kind>`
 brings it back. ADR-004 lists the lack of such a command as a known gap; from
 0.7.0 it is closed.
+
+### I was asked about a lapsed cache sooner, or later, than five minutes
+
+**Cause:** Cost Guard goes by Claude Code's own reading of the chat's cache. On
+a subscription within your plan's usage the cache is kept an hour, so the
+question comes after an hour. On usage credits, an API key or a cloud provider
+it is kept five minutes. Something that read the chat while you were away renews
+it, and then nothing is asked.
+
+**Fix:** none needed. `/spend prices` says how long this chat's cache is kept.
+`/spend tips off cache` stops the question.
+
+### A lower-effort tip cost more than it saved
+
+**Cause:** on Fable 5.1, Opus 5.5, Sonnet 5.5, Haiku 5.5 and later, a change of
+effort keeps the prompt cache, and Cost Guard offers the tip on long chats for
+that reason. A session run with `CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS` set, or
+an organisation under a HIPAA configuration, loses the cache on a change of
+effort all the same, which Cost Guard cannot see.
+
+**Fix:** `/spend tips off effort`, and `/spend rules off effort` if the rule is
+on.
 
 ### "Use Sonnet" was pressed but the task seems to cost the same
 
