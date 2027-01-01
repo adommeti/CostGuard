@@ -568,7 +568,15 @@ export type Report = {
   cache: CacheStats;
   /** Models priced as a guess because the price table does not know them. */
   unpriced: string[];
+  /** Today's finished tasks by session and by branch, where there is more than one of either. */
+  todayBy?: TodayBy;
 };
+
+/** One part of today's spend: a session's, or a branch's. `win` is the points of the 5-hour plan limit its tasks recorded, or null where none did. */
+export type TodayPart = { name: string; usd: number; win: number | null };
+
+/** Today's finished tasks split by session, and by branch in the project the session is in. A list with fewer than two parts is empty. */
+export type TodayBy = { sessions: TodayPart[]; branches: TodayPart[] };
 
 export type Panel =
   | { view: "home"; days: DayCost[] }

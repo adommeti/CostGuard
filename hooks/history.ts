@@ -10,6 +10,8 @@ import type {
   Score,
   Size,
   TaskKind,
+  TodayBy,
+  TodayPart,
 } from "../types";
 import {
   ENOUGH_EFFORT,
@@ -1002,6 +1004,60 @@ export function isRoutine(
 export function modelOf(r: LedgerRow): string {
   if (!r.tier) return "unknown";
   return r.handed && tierOf(r.handed) !== r.tier ? "mixed" : r.tier;
+}
+
+/**
+ * Where today's spend came from, for someone running more than one session:
+ * the day's finished tasks by session, and by branch in the project the session
+ * is in. A branch is how a worktree shows. Each list is given only where it
+ * has two parts or more, and null is given where neither has.
+ *
+ * It is the ledger's view: a task still running, and what was spent outside
+ * any task, is in the day's total and not here.
+ */
+export function todayByOf(
+  rows: readonly LedgerRow[],
+  day: string,
+  session: string,
+  project: string | null,
+): TodayBy | null {
+  const today = rows.filter((r) => r.day === day && r.actual > 0);
+  // `keyOf` says which rows go together, and `nameOf` what the part is called.
+  const parts = (
+    of: readonly LedgerRow[],
+    keyOf: (r: LedgerRow) => string,
+    nameOf: (key: string) => string,
+  ): TodayPart[] => {
+    const keys = [...new Set(of.map(keyOf))];
+    if (keys.length < 2) return [];
+    return keys
+      .map((key) => {
+        const mine = of.filter((r) => keyOf(r) === key);
+        const wins = mine.flatMap((r) => (typeof r.win === "number" ? [r.win] : []));
+        return {
+          name: nameOf(key),
+          usd: round2(mine.reduce((n, r) => n + r.actual, 0)),
+          win: wins.length > 0 ? wins.reduce((n, w) => n + w, 0) : null,
+        };
+      })
+      .sort((a, b) => b.usd - a.usd);
+  };
+  const sessions = parts(
+    today.filter((r) => r.session),
+    (r) => r.session ?? "",
+    // An id is long and says nothing: its first eight characters tell two apart.
+    (id) => (id === session ? "this session" : id.slice(0, 8)),
+  );
+  // A branch means something only inside its own repository.
+  const here = project ? today.filter((r) => r.project === project) : [];
+  const branches = here.some((r) => r.branch)
+    ? parts(
+        here,
+        (r) => r.branch ?? NO_BRANCH,
+        (name) => name,
+      )
+    : [];
+  return sessions.length > 0 || branches.length > 0 ? { sessions, branches } : null;
 }
 
 /** The effort a logged task ran at: "mixed" where it changed part-way, "unknown" where none was logged. */

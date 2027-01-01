@@ -2,7 +2,7 @@ import { expect, test } from "claude-code/testing";
 
 import type { Config, LedgerRow, Spend } from "../types";
 import { DEFAULTS, totalsOf } from "./config";
-import { dayBefore, dayOf, digestOf, estimate } from "./history";
+import { dayBefore, dayOf, digestOf, estimate, todayByOf } from "./history";
 import type { History, Sample } from "./history";
 import {
   costOf,
@@ -508,4 +508,69 @@ test("tasks stopped at their own limit are named from the third", () => {
   expect(about([stopped("task"), stopped("task")]).length).toBe(0);
   // A stop at a budget says nothing of the task's limit.
   expect(about([stopped("task"), stopped("task"), stopped("day")]).length).toBe(0);
+});
+
+// ---------------------------------------------------------------- todayByOf
+
+const S1 = "11111111-aaaa-4aaa-8aaa-aaaaaaaaaaaa";
+const S2 = "22222222-bbbb-4bbb-8bbb-bbbbbbbbbbbb";
+
+test("today's tasks are split by session once there are two, this one named and the dearest first", () => {
+  const rows = [
+    row({ session: S1, actual: 1 }),
+    row({ session: S2, actual: 2.5 }),
+    row({ session: S2, actual: 0.5 }),
+    // Yesterday's, a task that cost nothing, and one logged before sessions were: none counts.
+    row({ session: S2, actual: 9, day: ago(1) }),
+    row({ session: "33333333-cccc", actual: 0 }),
+    row({ actual: 4 }),
+  ];
+  expect(todayByOf(rows, ago(0), S1, null)).toEqual({
+    sessions: [
+      { name: "22222222", usd: 3, win: null },
+      { name: "this session", usd: 1, win: null },
+    ],
+    branches: [],
+  });
+});
+
+test("with one session today, and one branch, there is nothing to split", () => {
+  const rows = [row({ session: S1, branch: "main" }), row({ session: S1, branch: "main" })];
+  expect(todayByOf(rows, ago(0), S1, "/work/billing")).toBe(null);
+  expect(todayByOf([], ago(0), S1, null)).toBe(null);
+});
+
+test("today is split by branch within the project the session is in, once there are two", () => {
+  const here = "/work/billing";
+  const rows = [
+    row({ session: S1, project: here, branch: "main", actual: 1 }),
+    row({ session: S1, project: here, branch: "feat/refunds", actual: 2 }),
+    // No branch was recorded for this one.
+    row({ session: S1, project: here, actual: 0.5 }),
+    // Another project's branch of the same name is another branch.
+    row({ session: S1, project: "/work/site", branch: "main", actual: 7 }),
+  ];
+  expect(todayByOf(rows, ago(0), S1, here)).toEqual({
+    sessions: [],
+    branches: [
+      { name: "feat/refunds", usd: 2, win: null },
+      { name: "main", usd: 1, win: null },
+      { name: "none recorded", usd: 0.5, win: null },
+    ],
+  });
+  // With no project to be in, a branch means nothing.
+  expect(todayByOf(rows, ago(0), S1, null)).toBe(null);
+});
+
+test("each part says how many points of the plan limit its tasks used, where any recorded them", () => {
+  const rows = [
+    row({ session: S1, actual: 1, win: 3 }),
+    row({ session: S1, actual: 1 }),
+    row({ session: S2, actual: 2, win: 4 }),
+    row({ session: S2, actual: 2, win: 6 }),
+  ];
+  expect(todayByOf(rows, ago(0), S1, null)?.sessions).toEqual([
+    { name: "22222222", usd: 4, win: 10 },
+    { name: "this session", usd: 2, win: 3 },
+  ]);
 });

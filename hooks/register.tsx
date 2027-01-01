@@ -26,6 +26,7 @@ import type {
   StopCause,
   TaskKind,
   Tip,
+  TodayPart,
   Totals,
 } from "../types";
 import {
@@ -61,7 +62,7 @@ import {
   totalsOf,
   whenOf,
 } from "./config";
-import { dashboardHtml, reportText } from "./dashboard";
+import { dashboardHtml, reportText, todayLines } from "./dashboard";
 import {
   COMPACT_CTX,
   COMPACT_SHARE,
@@ -106,7 +107,7 @@ import {
   tierOf,
   windowRateOf,
 } from "./history";
-import { drainOf } from "./history";
+import { drainOf, todayByOf } from "./history";
 import { digestOf, isRoutine, projectName } from "./history";
 import {
   costOf,
@@ -1887,11 +1888,12 @@ async function verdictOf($: EngineInterface, c: Config, isMain: boolean): Promis
   const project = await projectOf($);
   const longer = budgetsOf(c, project);
   let t = await read($, totals);
-  // Totals from another day say nothing of this one: the first request after midnight
-  // would be held to no budget at all. They are worked out again first, where there is
-  // a budget to hold it to.
-  if ((!t || t.day !== g.day) && (c.dailyBudget !== null || longer.length > 0))
-    t = await refreshTotals($, c).catch(() => null);
+  // Where there is a budget to hold to, the totals are worked out again before every
+  // request, from what every session has counted by now: another session may have spent
+  // while this one ran a long command, and totals from another day say nothing of this
+  // one. Where that cannot be done, the budget is held to what was last known.
+  if (c.dailyBudget !== null || longer.length > 0)
+    t = (await refreshTotals($, c).catch(() => null)) ?? t;
   // A budget is held to as a task's limit is: the next request will cost about what the
   // last one did, and is paused before it is sent if that would bring spend to the
   // budget or past it. A dearer request than the last can still pass one.
@@ -3108,6 +3110,13 @@ async function buildReport($: EngineInterface, given?: Config): Promise<Report> 
   const hasConsent = (await consentOf($)) === "yes";
   const usage = await $.session.usage().catch(() => undefined);
   const project = await projectOf($);
+  // A share of the plan limit is said only on a subscription, as elsewhere in the report.
+  const split = todayByOf(rows, dayOf(now), await $.session.id().catch(() => ""), project);
+  const noWin = (parts: TodayPart[]) => parts.map((p) => ({ ...p, win: null }));
+  const today =
+    split && c.basis !== "subscription"
+      ? { sessions: noWin(split.sessions), branches: noWin(split.branches) }
+      : split;
   const unpriced = [
     // A model given a price since it was listed is a guess no longer.
     ...((hasConsent ? (await loadHistory($))?.unknown : undefined) ?? []).filter(isStillGuess),
@@ -3124,6 +3133,7 @@ async function buildReport($: EngineInterface, given?: Config): Promise<Report> 
     digest: onPlanOnly(digestOf(rows, now, fmt(c), project, profileOf(c, project)), c),
     cache: cacheOf(rows, now),
     unpriced,
+    ...(today ? { todayBy: today } : {}),
   };
 }
 
@@ -5111,6 +5121,9 @@ export const register: Register = (on, options) => {
           <Text>
             Today {m(r.today)} · 7 days {m(r.last7)} · 30 days {m(r.last30)}
           </Text>
+          {todayLines(r, m).map((line) => (
+            <Text dimColor>{line}</Text>
+          ))}
           <Box flexDirection="column">
             {r.days.map((d) => (
               <Text>
