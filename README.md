@@ -133,6 +133,15 @@ can be turned off in the plugin's settings. `/spend set agent Explore haiku`
 moves one kind of subagent to a cheaper model, and `/spend set agents 4` limits
 how many run at once.
 
+### Ask before a task fans out
+
+A task that starts many subagents can cost many times what the chat would. Once
+a task has started ten, Cost Guard asks before the eleventh: allow up to twenty,
+any number for this task, no more, or stop. After "no more" the task carries on
+with the agents it has, and each further start is refused with a reason the
+model reads. A workflow's agents are counted too. `/spend set fanout <count>`
+changes the ten, and `off` asks nothing.
+
 ### Dashboard and scorecard
 
 `/spend` opens today, budgets and a 7-day sparkline. `/spend report` adds 14

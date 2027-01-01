@@ -315,6 +315,19 @@ Team reporting is out of scope (section 8).
 - FR-63: A task whose turn started itself is logged as that, and one stopped by
   the hold as stopped while away.
 
+### 4.16 A task that fans out (after 0.9.0)
+
+- FR-64: Each task counts the subagents it starts: ordinary ones, a workflow's
+  agents, teammates and forks, and not one being resumed. Once it has started
+  ten (`/spend set fanout <count>`, or `off`), the next start waits and the
+  person is asked: allow up to twice as many, any number for this task, no more
+  for this task, or stop the task (ADR-018).
+- FR-65: After "no more", each later start is refused with a reason the model
+  reads and the task carries on. A question closed or left unanswered stops the
+  task, as at every limit.
+- FR-66: How many subagents a task started is logged with it, and `/spend why`
+  says it.
+
 ## 5. Non-functional requirements
 
 - NFR-1: A failure in Cost Guard never blocks a model request or a subagent: the
