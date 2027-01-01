@@ -1,6 +1,7 @@
 import { expect, test } from "claude-code/testing";
 
 import { PROFILES } from "./guidance";
+import { windowRateOf } from "./history";
 
 const PANE = {
   plugin: "cost-guard",
@@ -8076,4 +8077,271 @@ test("help names the fan-out setting", async ($, on) => {
 test("the reply to a setting that is not one lists fanout among those there are", async ($, on) => {
   world(on);
   expect((await $.command.run(spend("set nothing 1"))).text).toMatch(/Settings: .*\bfanout\b/);
+});
+
+// ---------------------------------------------------------------- after 0.9.0: the estimate as a share of the plan window
+
+/**
+ * A subscriber whose last five tasks cost $2.50 each and used 10 points of the 5-hour
+ * limit each: a point has been worth 25 cents. So much of the limit is used now.
+ */
+function subscriber(w: any, percentUsed: number | null, more: object = {}): void {
+  w.store.config = { basis: "subscription", taskLimit: null, ...more };
+  w.store.samples = Array.from({ length: 5 }, () => ({
+    kind: "docs",
+    usd: 2.5,
+    day: TODAY,
+    win: 10,
+  }));
+  w.rateLimits = percentUsed === null ? [] : fiveHour(percentUsed);
+}
+const fitAsked = (w: any) => w.asked.filter((q: string) => q.includes("5-hour plan limit"));
+
+test("what a point of the plan window has cost is worked out from recent tasks that recorded it", () => {
+  const task = (usd: number, win: number | undefined, day = TODAY) => ({
+    kind: "code" as const,
+    usd,
+    day,
+    ...(win === undefined ? {} : { win }),
+  });
+  const now = NOW;
+  // $12.50 over 50 points.
+  expect(
+    windowRateOf(
+      Array.from({ length: 5 }, () => task(2.5, 10)),
+      now,
+    ),
+  ).toBe(0.25);
+  // A task that used under half a point counts for its dollars: $13 over 50 points.
+  expect(windowRateOf([...Array.from({ length: 5 }, () => task(2.5, 10)), task(0.5, 0)], now)).toBe(
+    0.26,
+  );
+  // Four tasks are too few, and so are five that used nine points between them.
+  expect(
+    windowRateOf(
+      Array.from({ length: 4 }, () => task(2.5, 10)),
+      now,
+    ),
+  ).toBe(null);
+  expect(windowRateOf([task(1, 2), task(1, 2), task(1, 2), task(1, 2), task(1, 1)], now)).toBe(
+    null,
+  );
+  // Tasks that recorded nothing of the window, and ones from more than two weeks back, say nothing.
+  expect(
+    windowRateOf(
+      Array.from({ length: 9 }, () => task(2.5, undefined)),
+      now,
+    ),
+  ).toBe(null);
+  expect(
+    windowRateOf(
+      Array.from({ length: 5 }, () => task(2.5, 10, "2025-11-10")),
+      now,
+    ),
+  ).toBe(null);
+  expect(
+    windowRateOf(
+      Array.from({ length: 5 }, () => task(2.5, 10, "2025-11-11")),
+      now,
+    ),
+  ).toBe(0.25);
+});
+
+test("on a subscription an estimate also says what share of the 5-hour limit it is, and what is left", async ($, on) => {
+  const w = world(on);
+  subscriber(w, 69);
+  const out = (await $.command.run(spend("fix the failing login test"))).text;
+  // A debug task is $0.90, and $2.80 at the 80% figure. At 25 cents a point: 3.6 and 11.2.
+  expect(out).toContain("some 4 to 11% of your 5-hour plan limit; 31% is left");
+  const ui = await $.ui.mount({ ...PANE, surface: "terminal" });
+  expect(
+    await ui.find({ type: "Text", text: /4 to 11% of your 5-hour plan limit; 31% is left/ }),
+  ).toBeTruthy();
+  await ui.unmount();
+});
+
+test("no share is given off a subscription, with too little to go on, or with no reading of the limit", async ($, on) => {
+  const w = world(on);
+  subscriber(w, 69, { basis: "list" });
+  expect((await $.command.run(spend("fix the failing login test"))).text).not.toContain("5-hour");
+  subscriber(w, null);
+  expect((await $.command.run(spend("fix the failing login test"))).text).not.toContain("5-hour");
+  subscriber(w, 69);
+  w.store.samples = (w.store.samples as object[]).slice(0, 4);
+  expect((await $.command.run(spend("fix the failing login test"))).text).not.toContain("5-hour");
+});
+
+test("a finished task records how much of the 5-hour limit it used", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  subscriber(w, 20);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  w.rateLimits = fiveHour(26);
+  await finish($);
+  expect(JSON.parse(d.ledger.trim().split("\n").at(-1)!).win).toBe(6);
+  expect((w.store.samples as any[]).at(-1).win).toBe(6);
+  expect((await $.command.run(spend("why"))).text).toContain(
+    "It used about 6% of your 5-hour plan limit.",
+  );
+});
+
+test("nothing is recorded of the limit where it reset under the task, was not read, or there is no subscription", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  const last = () => JSON.parse(d.ledger.trim().split("\n").at(-1)!);
+  subscriber(w, 50);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  // The window reset while the task ran: 3% of a new one says nothing of what was used.
+  w.rateLimits = fiveHour(3);
+  await finish($);
+  expect(last().actual).toBe(1.2);
+  expect("win" in last()).toBe(false);
+  subscriber(w, null);
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  w.rateLimits = fiveHour(5);
+  await finish($, "t2");
+  expect("win" in last()).toBe(false);
+  subscriber(w, 20, { basis: "list" });
+  await $.turn.start({ turnId: "t3", text: "add a small helper" });
+  await step($, 0, "t3");
+  w.rateLimits = fiveHour(26);
+  await finish($, "t3");
+  expect("win" in last()).toBe(false);
+});
+
+test("a task that will not fit in what is left of the 5-hour limit is asked about before it starts", async ($, on) => {
+  const w = world(on, ["Start it"]);
+  subscriber(w, 95);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  // A code task is $1.20, and $3.50 at the 80% figure: 5 to 14 points, and 5 are left.
+  expect(await step($, 0)).toBe("");
+  expect(fitAsked(w).length).toBe(1);
+  expect(w.asked[0]).toContain("some 5 to 14% of your 5-hour plan limit, and 5% is left");
+  expect(w.options[0]).toEqual(["Start it", "Cancel"]);
+  expect(w.modelCalls).toBe(1);
+  // Asked once for the task.
+  expect(await step($, 1)).toBe("");
+  expect(w.asked.length).toBe(1);
+});
+
+test("Cancel at that question, or closing it, starts nothing", async ($, on) => {
+  const w = world(on, ["Cancel"]);
+  const d = disk(on);
+  subscriber(w, 95);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toContain("Cost Guard did not start this task");
+  expect(w.modelCalls).toBe(0);
+  await finish($);
+  expect(d.ledger).toBe("");
+  // Closed without an answer: the same.
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  expect(await step($, 0, "t2")).toContain("Cost Guard did not start this task");
+  expect(w.modelCalls).toBe(0);
+});
+
+test("a task that fits in what is left is asked nothing", async ($, on) => {
+  const w = world(on);
+  subscriber(w, 86);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  // 14 points at the 80% figure, and 14 are left.
+  expect(await step($, 0)).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("nothing is asked about the fit off a subscription, with it turned off, or of a /spend task", async ($, on) => {
+  const w = world(on);
+  subscriber(w, 95, { basis: "list" });
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe("");
+  await finish($);
+  subscriber(w, 95);
+  expect((await $.command.run(spend("set fit off"))).text).toContain(
+    "no question where a task will not fit the plan limit",
+  );
+  expect((w.store.config as any).fit).toBe(false);
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  expect(await step($, 0, "t2")).toBe("");
+  await finish($, "t2");
+  // A task started from its estimate was shown the share already.
+  await $.command.run(spend("set fit on"));
+  await $.command.run(spend("$20 add a small helper"));
+  await pressStart($);
+  await $.turn.start({ turnId: "t3", text: "add a small helper" });
+  expect(await step($, 0, "t3")).toBe("");
+  expect(w.asked.length).toBe(0);
+});
+
+test("where a task is asked about for its cost, the same question says what share of the limit it is", async ($, on) => {
+  const w = world(on, ["Start with no limit"]);
+  subscriber(w, 95, { askAbove: 1 });
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  expect(await step($, 0)).toBe("");
+  // One question, not two.
+  expect(w.asked.length).toBe(1);
+  expect(w.asked[0]).toContain("likely about ≈$1.20");
+  expect(w.asked[0]).toContain("some 5 to 14% of your 5-hour plan limit, and 5% is left");
+  expect(w.options[0]![0]).toContain("Start with a");
+});
+
+test("help and the reply to an unknown setting name fit", async ($, on) => {
+  world(on);
+  expect((await $.command.run(spend("help"))).text).toMatch(/emoji, sizing, .*\bfit\b/);
+  expect((await $.command.run(spend("set nothing 1"))).text).toMatch(/Settings: .*\bfit\b/);
+});
+
+test("a task moved to a dearer model than the chat was on is still asked about where it will not fit", async ($, on) => {
+  const w = world(on, ["Start it"]);
+  subscriber(w, 90);
+  // The chat's last request was on Sonnet, so the task is first estimated for Sonnet: a
+  // code task at half, $1.75 at the 80% figure, 7 points of the 10 left. It fits.
+  await chatSoFar($, w, "claude-sonnet-5-6", undefined, 1000);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  // Its first request goes out on Opus: $3.50, 14 points. It does not.
+  expect(await step($, 0)).toBe("");
+  expect(fitAsked(w).length).toBe(1);
+  expect(w.asked[0]).toContain("some 5 to 14% of your 5-hour plan limit, and 10% is left");
+});
+
+test("nothing is recorded of the limit where the readings are of two different windows", async ($, on) => {
+  const w = world(on);
+  const d = disk(on);
+  subscriber(w, 3);
+  await $.turn.start({ turnId: "t1", text: "add a small helper" });
+  await step($, 0);
+  // Higher than it was, but in the window after: the one it started in reset at 18:00.
+  w.rateLimits = [{ kind: "five_hour", percentUsed: 8, resetsAt: "2025-11-24T23:00:00.000Z" }];
+  await finish($);
+  const row = JSON.parse(d.ledger.trim().split("\n").at(-1)!);
+  expect(row.actual).toBe(1.2);
+  expect("win" in row).toBe(false);
+  // A reset time read a few seconds differently is the same window.
+  w.rateLimits = fiveHour(8);
+  await $.turn.start({ turnId: "t2", text: "add a small helper" });
+  await step($, 0, "t2");
+  w.rateLimits = [{ kind: "five_hour", percentUsed: 12, resetsAt: "2025-11-24T18:00:20.000Z" }];
+  await finish($, "t2");
+  expect(JSON.parse(d.ledger.trim().split("\n").at(-1)!).win).toBe(4);
+});
+
+test("a task counted three times over for its cost is one reading of the plan limit", async ($, on) => {
+  const w = world(on);
+  disk(on);
+  subscriber(w, 20);
+  w.store.samples = [];
+  await $.turn.start({ turnId: "t1", text: "fix the bug" }); // debug: likely $0.90, 80% under $2.80
+  for (let i = 0; i < 5; i += 1) await step($, i); // $6.00, far over the estimate
+  w.rateLimits = fiveHour(44);
+  await finish($);
+  const band = await $.ui.mount({ ...BAND, surface: "terminal" });
+  await band.press({ key: "fb-off" });
+  await band.unmount();
+  const samples = w.store.samples as any[];
+  // "Estimate was off": three samples for its cost, and one of them with the 24 points.
+  expect(samples.filter((s) => s.usd === 6).length).toBe(3);
+  expect(samples.filter((s) => s.win === 24).length).toBe(1);
+  // Three tasks of the five needed do not make a rate, whatever was pressed.
+  expect((await $.command.run(spend("fix the failing login test"))).text).not.toContain("5-hour");
 });

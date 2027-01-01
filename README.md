@@ -164,6 +164,11 @@ Guard says once when a plan window (5-hour or weekly) passes 80%, and when it
 resets, and can pause a task once it has used a share of the 5-hour limit that
 you set.
 
+Once a few of your tasks are on record, an estimate also says what share of the
+5-hour limit it is likely to be: "some 4 to 11% of your 5-hour plan limit; 31%
+is left". A task that looks too big for what is left is asked about before it
+starts. `/spend set fit off` turns that question off.
+
 If your plan is set to subscription and an API key is set in your shell, Cost
 Guard says so once: Claude Code may bill the key and not the plan. It looks only
 at whether the key is set, never at what it holds.

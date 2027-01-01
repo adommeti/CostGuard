@@ -185,6 +185,20 @@ after the plan's:
   started. An answer that allows more counts from the moment of the answer, so
   time spent waiting for it is not taken out of what was allowed.
 
+On a subscription, one more thing can ask before a task's first request, beside
+the amount set with `ask` (ADR-019): the task's 80% figure, in points of the
+plan's 5-hour limit, is more than the points left. `turn.start` reads where the
+limit stands and, from the history it already has in hand, works out what a
+point has cost (`windowRateOf`: the last fourteen days' cost over the points
+those tasks used, with five tasks and ten points at least). Both are kept on the
+task. Before the first request a look is made from them alone; only where the
+task looks too big is the small model's reading waited for and the question
+asked. `turn.complete` reads the limit again and keeps how far it moved, on the
+ledger row and the sample, where the limit is still due to reset when it was.
+Where the first request goes out on another model family than the task was
+estimated for, the first look is passed over and the question's own estimate
+decides.
+
 One more count is held to outside `turn.step`, in the `agent.spawn` hook
 (ADR-018):
 

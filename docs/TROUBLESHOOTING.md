@@ -100,6 +100,16 @@ task".
 starts its own count. To be asked later, `/spend set fanout 25`; never,
 `/spend set fanout off`.
 
+### I am asked "Start it?" before a task, about my 5-hour plan limit
+
+**Cause:** on a subscription, the task's estimate is more than what is left of
+the 5-hour limit, going by what your recent tasks used.
+
+**Fix:** "Start it" starts it. If the question is wrong for how you work,
+`/spend set fit off`. If the share looks far too high, another session or device
+was probably working while your recent tasks ran; it settles as newer tasks
+replace them.
+
 ### This session is paused on every prompt
 
 **Cause:** the daily or longer budget is spent, or the next request would pass

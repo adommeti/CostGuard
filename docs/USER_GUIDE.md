@@ -361,6 +361,41 @@ the task started. `/spend set window off` removes it. It is off unless you set
 it, and it does nothing without a subscription. A change applies from the next
 task.
 
+### Will it fit?
+
+On a subscription, what runs out is the 5-hour limit, and a dollar figure does
+not say whether a task will fit in what is left of it. Cost Guard learns that
+from your own work. As each task starts and ends it reads where the limit
+stands, and keeps how far it moved. From your last fourteen days it works out
+what one percent of the limit has cost you.
+
+With that, `/spend <task>` says both:
+
+```
+Estimate for this debug task: about ≈$0.90, and 80% of similar tasks cost under
+≈$2.80 (from starter figures); some 4 to 11% of your 5-hour plan limit; 31% is
+left.
+```
+
+And before an ordinary prompt's first request, if the task looks too big for
+what is left, you are asked: **Start it** or **Cancel**. Closing the question
+cancels. Nothing is spent until you answer. A task started from `/spend <task>`
+is not asked, since you saw the share. `/spend set fit off` turns the question
+off and leaves the share in the estimate. `/spend why` says what share the last
+task used.
+
+It is rough, and why:
+
+- The limit is reported in whole percent, so it takes five tasks and ten points
+  between them before anything is shown.
+- What moved the limit while a task ran is taken as the task's. Another session
+  or device working at the same time makes a task look dearer than it was.
+- An offer that changes what counts against the limit, or a change of model,
+  changes what a percent costs. Tasks older than fourteen days are left out for
+  that reason.
+- The limit is read only once a session has made a request, so a session's first
+  task is not asked about.
+
 ### How long a task may run
 
 On a subscription a dollar limit means little, and a task stuck in a loop is
@@ -655,6 +690,7 @@ be shares of only part of the task.
 | `feedback`           | `on` / `off`                             | on      | The one-tap question                                                                                                                                                                    |
 | `tips`               | `on` / `off`                             | on      | Cost-saving tips                                                                                                                                                                        |
 | `notify`             | `on` / `off`                             | off     | A notice outside the terminal when a question is waiting, a task is stopped for want of an answer, a budget passes a notice share, a plan limit passes 80% or a day runs far past usual |
+| `fit`                | `on` / `off`                             | on      | On a subscription: ask before a task that looks too big for what is left of the 5-hour limit                                                                                            |
 | `prompts`            | `on` / `off`                             | on      | Whether the ledger keeps the opening of each prompt and the project folder's path. Off: a task is logged by its kind and size, its project by the folder's name                         |
 
 "Keep subagents on Sonnet or Haiku" is a plugin setting, changed under

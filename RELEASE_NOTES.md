@@ -40,7 +40,8 @@ whether that variable is set. Since 0.9.0 more: that a budget answered in one
 session is not asked about in another; and the away limit against a real loop,
 schedule or background agent, including that typing in each app releases a hold;
 and the question about subagents, and what a model and a workflow do when a
-start is refused. These are the manual checks in `TEST_STRATEGY.md` section 5.
+start is refused; and the share of the plan limit, against a real subscription's
+readings. These are the manual checks in `TEST_STRATEGY.md` section 5.
 
 On 2026-12-29 three things added in 0.7.0 were run in headless sessions, the mod
 loaded from its folder: the report as text, the git branch on a task's line, and
@@ -145,6 +146,11 @@ in whole percentage points. Use on another device during the task is counted as
 the task's. The share is checked before each request, so the last request can
 take a task past it.
 
+What a percent of the limit costs is learned from the same readings and is as
+rough: other sessions and devices, an offer that changes what counts, and a
+change of model all move it. It is given as a range, from the last fourteen days
+alone.
+
 ### Automatic limits are as good as the estimates
 
 With `task auto`, a task's limit is twice its 80% figure. Where estimates run
@@ -175,6 +181,15 @@ Listed in `TEST_STRATEGY.md` section 4.
 ### After 0.9.0
 
 Merged since 0.9.0 and not yet in a tagged version.
+
+- **New, on a subscription: an estimate as a share of the 5-hour limit.** Each
+  task records how far the plan's 5-hour limit moved while it ran. From your
+  last fourteen days Cost Guard works out what a percent of it has cost you, and
+  `/spend <task>` then says "some 4 to 11% of your 5-hour plan limit; 31% is
+  left". **A task that looks too big for what is left is asked about before it
+  starts**; `/spend set fit off` turns the question off. Nothing is shown or
+  asked until five tasks and ten points are on record. `/spend why` says what
+  share the last task used (ADR-019).
 
 - **New: a task is asked before it starts many subagents.** Each task counts the
   subagents it starts, a workflow's agents, teammates and forks among them. Once
